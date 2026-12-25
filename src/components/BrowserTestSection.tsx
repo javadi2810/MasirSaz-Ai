@@ -558,7 +558,16 @@ export function BrowserTestSection({
                   src={previewUrl}
                   title={`پیش‌نمایش زنده ${project.name}`}
                   className="w-full h-full border-0"
-                  sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+                  sandbox={(() => {
+                    if (typeof window === 'undefined') return 'allow-scripts allow-forms allow-popups';
+                    try {
+                      return new URL(previewUrl).origin === window.location.origin
+                        ? 'allow-scripts allow-forms allow-popups'
+                        : 'allow-scripts allow-same-origin allow-forms allow-popups';
+                    } catch {
+                      return 'allow-scripts allow-forms allow-popups';
+                    }
+                  })()}
                 />
               </div>
             </div>

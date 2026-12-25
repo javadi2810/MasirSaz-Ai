@@ -1,9 +1,13 @@
+import crypto from 'node:crypto';
 import { GoogleGenAI } from '@google/genai';
 import { sanitizeApiKey } from '@/lib/aiKeyConfig';
+import { validateSafePublicUrl } from './browserProbe';
 
 export type AIProvider = 'server_gemini' | 'gemini' | 'openai' | 'anthropic' | 'custom';
 
 export type MultiModelMode = 'failover' | 'synthesize';
+
+export type AITaskProfile = 'simple' | 'coding';
 
 export interface AIKeyPoolItem {
   id?: string;
@@ -12,6 +16,8 @@ export interface AIKeyPoolItem {
   apiKey: string;
   model?: string;
   baseUrl?: string;
+  useForSimple?: boolean;
+  useForCoding?: boolean;
 }
 
 export interface AIConfigInput {
@@ -21,6 +27,7 @@ export interface AIConfigInput {
   apiKey?: string;
   keyPool?: AIKeyPoolItem[];
   multiModelMode?: MultiModelMode;
+  taskProfile?: AITaskProfile;
 }
 
 export interface ChatAttachmentInput {
@@ -108,15 +115,29 @@ function isPrivateOrLocalHostname(hostname: string): boolean {
   const h = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
   if (!h) return true;
   if (h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal')) return true;
-  if (h === '::1' || h === '0.0.0.0') return true;
-  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (h === '::' || h === '::1' || h === '0.0.0.0') return true;
+  const mappedMatch = /^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(h);
+  const ipCandidate = mappedMatch ? mappedMatch[1] : h;
+  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ipCandidate);
   if (ipv4Match) {
     const [a, b] = [Number(ipv4Match[1]), Number(ipv4Match[2])];
     if (a === 10 || a === 127 || a === 0) return true;
     if (a === 169 && b === 254) return true;
     if (a === 172 && b >= 16 && b <= 31) return true;
     if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
     if (a >= 224) return true;
+  }
+  if (
+    ipCandidate.startsWith('fc') ||
+    ipCandidate.startsWith('fd') ||
+    ipCandidate.startsWith('fe8') ||
+    ipCandidate.startsWith('fe9') ||
+    ipCandidate.startsWith('fea') ||
+    ipCandidate.startsWith('feb') ||
+    ipCandidate.startsWith('ff')
+  ) {
+    return true;
   }
   return false;
 }
@@ -173,37 +194,43 @@ function validateCustomBaseUrl(rawUrl?: string): string {
   return normalizeCustomBaseUrl(cleaned);
 }
 
+function sanitizeKeyPoolArray(rawPool: unknown, maxItems = 200): AIKeyPoolItem[] {
+  if (!Array.isArray(rawPool)) return [];
+  const allowed: Array<Exclude<AIProvider, 'server_gemini'>> = [
+    'gemini',
+    'openai',
+    'anthropic',
+    'custom',
+  ];
+  const out: AIKeyPoolItem[] = [];
+  for (const item of rawPool.slice(0, maxItems)) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const provider = String(obj.provider || '').trim() as Exclude<AIProvider, 'server_gemini'>;
+    if (!allowed.includes(provider)) continue;
+    const apiKey = sanitizeApiKey(String(obj.apiKey || ''));
+    if (!apiKey) continue;
+    out.push({
+      id: typeof obj.id === 'string' ? obj.id.slice(0, 60) : undefined,
+      label: typeof obj.label === 'string' ? obj.label.slice(0, 80) : undefined,
+      provider,
+      apiKey,
+      model: typeof obj.model === 'string' ? obj.model.trim().slice(0, 120) : undefined,
+      baseUrl: typeof obj.baseUrl === 'string' ? obj.baseUrl.trim().slice(0, 240) : undefined,
+      useForSimple: obj.useForSimple !== false,
+      useForCoding: obj.useForCoding !== false,
+    });
+  }
+  return out;
+}
+
 function decodeKeyPoolHeader(rawHeader: string | string[] | undefined): AIKeyPoolItem[] {
   const str = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
-  if (!str || typeof str !== 'string' || str.length > 16_000) return [];
+  if (!str || typeof str !== 'string' || str.length > 64_000) return [];
   try {
     const json = Buffer.from(str.trim(), 'base64').toString('utf-8');
     const parsed = JSON.parse(json) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    const allowed: Array<Exclude<AIProvider, 'server_gemini'>> = [
-      'gemini',
-      'openai',
-      'anthropic',
-      'custom',
-    ];
-    const out: AIKeyPoolItem[] = [];
-    for (const item of parsed.slice(0, 10)) {
-      if (!item || typeof item !== 'object') continue;
-      const obj = item as Record<string, unknown>;
-      const provider = String(obj.provider || '').trim() as Exclude<AIProvider, 'server_gemini'>;
-      if (!allowed.includes(provider)) continue;
-      const apiKey = sanitizeApiKey(String(obj.apiKey || ''));
-      if (!apiKey) continue;
-      out.push({
-        id: typeof obj.id === 'string' ? obj.id.slice(0, 40) : undefined,
-        label: typeof obj.label === 'string' ? obj.label.slice(0, 60) : undefined,
-        provider,
-        apiKey,
-        model: typeof obj.model === 'string' ? obj.model.trim().slice(0, 100) : undefined,
-        baseUrl: typeof obj.baseUrl === 'string' ? obj.baseUrl.trim().slice(0, 200) : undefined,
-      });
-    }
-    return out;
+    return sanitizeKeyPoolArray(parsed, 100);
   } catch {
     return [];
   }
@@ -239,14 +266,22 @@ export function extractAIConfigFromRequest(
 
   const model = typeof bodyConfig?.model === 'string' ? bodyConfig.model.trim() : undefined;
   const baseUrl = typeof bodyConfig?.baseUrl === 'string' ? bodyConfig.baseUrl.trim() : undefined;
-  const keyPool = decodeKeyPoolHeader(headers['x-ai-key-pool']);
+
+  // Prefer unlimited JSON body keyPool so HTTP header size limits never drop keys.
+  const bodyPool = sanitizeKeyPoolArray(bodyConfig?.keyPool, 200);
+  const keyPool = bodyPool.length > 0 ? bodyPool : decodeKeyPoolHeader(headers['x-ai-key-pool']);
+
   const modeHeader = Array.isArray(headers['x-ai-multi-mode'])
     ? headers['x-ai-multi-mode'][0]
     : headers['x-ai-multi-mode'];
   const rawMode = String(bodyConfig?.multiModelMode || modeHeader || 'failover').trim();
   const multiModelMode: MultiModelMode = rawMode === 'synthesize' ? 'synthesize' : 'failover';
 
-  return { provider, model, baseUrl, apiKey, keyPool, multiModelMode };
+  const rawProfile = String(bodyConfig?.taskProfile || headers['x-ai-task-profile'] || '').trim();
+  const taskProfile: AITaskProfile | undefined =
+    rawProfile === 'simple' || rawProfile === 'coding' ? rawProfile : undefined;
+
+  return { provider, model, baseUrl, apiKey, keyPool, multiModelMode, taskProfile };
 }
 
 const SERVER_GEMINI_PRIMARY = 'gemini-3.5-flash-lite';
@@ -258,6 +293,91 @@ const OPENAI_DEFAULT_MODEL = 'gpt-6-luna';
 
 // Cache cooldown when default server_gemini primary model hits 429/503/timeout
 let serverPrimaryCooldownUntil = 0;
+
+// In-memory per-key cooldown cache (keyed by SHA-256 fingerprint, never storing raw secrets)
+const providerKeyCooldowns = new Map<string, { until: number; reason: string }>();
+
+export function getCandidateCooldownKey(cfg: AIConfigInput): string {
+  if (cfg.provider === 'server_gemini') {
+    return `server_gemini::${cfg.model || 'default'}`;
+  }
+  const keyHash = crypto
+    .createHash('sha256')
+    .update(String(cfg.apiKey || ''))
+    .digest('hex')
+    .slice(0, 16);
+  return `${cfg.provider}::${cfg.baseUrl || ''}::${cfg.model || ''}::${keyHash}`;
+}
+
+export function classifyCooldownMs(err: unknown): number {
+  const { statusCode, combinedLower } = extractSdkErrorDetails(err);
+  if (
+    statusCode === 401 ||
+    statusCode === 403 ||
+    combinedLower.includes('api_key_invalid') ||
+    combinedLower.includes('api key not valid') ||
+    combinedLower.includes('location is not supported') ||
+    combinedLower.includes('permission_denied')
+  ) {
+    return 5 * 60 * 1000;
+  }
+  if (
+    statusCode === 429 ||
+    combinedLower.includes('rate limit') ||
+    combinedLower.includes('quota') ||
+    combinedLower.includes('resource_exhausted')
+  ) {
+    return 90 * 1000;
+  }
+  return 45 * 1000;
+}
+
+export function markCandidateCooldown(cfg: AIConfigInput, err: unknown, durationMs?: number): void {
+  const id = getCandidateCooldownKey(cfg);
+  const ttl = durationMs ?? classifyCooldownMs(err);
+  const msg = err instanceof Error ? err.message : String(err || 'خطا');
+  providerKeyCooldowns.set(id, { until: Date.now() + ttl, reason: msg.slice(0, 120) });
+}
+
+export function clearCandidateCooldown(cfg: AIConfigInput): void {
+  providerKeyCooldowns.delete(getCandidateCooldownKey(cfg));
+}
+
+export function isCandidateCoolingDown(cfg: AIConfigInput, now = Date.now()): boolean {
+  const id = getCandidateCooldownKey(cfg);
+  const entry = providerKeyCooldowns.get(id);
+  if (!entry) return false;
+  if (entry.until <= now) {
+    providerKeyCooldowns.delete(id);
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Keeps the user's exact Settings priority order for healthy keys while
+ * moving temporarily rate-limited or failing keys to the back for fast responses.
+ */
+export function orderCandidatesByHealth<T extends { cfg: AIConfigInput }>(
+  candidates: T[],
+  now = Date.now()
+): T[] {
+  if (candidates.length <= 1) return candidates;
+  const healthy: T[] = [];
+  const cooled: T[] = [];
+  for (const item of candidates) {
+    if (isCandidateCoolingDown(item.cfg, now)) {
+      cooled.push(item);
+    } else {
+      healthy.push(item);
+    }
+  }
+  return healthy.length > 0 ? [...healthy, ...cooled] : candidates;
+}
+
+export function resetAllCandidateCooldowns(): void {
+  providerKeyCooldowns.clear();
+}
 
 export interface ExtractedSdkError {
   statusCode?: number;
@@ -608,14 +728,14 @@ function extractErrorMessageFromJson(data: unknown, fallback: string): string {
   return fallback;
 }
 
-async function runSingleAIText(params: {
+export async function runSingleAIText(params: {
   config: AIConfigInput;
   systemInstruction: string;
   messages: ChatMessageInput[];
   jsonMode?: boolean;
   timeoutMs?: number;
 }): Promise<string> {
-  const { config, systemInstruction, messages, jsonMode, timeoutMs = 55_000 } = params;
+  const { config, systemInstruction, messages, jsonMode, timeoutMs = 38_000 } = params;
 
   if (config.provider === 'server_gemini' || config.provider === 'gemini') {
     const apiKey =
@@ -850,6 +970,9 @@ async function runSingleAIText(params: {
     config.provider === 'openai'
       ? 'https://api.openai.com/v1'
       : validateCustomBaseUrl(config.baseUrl);
+  if (config.provider === 'custom') {
+    await validateSafePublicUrl(base);
+  }
   const endpoint = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
   const model = config.model?.trim() || (
     base.includes('api.groq.com')
@@ -967,6 +1090,7 @@ async function runSingleAIText(params: {
   const callOpenAICompatible = async (candidateModel: string, useJsonFormat: boolean) => {
     const res = await fetch(endpoint, {
       method: 'POST',
+      redirect: 'manual',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`,
@@ -1040,7 +1164,7 @@ async function runSingleAIText(params: {
     : new Error('پاسخ معتبری از سرویس هوش مصنوعی دریافت نشد.');
 }
 
-function buildProviderCandidates(config: AIConfigInput): Array<{ label: string; cfg: AIConfigInput }> {
+export function buildProviderCandidates(config: AIConfigInput): Array<{ label: string; cfg: AIConfigInput }> {
   const candidates: Array<{ label: string; cfg: AIConfigInput }> = [];
   const seen = new Set<string>();
 
@@ -1054,15 +1178,25 @@ function buildProviderCandidates(config: AIConfigInput): Array<{ label: string; 
     candidates.push({ label, cfg: { ...cfg, keyPool: undefined } });
   };
 
-  pushUnique(
-    config.provider === 'server_gemini'
-      ? 'Gemini (پیش‌فرض)'
-      : `${config.provider}${config.model ? ` / ${config.model}` : ''}`,
-    config
-  );
+  const pool = config.keyPool || [];
+  const profile = config.taskProfile;
 
-  for (const item of config.keyPool || []) {
-    if (!item.apiKey) continue;
+  // When a profile pool is provided, honor the user's explicit priority order first.
+  const orderedPool =
+    profile === 'coding'
+      ? [
+          ...pool.filter((k) => k.useForCoding !== false),
+          ...pool.filter((k) => k.useForCoding === false),
+        ]
+      : profile === 'simple'
+      ? [
+          ...pool.filter((k) => k.useForSimple !== false),
+          ...pool.filter((k) => k.useForSimple === false),
+        ]
+      : pool;
+
+  const pushPoolItem = (item: AIKeyPoolItem) => {
+    if (!item.apiKey) return;
     pushUnique(
       item.label || `${item.provider}${item.model ? ` / ${item.model}` : ''}`,
       {
@@ -1072,6 +1206,32 @@ function buildProviderCandidates(config: AIConfigInput): Array<{ label: string; 
         baseUrl: item.baseUrl,
       }
     );
+  };
+
+  // For coding profile with checked pool keys, prioritize checked keys in exact order before generic fallback.
+  if (profile === 'coding' && orderedPool.some((k) => k.useForCoding !== false && k.apiKey)) {
+    for (const item of orderedPool.filter((k) => k.useForCoding !== false)) {
+      pushPoolItem(item);
+    }
+    pushUnique(
+      config.provider === 'server_gemini'
+        ? 'Gemini (پیش‌فرض)'
+        : `${config.provider}${config.model ? ` / ${config.model}` : ''}`,
+      config
+    );
+    for (const item of orderedPool.filter((k) => k.useForCoding === false)) {
+      pushPoolItem(item);
+    }
+  } else {
+    pushUnique(
+      config.provider === 'server_gemini'
+        ? 'Gemini (پیش‌فرض)'
+        : `${config.provider}${config.model ? ` / ${config.model}` : ''}`,
+      config
+    );
+    for (const item of orderedPool) {
+      pushPoolItem(item);
+    }
   }
 
   // Always keep server_gemini as a last-resort backup when configured on the server
@@ -1079,12 +1239,19 @@ function buildProviderCandidates(config: AIConfigInput): Array<{ label: string; 
     pushUnique('Gemini (پشتیبان سرور)', { provider: 'server_gemini' });
   }
 
-  return candidates;
+  return orderCandidatesByHealth(candidates);
+}
+
+export interface AIAttemptTrace {
+  label: string;
+  ok: boolean;
+  reason?: string;
 }
 
 export interface MultiModelResult {
   text: string;
   modelsUsed: string[];
+  attempts?: AIAttemptTrace[];
 }
 
 export async function runAITextWithMeta(params: {
@@ -1108,32 +1275,55 @@ export async function runAITextWithMeta(params: {
       jsonMode: params.jsonMode,
       timeoutMs: params.timeoutMs,
     });
-    return { text, modelsUsed: [label] };
+    clearCandidateCooldown(params.config);
+    return { text, modelsUsed: [label], attempts: [{ label, ok: true }] };
   }
 
   const candidates = buildProviderCandidates(params.config);
+  const attempts: AIAttemptTrace[] = [];
   const useCouncil =
     params.allowCouncil === true &&
     params.config.multiModelMode === 'synthesize' &&
     candidates.length >= 2;
 
   if (useCouncil) {
-    const panel = candidates.slice(0, 3);
-    const settled = await Promise.allSettled(
-      panel.map((entry) =>
-        runSingleAIText({
-          config: entry.cfg,
-          systemInstruction: params.systemInstruction,
-          messages: params.messages,
-          jsonMode: params.jsonMode,
-          timeoutMs: params.timeoutMs ?? 45_000,
-        }).then((text) => ({ label: entry.label, cfg: entry.cfg, text }))
-      )
-    );
+    const targetSuccesses = Math.min(3, candidates.length);
+    const successes: Array<{ label: string; cfg: AIConfigInput; text: string }> = [];
+    let cursor = 0;
+    const draftTimeout = Math.min(params.timeoutMs ?? 32_000, 32_000);
 
-    const successes = settled
-      .filter((r): r is PromiseFulfilledResult<{ label: string; cfg: AIConfigInput; text: string }> => r.status === 'fulfilled')
-      .map((r) => r.value);
+    // Pull replacement candidates automatically whenever an AI hits a rate limit or fails.
+    while (successes.length < targetSuccesses && cursor < candidates.length) {
+      const needed = targetSuccesses - successes.length;
+      const batch = candidates.slice(cursor, cursor + needed);
+      cursor += batch.length;
+
+      const settled = await Promise.allSettled(
+        batch.map((entry) =>
+          runSingleAIText({
+            config: entry.cfg,
+            systemInstruction: params.systemInstruction,
+            messages: params.messages,
+            jsonMode: params.jsonMode,
+            timeoutMs: draftTimeout,
+          }).then((text) => ({ label: entry.label, cfg: entry.cfg, text }))
+        )
+      );
+
+      for (let i = 0; i < settled.length; i += 1) {
+        const res = settled[i];
+        const entry = batch[i];
+        if (res.status === 'fulfilled') {
+          clearCandidateCooldown(entry.cfg);
+          attempts.push({ label: entry.label, ok: true });
+          successes.push(res.value);
+        } else {
+          markCandidateCooldown(entry.cfg, res.reason);
+          const msg = res.reason instanceof Error ? res.reason.message : 'خطا';
+          attempts.push({ label: entry.label, ok: false, reason: msg.slice(0, 120) });
+        }
+      }
+    }
 
     if (successes.length >= 2) {
       const synthesisPrompt = [
@@ -1151,16 +1341,18 @@ export async function runAITextWithMeta(params: {
           systemInstruction: params.systemInstruction,
           messages: [{ role: 'user', content: synthesisPrompt }],
           jsonMode: params.jsonMode,
-          timeoutMs: params.timeoutMs ?? 45_000,
+          timeoutMs: Math.min(params.timeoutMs ?? 35_000, 35_000),
         });
         return {
           text: synthesized,
           modelsUsed: successes.map((s) => s.label),
+          attempts,
         };
       } catch {
         return {
           text: successes[0].text,
           modelsUsed: [successes[0].label],
+          attempts,
         };
       }
     }
@@ -1169,6 +1361,7 @@ export async function runAITextWithMeta(params: {
       return {
         text: successes[0].text,
         modelsUsed: [successes[0].label],
+        attempts,
       };
     }
   }
@@ -1183,9 +1376,14 @@ export async function runAITextWithMeta(params: {
         jsonMode: params.jsonMode,
         timeoutMs: params.timeoutMs,
       });
-      return { text, modelsUsed: [entry.label] };
+      clearCandidateCooldown(entry.cfg);
+      attempts.push({ label: entry.label, ok: true });
+      return { text, modelsUsed: [entry.label], attempts };
     } catch (err) {
       lastErr = err;
+      markCandidateCooldown(entry.cfg, err);
+      const msg = err instanceof Error ? err.message : 'خطا';
+      attempts.push({ label: entry.label, ok: false, reason: msg.slice(0, 120) });
     }
   }
 

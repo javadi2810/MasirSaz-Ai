@@ -4,7 +4,11 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { computeLineDiff } from '../lineDiff';
-import { sanitizeEditorEdits } from '../../app-api/ai/code-editor/route';
+import {
+  extractEditorPayload,
+  pickStrongestEditorDraft,
+  sanitizeEditorEdits,
+} from '../../app-api/ai/code-editor/route';
 import { REPOS_BASE_DIR } from './gitService';
 import {
   createCommitZipArchive,
@@ -127,3 +131,56 @@ test('repoEditorService supports saving, diffing, reverting, 3-commit downloads,
     await fs.rm(repoDir, { recursive: true, force: true });
   }
 });
+
+test('createWorkingTreeZipArchive outputs clean filename and flat entries for local scratch workspaces', async () => {
+  const repoId = 'local_my-new-site_a1b2c3d4';
+  const repoDir = path.join(REPOS_BASE_DIR, repoId);
+  await fs.mkdir(path.join(repoDir, 'css'), { recursive: true });
+  try {
+    await fs.writeFile(path.join(repoDir, 'index.html'), '<h1>Hello</h1>', 'utf-8');
+    await fs.writeFile(path.join(repoDir, 'css', 'style.css'), 'body{}', 'utf-8');
+    await fs.writeFile(path.join(repoDir, '.masirsaz-meta.json'), '{}', 'utf-8');
+
+    const flatZip = await createWorkingTreeZipArchive(repoId, { flat: true });
+    assert.equal(flatZip.filename, 'my-new-site.zip');
+    assert.equal(flatZip.buffer.subarray(0, 2).toString('ascii'), 'PK');
+    const flatText = flatZip.buffer.toString('utf-8');
+    assert.equal(flatText.includes('index.html'), true);
+    assert.equal(flatText.includes('css/style.css'), true);
+    assert.equal(flatText.includes('my-new-site/index.html'), false);
+    assert.equal(flatText.includes('.masirsaz-meta.json'), false);
+
+    const nestedZip = await createWorkingTreeZipArchive(repoId, { flat: false });
+    assert.equal(nestedZip.filename, 'my-new-site.zip');
+    const nestedText = nestedZip.buffer.toString('utf-8');
+    assert.equal(nestedText.includes('my-new-site/index.html'), true);
+  } finally {
+    await fs.rm(repoDir, { recursive: true, force: true });
+  }
+});
+
+test('extractEditorPayload unwraps double-wrapped JSON and pickStrongestEditorDraft prefers drafts with edits', () => {
+  const inner = JSON.stringify({
+    reply: 'فایل اصلاح شد.',
+    edits: [{ path: 'index.html', summary: 'بهبود ساختار', content: '<main>ok</main>' }],
+  });
+  const outer = JSON.stringify({ reply: inner, edits: [] });
+  const parsed = extractEditorPayload(outer);
+  assert.equal(parsed.reply, 'فایل اصلاح شد.');
+  assert.equal(parsed.edits.length, 1);
+  assert.equal(parsed.edits[0].path, 'index.html');
+
+  const chosen = pickStrongestEditorDraft([
+    { label: 'Model A', cfg: { provider: 'server_gemini' }, reply: 'توضیح', edits: [], rawText: '' },
+    {
+      label: 'Model B',
+      cfg: { provider: 'server_gemini' },
+      reply: 'کد آماده',
+      edits: parsed.edits,
+      rawText: '',
+    },
+  ]);
+  assert.equal(chosen.label, 'Model B');
+});
+
+

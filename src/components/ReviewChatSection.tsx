@@ -6,7 +6,6 @@ import {
   Loader2,
   MessageSquare,
   Plus,
-  Send,
   Trash2,
 } from 'lucide-react';
 import type {
@@ -21,10 +20,10 @@ import { makeId } from '@/lib/storage';
 import { SafeMessageText } from '@/components/SafeMessageText';
 import { CopyButton } from '@/components/CopyButton';
 import {
-  AttachmentButton,
   AttachmentPreviewStrip,
   MessageAttachments,
 } from '@/components/ChatAttachmentBar';
+import { UnifiedAIComposer } from '@/components/UnifiedAIComposer';
 
 interface ReviewChatSectionProps {
   project: ProjectData;
@@ -283,43 +282,27 @@ export function ReviewChatSection({
           <div className="text-xs text-red-600 dark:text-red-400">{error}</div>
         )}
 
-        <AttachmentPreviewStrip
-          attachments={attachments}
-          onRemove={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
+        <UnifiedAIComposer
+          value={input}
+          onChange={setInput}
+          onSubmit={() => void sendMessage()}
+          loading={loading}
+          allowEmptySubmit={attachments.length > 0}
+          submitLabel="بررسی"
+          placeholder="فایل یا بخش موردنظر برای نقد را بنویس..."
+          onPaste={handlePaste}
+          attachmentCount={attachments.length}
+          onAddAttachments={(next) => setAttachments((prev) => [...prev, ...next])}
+          onAttachmentError={setError}
+          topSlot={
+            attachments.length > 0 ? (
+              <AttachmentPreviewStrip
+                attachments={attachments}
+                onRemove={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
+              />
+            ) : undefined
+          }
         />
-
-        <div className="flex items-end gap-1.5 sm:gap-2">
-          <AttachmentButton
-            existingCount={attachments.length}
-            disabled={loading}
-            onAdd={(next) => setAttachments((prev) => [...prev, ...next])}
-            onError={setError}
-          />
-          <textarea
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onPaste={handlePaste}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                void sendMessage();
-              }
-            }}
-            rows={1}
-            placeholder="فایل یا بخش موردنظر برای نقد را بنویس..."
-            className="flex-1 min-h-[44px] max-h-32 resize-none rounded-xl border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#09090b] px-3 sm:px-3.5 py-2.5 text-[13px] sm:text-sm leading-5 sm:leading-6 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#00d294]"
-          />
-          <button
-            type="button"
-            disabled={loading || (!input.trim() && attachments.length === 0)}
-            onClick={() => void sendMessage()}
-            aria-label="ارسال درخواست نقد"
-            className="inline-flex items-center justify-center gap-1.5 h-[44px] w-[44px] sm:w-auto px-0 sm:px-4 rounded-xl bg-emerald-600 dark:bg-[#00d294] hover:opacity-90 disabled:opacity-50 text-white dark:text-[#09090b] font-semibold text-[13px] sm:text-sm font-medium cursor-pointer shrink-0"
-          >
-            <Send className="w-4 h-4 shrink-0" />
-            <span className="hidden sm:inline">بررسی</span>
-          </button>
-        </div>
       </div>
     </section>
   );

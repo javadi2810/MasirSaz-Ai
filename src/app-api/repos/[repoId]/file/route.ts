@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import path from 'node:path';
 import { NextRequest, NextResponse } from '@/lib/server/nextServerShim';
 import { readRepoFile, resolveSafeFileInRepo } from '@/lib/server/gitService';
 import { buildHexPreview, classifyFile, isSensitiveRepoFile } from '@/lib/server/fileTypes';
@@ -25,8 +26,17 @@ export async function GET(
     }
 
     if (allowBinary) {
-      const { filePath, normalizedRel } = resolveSafeFileInRepo(repoId, relPath);
-      const st = await fs.stat(filePath);
+      const { repoDir, filePath, normalizedRel } = resolveSafeFileInRepo(repoId, relPath);
+      const realRepo = await fs.realpath(repoDir);
+      const realFile = await fs.realpath(filePath);
+      if (!realFile.startsWith(realRepo + path.sep)) {
+        return NextResponse.json({ error: 'مسیر فایل خارج از محدوده مخزن است.' }, { status: 403 });
+      }
+      const realRel = path.relative(realRepo, realFile).replace(/\\/g, '/');
+      if (isSensitiveRepoFile(realRel)) {
+        return NextResponse.json({ error: 'دسترسی به این فایل حساس مجاز نیست.' }, { status: 403 });
+      }
+      const st = await fs.stat(realFile);
       if (!st.isFile()) {
         return NextResponse.json({ error: 'مسیر انتخاب‌شده یک فایل نیست.' }, { status: 400 });
       }
@@ -52,7 +62,7 @@ export async function GET(
 
       const maxBytes = 800_000;
       const readLen = Math.min(st.size, maxBytes);
-      const handle = await fs.open(filePath, 'r');
+      const handle = await fs.open(realFile, 'r');
       try {
         const buffer = Buffer.alloc(readLen);
         await handle.read(buffer, 0, readLen, 0);

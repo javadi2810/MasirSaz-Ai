@@ -24,6 +24,8 @@ export type CustomPresetSlot =
 
 export type MultiModelMode = 'failover' | 'synthesize';
 
+export type AITaskProfile = 'simple' | 'coding';
+
 export interface AIKeyEntry {
   id: string;
   label: string;
@@ -32,6 +34,10 @@ export interface AIKeyEntry {
   model: string;
   baseUrl: string;
   enabled: boolean;
+  /** Whether this key participates in simple/lightweight chat requests */
+  useForSimple?: boolean;
+  /** Whether this key is checked for coding & high-stakes tasks */
+  useForCoding?: boolean;
 }
 
 export interface AISettings {
@@ -44,6 +50,10 @@ export interface AISettings {
   customPresetConfigs?: Partial<Record<CustomPresetSlot, ProviderKeyConfig>>;
   keyPool?: AIKeyEntry[];
   multiModelMode?: MultiModelMode;
+  /** Optional explicit override profile; when omitted, each section uses its natural default */
+  activeTaskProfile?: AITaskProfile;
+  simpleMultiMode?: MultiModelMode;
+  codingMultiMode?: MultiModelMode;
 }
 
 export interface RepoCommit {
@@ -70,6 +80,7 @@ export interface RepoSummary {
   lastCommit: string;
   commits: RepoCommit[];
   latestCommitFiles?: CommitChangedFile[];
+  isLocalScratch?: boolean;
 }
 
 export interface TreeEntry {

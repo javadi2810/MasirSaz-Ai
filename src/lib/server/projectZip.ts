@@ -12,6 +12,8 @@ const EXCLUDED_DIRS = new Set([
   'data',
   'coverage',
   '.aistudio',
+  '.masirsaz-data',
+  '.masirsaz-data-test',
 ]);
 
 const EXCLUDED_FILES = new Set([
@@ -19,6 +21,8 @@ const EXCLUDED_FILES = new Set([
   'bun.lock',
   'bun.lockb',
   'next-env.d.ts',
+  '.npmrc',
+  '.pypirc',
 ]);
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
@@ -43,9 +47,13 @@ function crc32(buf: Buffer): number {
 }
 
 function shouldSkipFile(fileName: string): boolean {
-  if (EXCLUDED_FILES.has(fileName)) return true;
-  if (fileName.endsWith('.log')) return true;
-  if (fileName.startsWith('.env') && fileName !== '.env.example') return true;
+  const lower = fileName.toLowerCase();
+  if (EXCLUDED_FILES.has(fileName) || EXCLUDED_FILES.has(lower)) return true;
+  if (lower.endsWith('.log') || lower.endsWith('.pem') || lower.endsWith('.key')) return true;
+  if (lower.startsWith('id_rsa') || lower.startsWith('id_ed25519')) return true;
+  if (lower.startsWith('.env') && lower !== '.env.example' && lower !== '.env.local.example') {
+    return true;
+  }
   return false;
 }
 

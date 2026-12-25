@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   Loader2,
   Plus,
-  Send,
   X,
 } from 'lucide-react';
 import type {
@@ -22,10 +21,10 @@ import { extractFilesFromClipboard, readFilesAsAttachments } from '@/lib/attachm
 import { makeId } from '@/lib/storage';
 import { SafeMessageText } from '@/components/SafeMessageText';
 import {
-  AttachmentButton,
   AttachmentPreviewStrip,
   MessageAttachments,
 } from '@/components/ChatAttachmentBar';
+import { UnifiedAIComposer } from '@/components/UnifiedAIComposer';
 
 interface IdeaBrainstormDrawerProps {
   open: boolean;
@@ -438,48 +437,29 @@ export function IdeaBrainstormDrawer({
         </div>
 
         {/* Input */}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void handleSend();
-          }}
-          className="px-5 py-4 border-t border-slate-200 dark:border-white/[0.08] shrink-0"
-        >
-          <AttachmentPreviewStrip
-            attachments={attachments}
-            onRemove={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
+        <div className="px-5 py-3.5 border-t border-slate-200 dark:border-white/[0.08] shrink-0">
+          <UnifiedAIComposer
+            value={input}
+            onChange={setInput}
+            onSubmit={() => void handleSend()}
+            loading={loading}
+            allowEmptySubmit={attachments.length > 0}
+            submitLabel="بررسی"
+            placeholder="ایده‌ات را توضیح بده یا تصویر/طرح/PDF بفرست..."
+            onPaste={(e) => void handlePaste(e)}
+            attachmentCount={attachments.length}
+            onAddAttachments={(next) => setAttachments((prev) => [...prev, ...next])}
+            onAttachmentError={(msg) => setError(msg)}
+            topSlot={
+              attachments.length > 0 ? (
+                <AttachmentPreviewStrip
+                  attachments={attachments}
+                  onRemove={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
+                />
+              ) : undefined
+            }
           />
-          <div className="flex items-end gap-2">
-            <AttachmentButton
-              existingCount={attachments.length}
-              disabled={loading}
-              onAdd={(next) => setAttachments((prev) => [...prev, ...next])}
-              onError={(msg) => setError(msg)}
-            />
-            <textarea
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onPaste={(e) => void handlePaste(e)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  void handleSend();
-                }
-              }}
-              rows={2}
-              placeholder="ایده‌ات را توضیح بده یا تصویر/طرح/PDF بفرست تا از هر لحاظ چکش کنم..."
-              className="flex-1 resize-none rounded-lg border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-[#09090b] px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#00d294]"
-            />
-            <button
-              type="submit"
-              disabled={loading || (!input.trim() && attachments.length === 0)}
-              className="h-[46px] px-4 rounded-lg bg-emerald-600 dark:bg-[#00d294] hover:opacity-90 disabled:opacity-45 text-white dark:text-[#09090b] font-semibold inline-flex items-center gap-1.5 text-sm font-medium cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <Send className="w-4 h-4" />
-              <span>بررسی</span>
-            </button>
-          </div>
-        </form>
+        </div>
       </aside>
     </div>
   );

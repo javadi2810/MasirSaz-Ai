@@ -1,9 +1,10 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Loader2, MessageSquare, Send, Sparkles, Trash2 } from 'lucide-react';
+import { Loader2, MessageSquare, Sparkles, Trash2 } from 'lucide-react';
 import type { ChatMessage, ProjectData } from '@/types';
 import { SafeMessageText } from '@/components/SafeMessageText';
+import { UnifiedAIComposer } from '@/components/UnifiedAIComposer';
 
 const SITE_SECTIONS = [
   'کل وب‌سایت',
@@ -48,8 +49,7 @@ export function IdeasChatPanel({
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }, [history.length, loading]);
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = () => {
     const text = input.trim();
     if (!text || loading) return;
     setInput('');
@@ -187,29 +187,20 @@ export function IdeasChatPanel({
         </div>
       )}
 
-      <form
-        onSubmit={handleSubmit}
-        className="p-2.5 border-t border-zinc-200 dark:border-white/[0.08] flex items-center gap-2 bg-white dark:bg-[#18181b] shrink-0"
-      >
-        <input
+      <div className="p-2.5 border-t border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#141416] shrink-0">
+        <UnifiedAIComposer
           value={input}
-          onChange={(e) => setInput(e.target.value)}
+          onChange={setInput}
+          onSubmit={handleSubmit}
+          loading={loading}
+          submitLabel="ارسال پیام ایده‌پردازی"
           placeholder={
             focusSection && focusSection !== 'کل وب‌سایت'
               ? `ایده یا سوال درباره «${focusSection}»...`
               : 'درباره هر بخش یا تغییر سایت مشورت کن...'
           }
-          className="flex-1 min-w-0 rounded-xl border border-zinc-200 dark:border-white/[0.1] bg-zinc-50 dark:bg-[#09090b] px-3.5 py-2 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-[#00d294]"
         />
-        <button
-          type="submit"
-          disabled={loading || !input.trim()}
-          aria-label="ارسال پیام ایده‌پردازی"
-          className="h-9 w-9 rounded-xl bg-emerald-600 dark:bg-[#00d294] hover:opacity-90 disabled:opacity-45 text-white dark:text-[#09090b] inline-flex items-center justify-center shrink-0 cursor-pointer"
-        >
-          <Send className="w-4 h-4" />
-        </button>
-      </form>
+      </div>
     </section>
   );
 }

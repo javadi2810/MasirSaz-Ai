@@ -159,11 +159,26 @@ export function buildHexPreview(buffer: Buffer, maxBytes = 2048): string {
 export function isSensitiveRepoFile(relPath: string): boolean {
   const normalized = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
   const segments = normalized.split('/');
-  if (segments.some((s) => s === '.git' || s === '.masirsaz-meta.json' || s === '..')) {
+  if (
+    segments.some((s) => {
+      const lower = s.toLowerCase();
+      return lower === '.git' || lower === '.masirsaz-meta.json' || s === '..';
+    })
+  ) {
     return true;
   }
-  const base = segments[segments.length - 1] || '';
+  const base = (segments[segments.length - 1] || '').toLowerCase();
   if (base.startsWith('.env') && base !== '.env.example' && base !== '.env.local.example') {
+    return true;
+  }
+  if (
+    base.endsWith('.pem') ||
+    base.endsWith('.key') ||
+    base === '.npmrc' ||
+    base === '.pypirc' ||
+    base.startsWith('id_rsa') ||
+    base.startsWith('id_ed25519')
+  ) {
     return true;
   }
   return false;

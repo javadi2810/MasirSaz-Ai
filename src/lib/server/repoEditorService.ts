@@ -10,6 +10,7 @@ import {
   type CommitFileChangeStatus,
 } from './gitService';
 import { buildZipBuffer, type ZipEntry } from './projectZip';
+import { isSensitiveRepoFile } from './fileTypes';
 
 const execFileAsync = promisify(execFile);
 
@@ -185,7 +186,7 @@ export async function saveRepoFile(
   await assertNoSymlinkInPath(repoDir, normalizedRel);
 
   const parentDir = path.dirname(filePath);
-  if (!parentDir.startsWith(repoDir) && parentDir !== repoDir) {
+  if (parentDir !== repoDir && !parentDir.startsWith(repoDir + path.sep)) {
     throw new Error('مسیر پوشه خارج از محدوده ریپازیتوری است.');
   }
   await fs.mkdir(parentDir, { recursive: true });
@@ -407,6 +408,9 @@ export async function getCommitFileContent(
 ): Promise<{ path: string; hash: string; content: Buffer; isBinary: boolean; size: number }> {
   const safeHash = assertValidCommitHash(commitHash);
   const { repoDir, normalizedRel } = resolveSafeFileInRepo(repoId, relPath);
+  if (isSensitiveRepoFile(normalizedRel)) {
+    throw new Error('دسترسی به این فایل حساس مجاز نیست.');
+  }
   const gitPresent = await hasGitDir(repoDir);
   if (!gitPresent) {
     throw new Error('تاریخچه کامیت برای این ریپازیتوری (حالت بدون git) در دسترس نیست.');
@@ -447,20 +451,35 @@ export async function createCommitZipArchive(
 }
 
 function shouldSkipZipFile(name: string): boolean {
+  const lower = name.toLowerCase();
   if (name === '.masirsaz-meta.json' || name === '.DS_Store') return true;
-  if (name.endsWith('.log')) return true;
-  if (name.startsWith('.env') && name !== '.env.example' && name !== '.env.local.example') {
+  if (lower.endsWith('.log') || lower.endsWith('.pem') || lower.endsWith('.key')) return true;
+  if (lower === '.npmrc' || lower === '.pypirc' || lower.startsWith('id_rsa') || lower.startsWith('id_ed25519')) {
+    return true;
+  }
+  if (lower.startsWith('.env') && lower !== '.env.example' && lower !== '.env.local.example') {
     return true;
   }
   return false;
 }
 
+function formatArchiveBaseName(rawDirName: string): string {
+  const localMatch = rawDirName.match(/^local_(.+)_[a-f0-9]{6,12}$/i);
+  if (localMatch && localMatch[1]) {
+    return localMatch[1];
+  }
+  return rawDirName;
+}
+
 export async function createWorkingTreeZipArchive(
-  repoId: string
+  repoId: string,
+  opts?: { flat?: boolean }
 ): Promise<{ buffer: Buffer; filename: string }> {
   const repoDir = resolveSafeRepoDir(repoId);
   await fs.access(repoDir);
-  const rootName = path.basename(repoDir);
+  const rawName = path.basename(repoDir);
+  const cleanName = formatArchiveBaseName(rawName);
+  const flat = Boolean(opts?.flat);
   const entries: ZipEntry[] = [];
   let totalBytes = 0;
 
@@ -482,14 +501,18 @@ export async function createWorkingTreeZipArchive(
         if (totalBytes + st.size > MAX_ZIP_TOTAL_BYTES) continue;
         const data = await fs.readFile(fullPath);
         totalBytes += data.length;
-        entries.push({ name: `${rootName}/${relPath}`, data });
+        entries.push({
+          name: flat ? relPath : `${cleanName}/${relPath}`,
+          data,
+        });
       }
     }
   }
 
   await walk(repoDir, '');
+  const isLocal = /^local_/i.test(rawName);
   return {
     buffer: buildZipBuffer(entries),
-    filename: `${rootName}-edited.zip`,
+    filename: isLocal ? `${cleanName}.zip` : `${cleanName}-edited.zip`,
   };
 }

@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Download,
   DownloadCloud,
   ExternalLink,
   FolderGit2,
@@ -33,6 +34,7 @@ import {
   cloneRepoApi,
   fetchRepoFileApi,
   fetchRepoTreeApi,
+  getRepoDownloadZipUrl,
   PullBlockedByLocalChangesError,
   pullRepoApi,
   type RemoteUpdateStatus,
@@ -42,6 +44,7 @@ import { SectionHelpButton } from '@/components/SectionHelpButton';
 import { CopyButton } from '@/components/CopyButton';
 import { NestedFileTree } from '@/components/NestedFileTree';
 import { RecentCommitsDownloadCard } from '@/components/repo/RecentCommitsDownloadCard';
+import { ScratchToGitHubCard } from '@/components/repo/ScratchToGitHubCard';
 import { PullRiskModal } from '@/components/repo/PullRiskModal';
 
 const CHANGE_STATUS_META: Record<
@@ -429,8 +432,18 @@ export function RepoView({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          {project.repoId && !addingNew && (
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          {project.repoId && project.repoMeta?.isLocalScratch && (
+            <a
+              href={getRepoDownloadZipUrl(project.repoId, { flat: true })}
+              download
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-[#00d294] text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap"
+            >
+              <Download className="w-4 h-4" />
+              <span>دانلود ZIP</span>
+            </a>
+          )}
+          {project.repoId && !project.repoMeta?.isLocalScratch && !addingNew && (
             <button
               type="button"
               onClick={() => void handlePull()}
@@ -862,7 +875,9 @@ export function RepoView({
                     <span>انتخاب به عنوان مخزن فعال</span>
                   </button>
                 )}
-                {(menuProject.repoId || menuProject.repoUrl) && onPullProject && (
+                {(menuProject.repoId || menuProject.repoUrl) &&
+                  !menuProject.repoMeta?.isLocalScratch &&
+                  onPullProject && (
                   <button
                     type="button"
                     disabled={isPulling}
@@ -880,9 +895,9 @@ export function RepoView({
                     <span>دریافت آخرین تغییرات (Pull)</span>
                   </button>
                 )}
-                {menuProject.repoUrl && (
+                {menuProject.repoUrl && /^https?:\/\//i.test(menuProject.repoUrl.trim()) && (
                   <a
-                    href={menuProject.repoUrl}
+                    href={menuProject.repoUrl.trim()}
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={() => setOpenRepoMenuId(null)}
@@ -1062,13 +1077,25 @@ export function RepoView({
         </section>
       )}
 
-      {/* Recent 3 commits (HEAD + previous 2) file & ZIP downloads */}
-      {project.repoId && (
+      {/* Local scratch: guided ZIP download → GitHub upload → clone onto this project */}
+      {project.repoId && project.repoMeta?.isLocalScratch ? (
+        <ScratchToGitHubCard
+          repoId={project.repoId}
+          projectName={project.name}
+          settings={settings}
+          onOpenSettings={onOpenSettings}
+          onConnected={(repo, url) => {
+            onRepoSynced(repo, url, project.id, { allowAttachToOrigin: true });
+            setAddingNew(false);
+            setNotice('مخزن گیت‌هاب با موفقیت به همین پروژه متصل شد و توسعه روی آن ادامه می‌یابد.');
+          }}
+        />
+      ) : project.repoId ? (
         <RecentCommitsDownloadCard
           repoId={project.repoId}
           lastSyncedAt={project.repoMeta?.lastSyncedAt}
         />
-      )}
+      ) : null}
 
       {/* File explorer + viewer */}
       {project.repoId && (

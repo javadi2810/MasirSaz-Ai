@@ -7,7 +7,6 @@ import {
   Image as ImageIcon,
   Loader2,
   RefreshCw,
-  Send,
   Sparkles,
   Trash2,
   User,
@@ -26,12 +25,12 @@ import { SafeMessageText } from '@/components/SafeMessageText';
 import { SectionHelpButton } from '@/components/SectionHelpButton';
 import { CopyButton } from '@/components/CopyButton';
 import {
-  AttachmentButton,
   AttachmentPreviewStrip,
   MessageAttachments,
 } from '@/components/ChatAttachmentBar';
 import { ChatArtifactCard } from '@/components/chat/ChatArtifactCard';
 import { ChatImageCard } from '@/components/chat/ChatImageCard';
+import { UnifiedAIComposer } from '@/components/UnifiedAIComposer';
 
 interface ChatViewProps {
   project: ProjectData;
@@ -444,92 +443,78 @@ export function ChatView({
         <div ref={endRef} />
       </div>
 
-      {/* Composer */}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void sendMessage();
-        }}
-        className="rounded-b-2xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#18181b] p-3 space-y-2 shrink-0"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
+      {/* Unified Composer */}
+      <div className="rounded-b-2xl border border-t-0 border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#141416] p-3 shrink-0">
+        <UnifiedAIComposer
+          value={input}
+          onChange={setInput}
+          onSubmit={() => void sendMessage()}
+          onPaste={(e) => void handlePaste(e)}
+          loading={loading || imageLoading}
+          allowEmptySubmit={attachments.length > 0}
+          submitLabel={imageMode ? 'ساخت تصویر' : 'ارسال پیام'}
+          placeholder={
+            imageMode
+              ? 'تصویر موردنظر را توصیف کن...'
+              : 'تغییری بده، فایل/تصویر بخواه یا هر چیزی بپرس...'
+          }
+          attachmentCount={attachments.length}
+          onAddAttachments={imageMode ? undefined : (next) => setAttachments((prev) => [...prev, ...next])}
+          onAttachmentError={(msg) => setError(msg)}
+          topSlot={
+            (imageMode || attachments.length > 0) ? (
+              <div className="space-y-2">
+                {imageMode && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#00d294]">
+                    <span className="inline-flex items-center gap-1.5 font-medium">
+                      <ImageIcon className="w-3.5 h-3.5" />
+                      <span>حالت تولید تصویر فعال است</span>
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        value={aspectRatio}
+                        onChange={(e) => setAspectRatio(e.target.value as AspectRatio)}
+                        aria-label="نسبت تصویر"
+                        className="rounded-lg border border-zinc-200 dark:border-white/[0.1] bg-white dark:bg-[#141416] px-2 py-0.5 text-[10.5px] font-mono text-zinc-700 dark:text-zinc-200"
+                      >
+                        <option value="16:9">16:9</option>
+                        <option value="1:1">1:1</option>
+                        <option value="4:3">4:3</option>
+                        <option value="3:4">3:4</option>
+                        <option value="9:16">9:16</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => setImageMode(false)}
+                        className="text-zinc-400 hover:text-zinc-100 cursor-pointer px-1"
+                      >
+                        بستن
+                      </button>
+                    </div>
+                  </div>
+                )}
+                <AttachmentPreviewStrip
+                  attachments={attachments}
+                  onRemove={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
+                />
+              </div>
+            ) : undefined
+          }
+          plusMenuContent={(closeMenu) => (
             <button
               type="button"
-              onClick={() => setImageMode((v) => !v)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer transition-colors ${
-                imageMode
-                  ? 'border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-[#00d294]'
-                  : 'border-zinc-200 dark:border-white/[0.1] text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-white/[0.06]'
-              }`}
+              onClick={() => {
+                setImageMode((v) => !v);
+                closeMenu();
+              }}
+              className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-[11.5px] hover:bg-zinc-100 dark:hover:bg-white/[0.06] text-zinc-700 dark:text-zinc-200 cursor-pointer"
             >
-              <ImageIcon className="w-3.5 h-3.5" />
-              <span>{imageMode ? 'حالت تولید تصویر فعال است' : 'تولید تصویر'}</span>
+              <ImageIcon className="w-3.5 h-3.5 text-[#00d294] shrink-0" />
+              <span>{imageMode ? 'بازگشت به گفتگوی متنی' : 'تولید تصویر با هوش مصنوعی'}</span>
             </button>
-            {imageMode && (
-              <select
-                value={aspectRatio}
-                onChange={(e) => setAspectRatio(e.target.value as AspectRatio)}
-                aria-label="نسبت تصویر"
-                className="rounded-lg border border-zinc-200 dark:border-white/[0.1] bg-zinc-50 dark:bg-[#09090b] px-2 py-1 text-[11px] font-mono text-zinc-700 dark:text-zinc-200"
-              >
-                <option value="16:9">16:9</option>
-                <option value="1:1">1:1</option>
-                <option value="4:3">4:3</option>
-                <option value="3:4">3:4</option>
-                <option value="9:16">9:16</option>
-              </select>
-            )}
-          </div>
-          <span className="text-[10.5px] text-zinc-400 hidden sm:inline">
-            می‌توانی بگویی «یه فایل PDF / JSON / CSV / SVG بساز» یا «عکس تولید کن»
-          </span>
-        </div>
-
-        <AttachmentPreviewStrip
-          attachments={attachments}
-          onRemove={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
-        />
-
-        <div className="flex items-end gap-2">
-          {!imageMode && (
-            <AttachmentButton
-              existingCount={attachments.length}
-              disabled={loading || imageLoading}
-              onAdd={(next) => setAttachments((prev) => [...prev, ...next])}
-              onError={(msg) => setError(msg)}
-              className="sm:h-[48px] sm:w-[48px]"
-            />
           )}
-          <textarea
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onPaste={(e) => void handlePaste(e)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                void sendMessage();
-              }
-            }}
-            rows={1}
-            placeholder={
-              imageMode
-                ? 'تصویر موردنظر را توصیف کن...'
-                : 'پیام، درخواست فایل یا تصویر...'
-            }
-            className="flex-1 min-w-0 min-h-[46px] sm:min-h-[48px] max-h-32 resize-none rounded-xl border border-zinc-200 dark:border-white/[0.1] bg-zinc-50 dark:bg-[#09090b] px-3.5 py-3 sm:py-2.5 text-[13px] sm:text-sm leading-5 sm:leading-6 text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-[#00d294]"
-          />
-          <button
-            type="submit"
-            disabled={loading || imageLoading || (!input.trim() && attachments.length === 0)}
-            aria-label={imageMode ? 'تولید تصویر' : 'ارسال پیام'}
-            className="h-[46px] sm:h-[48px] px-4 rounded-xl bg-emerald-600 dark:bg-[#00d294] hover:opacity-90 disabled:opacity-45 text-white dark:text-[#09090b] font-semibold inline-flex items-center justify-center gap-1.5 text-xs sm:text-sm cursor-pointer whitespace-nowrap shrink-0"
-          >
-            {imageMode ? <ImageIcon className="w-4 h-4" /> : <Send className="w-4 h-4" />}
-            <span className="hidden sm:inline">{imageMode ? 'ساخت تصویر' : 'ارسال'}</span>
-          </button>
-        </div>
-      </form>
+        />
+      </div>
     </div>
   );
 }

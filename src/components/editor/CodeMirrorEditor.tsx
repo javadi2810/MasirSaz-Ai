@@ -1,8 +1,9 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { EditorState, Compartment, type Extension } from '@codemirror/state';
+import { EditorState, Compartment, RangeSetBuilder, type Extension } from '@codemirror/state';
 import {
+  Decoration,
   EditorView,
   keymap,
   lineNumbers,
@@ -13,7 +14,9 @@ import {
   rectangularSelection,
   crosshairCursor,
   highlightSpecialChars,
+  type DecorationSet,
 } from '@codemirror/view';
+import type { LineHighlightDiff } from './inlineDiff';
 import {
   defaultKeymap,
   history,
@@ -61,6 +64,39 @@ interface CodeMirrorEditorProps {
   wordWrap?: boolean;
   fontSize?: number;
   readOnly?: boolean;
+  highlightedLines?: LineHighlightDiff;
+  scrollToLine?: number;
+  scrollRequestId?: number;
+}
+
+const addedLineDeco = Decoration.line({ class: 'cm-ai-line-added' });
+const modifiedLineDeco = Decoration.line({ class: 'cm-ai-line-modified' });
+
+function buildHighlightExtension(diff?: LineHighlightDiff): Extension {
+  if (!diff || (diff.added.length === 0 && diff.modified.length === 0)) {
+    return [];
+  }
+  const addedSet = new Set(diff.added);
+  const modifiedSet = new Set(diff.modified);
+  const lineEntries: Array<{ line: number; deco: Decoration }> = [];
+  for (const l of modifiedSet) {
+    if (l >= 1) lineEntries.push({ line: l, deco: modifiedLineDeco });
+  }
+  for (const l of addedSet) {
+    if (l >= 1 && !modifiedSet.has(l)) lineEntries.push({ line: l, deco: addedLineDeco });
+  }
+  lineEntries.sort((a, b) => a.line - b.line);
+
+  return EditorView.decorations.compute(['doc'], (state) => {
+    const builder = new RangeSetBuilder<Decoration>();
+    const total = state.doc.lines;
+    for (const entry of lineEntries) {
+      if (entry.line > total) break;
+      const lineObj = state.doc.line(entry.line);
+      builder.add(lineObj.from, lineObj.from, entry.deco);
+    }
+    return builder.finish() as DecorationSet;
+  });
 }
 
 function getFileExtension(filePath: string): string {
@@ -244,6 +280,14 @@ function buildEditorTheme(fontSize: number) {
         padding: '2px 8px',
         cursor: 'pointer',
       },
+      '.cm-line.cm-ai-line-added': {
+        backgroundColor: 'rgba(0, 210, 148, 0.14)',
+        boxShadow: 'inset 3px 0 0 #00d294',
+      },
+      '.cm-line.cm-ai-line-modified': {
+        backgroundColor: 'rgba(245, 158, 11, 0.15)',
+        boxShadow: 'inset 3px 0 0 #f59e0b',
+      },
     },
     { dark: true }
   );
@@ -258,6 +302,9 @@ export function CodeMirrorEditor({
   wordWrap = false,
   fontSize = 13,
   readOnly = false,
+  highlightedLines,
+  scrollToLine,
+  scrollRequestId,
 }: CodeMirrorEditorProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -269,6 +316,7 @@ export function CodeMirrorEditor({
   const wrapCompRef = useRef(new Compartment());
   const themeCompRef = useRef(new Compartment());
   const readOnlyCompRef = useRef(new Compartment());
+  const highlightCompRef = useRef(new Compartment());
 
   useEffect(() => {
     onChangeRef.current = onChange;
@@ -319,6 +367,7 @@ export function CodeMirrorEditor({
         themeCompRef.current.of(buildEditorTheme(fontSize)),
         wrapCompRef.current.of(wordWrap ? EditorView.lineWrapping : []),
         readOnlyCompRef.current.of(EditorState.readOnly.of(readOnly)),
+        highlightCompRef.current.of(buildHighlightExtension(highlightedLines)),
         ...getLanguageExtension(filePath),
         keymap.of([
           {
@@ -400,6 +449,25 @@ export function CodeMirrorEditor({
       effects: readOnlyCompRef.current.reconfigure(EditorState.readOnly.of(readOnly)),
     });
   }, [readOnly]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: highlightCompRef.current.reconfigure(buildHighlightExtension(highlightedLines)),
+    });
+  }, [highlightedLines, filePath]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || !scrollToLine || scrollToLine < 1) return;
+    const clampedLine = Math.min(scrollToLine, view.state.doc.lines);
+    const lineObj = view.state.doc.line(clampedLine);
+    view.dispatch({
+      selection: { anchor: lineObj.from },
+      effects: EditorView.scrollIntoView(lineObj.from, { y: 'center' }),
+    });
+  }, [scrollToLine, scrollRequestId, filePath]);
 
   return (
     <div

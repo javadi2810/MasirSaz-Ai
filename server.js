@@ -3,7 +3,7 @@ import "dotenv/config";
 import express from "express";
 import fs10 from "node:fs";
 import http2 from "node:http";
-import path11 from "node:path";
+import path12 from "node:path";
 import { createServer as createViteServer } from "vite";
 
 // src/lib/server/nextServerShim.ts
@@ -42,7 +42,7 @@ import crypto from "node:crypto";
 import fsSync from "node:fs";
 import fs2 from "node:fs/promises";
 import os from "node:os";
-import path2 from "node:path";
+import path3 from "node:path";
 import { promisify } from "node:util";
 
 // src/lib/githubUrl.ts
@@ -275,7 +275,7 @@ function parsePaxPath(data) {
   return null;
 }
 async function extractTarGzSafe(gzBuffer, targetDir) {
-  const tar = zlib.gunzipSync(gzBuffer);
+  const tar = zlib.gunzipSync(gzBuffer, { maxOutputLength: MAX_TOTAL_BYTES * 2 });
   const resolvedRoot = path.resolve(targetDir);
   await fs.mkdir(resolvedRoot, { recursive: true });
   let offset = 0;
@@ -325,7 +325,7 @@ async function extractTarGzSafe(gzBuffer, targetDir) {
     if (!relPath || relPath.includes("\0")) continue;
     const parts = relPath.split("/").filter(Boolean);
     if (parts.length === 0) continue;
-    if (parts.some((p) => p === ".." || p === ".")) continue;
+    if (parts.some((p) => p === ".." || p === "." || p.toLowerCase() === ".git")) continue;
     if (parts.some((p) => IGNORED_DIRS.has(p))) continue;
     if (size > MAX_FILE_BYTES) continue;
     if (totalWritten + size > MAX_TOTAL_BYTES) break;
@@ -431,26 +431,194 @@ async function fetchGitHubRemoteHeadSha(owner, repo, branch, githubToken) {
   return /^[0-9a-f]{7,40}$/i.test(sha) ? sha : null;
 }
 
+// src/lib/server/fileTypes.ts
+import path2 from "node:path";
+var IMAGE_MIMES = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".ico": "image/x-icon",
+  ".avif": "image/avif",
+  ".bmp": "image/bmp",
+  ".tif": "image/tiff",
+  ".tiff": "image/tiff"
+};
+var AUDIO_MIMES = {
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".ogg": "audio/ogg",
+  ".oga": "audio/ogg",
+  ".m4a": "audio/mp4",
+  ".aac": "audio/aac",
+  ".flac": "audio/flac"
+};
+var VIDEO_MIMES = {
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".mov": "video/quicktime",
+  ".ogv": "video/ogg",
+  ".m4v": "video/mp4"
+};
+var TEXT_MIMES = {
+  ".html": "text/html; charset=utf-8",
+  ".htm": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".scss": "text/plain; charset=utf-8",
+  ".sass": "text/plain; charset=utf-8",
+  ".less": "text/plain; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".cjs": "text/javascript; charset=utf-8",
+  ".jsx": "text/javascript; charset=utf-8",
+  ".ts": "text/plain; charset=utf-8",
+  ".tsx": "text/plain; charset=utf-8",
+  ".mts": "text/plain; charset=utf-8",
+  ".cts": "text/plain; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".jsonc": "application/json; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
+  ".xml": "application/xml; charset=utf-8",
+  ".md": "text/markdown; charset=utf-8",
+  ".mdx": "text/markdown; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
+  ".csv": "text/csv; charset=utf-8",
+  ".yaml": "text/yaml; charset=utf-8",
+  ".yml": "text/yaml; charset=utf-8",
+  ".toml": "text/plain; charset=utf-8",
+  ".sql": "text/plain; charset=utf-8",
+  ".py": "text/plain; charset=utf-8",
+  ".sh": "text/plain; charset=utf-8",
+  ".php": "text/plain; charset=utf-8",
+  ".rs": "text/plain; charset=utf-8",
+  ".go": "text/plain; charset=utf-8",
+  ".java": "text/plain; charset=utf-8",
+  ".kt": "text/plain; charset=utf-8",
+  ".c": "text/plain; charset=utf-8",
+  ".h": "text/plain; charset=utf-8",
+  ".cpp": "text/plain; charset=utf-8",
+  ".hpp": "text/plain; charset=utf-8",
+  ".cs": "text/plain; charset=utf-8",
+  ".rb": "text/plain; charset=utf-8",
+  ".swift": "text/plain; charset=utf-8",
+  ".dart": "text/plain; charset=utf-8",
+  ".vue": "text/plain; charset=utf-8",
+  ".svelte": "text/plain; charset=utf-8",
+  ".astro": "text/plain; charset=utf-8",
+  ".prisma": "text/plain; charset=utf-8",
+  ".graphql": "text/plain; charset=utf-8",
+  ".gql": "text/plain; charset=utf-8",
+  ".rules": "text/plain; charset=utf-8",
+  ".env": "text/plain; charset=utf-8",
+  ".ini": "text/plain; charset=utf-8",
+  ".conf": "text/plain; charset=utf-8",
+  ".log": "text/plain; charset=utf-8"
+};
+var FONT_MIMES = {
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
+  ".eot": "application/vnd.ms-fontobject"
+};
+function classifyFile(relPath) {
+  const ext = path2.extname(relPath).toLowerCase();
+  if (ext === ".svg") {
+    return { kind: "svg", mimeType: "image/svg+xml", ext };
+  }
+  if (ext === ".pdf") {
+    return { kind: "pdf", mimeType: "application/pdf", ext };
+  }
+  if (IMAGE_MIMES[ext]) {
+    return { kind: "image", mimeType: IMAGE_MIMES[ext], ext };
+  }
+  if (AUDIO_MIMES[ext]) {
+    return { kind: "audio", mimeType: AUDIO_MIMES[ext], ext };
+  }
+  if (VIDEO_MIMES[ext]) {
+    return { kind: "video", mimeType: VIDEO_MIMES[ext], ext };
+  }
+  if (FONT_MIMES[ext]) {
+    return { kind: "binary", mimeType: FONT_MIMES[ext], ext };
+  }
+  if (TEXT_MIMES[ext]) {
+    return { kind: "text", mimeType: TEXT_MIMES[ext], ext };
+  }
+  if (ext === ".wasm") {
+    return { kind: "binary", mimeType: "application/wasm", ext };
+  }
+  if (ext === ".zip") {
+    return { kind: "binary", mimeType: "application/zip", ext };
+  }
+  return { kind: "text", mimeType: "application/octet-stream", ext };
+}
+function buildHexPreview(buffer, maxBytes = 2048) {
+  const slice = buffer.subarray(0, maxBytes);
+  const lines = [];
+  for (let offset = 0; offset < slice.length; offset += 16) {
+    const chunk = slice.subarray(offset, offset + 16);
+    const addr = offset.toString(16).padStart(8, "0");
+    const hexParts = [];
+    for (let i = 0; i < 16; i += 1) {
+      if (i < chunk.length) {
+        hexParts.push(chunk[i].toString(16).padStart(2, "0"));
+      } else {
+        hexParts.push("  ");
+      }
+    }
+    const hex = `${hexParts.slice(0, 8).join(" ")}  ${hexParts.slice(8).join(" ")}`;
+    let ascii = "";
+    for (let i = 0; i < chunk.length; i += 1) {
+      const byte = chunk[i];
+      ascii += byte >= 32 && byte <= 126 ? String.fromCharCode(byte) : ".";
+    }
+    lines.push(`${addr}  ${hex}  |${ascii}|`);
+  }
+  if (buffer.length > maxBytes) {
+    lines.push(`... (${buffer.length.toLocaleString("en-US")} bytes total)`);
+  }
+  return lines.join("\n");
+}
+function isSensitiveRepoFile(relPath) {
+  const normalized = relPath.replace(/\\/g, "/").replace(/^\/+/, "");
+  const segments = normalized.split("/");
+  if (segments.some((s) => {
+    const lower = s.toLowerCase();
+    return lower === ".git" || lower === ".masirsaz-meta.json" || s === "..";
+  })) {
+    return true;
+  }
+  const base = (segments[segments.length - 1] || "").toLowerCase();
+  if (base.startsWith(".env") && base !== ".env.example" && base !== ".env.local.example") {
+    return true;
+  }
+  if (base.endsWith(".pem") || base.endsWith(".key") || base === ".npmrc" || base === ".pypirc" || base.startsWith("id_rsa") || base.startsWith("id_ed25519")) {
+    return true;
+  }
+  return false;
+}
+
 // src/lib/server/gitService.ts
 var execFileAsync = promisify(execFile);
 function resolveInitialReposBaseDir() {
   const custom = process.env.MASIRSAZ_REPOS_DIR?.trim();
   if (custom) {
-    return path2.resolve(custom);
+    return path3.resolve(custom);
   }
   const isServerless = Boolean(
     process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.LAMBDA_TASK_ROOT || process.env.NETLIFY
   );
   if (isServerless) {
-    return path2.join(os.tmpdir(), "masirsaz-repos");
+    return path3.join(os.tmpdir(), "masirsaz-repos");
   }
-  const defaultDir = path2.resolve(process.cwd(), "data", "repos");
+  const defaultDir = path3.resolve(process.cwd(), "data", "repos");
   try {
     fsSync.mkdirSync(defaultDir, { recursive: true });
     fsSync.accessSync(defaultDir, fsSync.constants.W_OK);
     return defaultDir;
   } catch {
-    return path2.join(os.tmpdir(), "masirsaz-repos");
+    return path3.join(os.tmpdir(), "masirsaz-repos");
   }
 }
 var REPOS_BASE_DIR = resolveInitialReposBaseDir();
@@ -462,7 +630,7 @@ async function ensureWritableReposBaseDir() {
   } catch (err) {
     const code = err?.code;
     if (code === "EROFS" || code === "EACCES" || code === "EPERM") {
-      const tmpBase = path2.join(os.tmpdir(), "masirsaz-repos");
+      const tmpBase = path3.join(os.tmpdir(), "masirsaz-repos");
       await fs2.mkdir(tmpBase, { recursive: true });
       REPOS_BASE_DIR = tmpBase;
       return REPOS_BASE_DIR;
@@ -477,7 +645,7 @@ function isGitUnavailableError(err) {
 }
 async function readStoredRepoMeta(repoDir) {
   try {
-    const raw = await fs2.readFile(path2.join(repoDir, ".masirsaz-meta.json"), "utf-8");
+    const raw = await fs2.readFile(path3.join(repoDir, ".masirsaz-meta.json"), "utf-8");
     return JSON.parse(raw);
   } catch {
     return null;
@@ -487,7 +655,7 @@ async function hasGitDirectory(repoDir) {
   try {
     const st = await fs2.stat(
       /*turbopackIgnore: true*/
-      path2.join(repoDir, ".git")
+      path3.join(repoDir, ".git")
     );
     return st.isDirectory();
   } catch {
@@ -584,8 +752,8 @@ function resolveSafeRepoDir(repoId) {
   if (!/^[a-z0-9_-]{3,100}$/.test(safeId)) {
     throw new Error("\u0634\u0646\u0627\u0633\u0647 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A.");
   }
-  const resolved = path2.resolve(REPOS_BASE_DIR, safeId);
-  if (!resolved.startsWith(REPOS_BASE_DIR + path2.sep)) {
+  const resolved = path3.resolve(REPOS_BASE_DIR, safeId);
+  if (!resolved.startsWith(REPOS_BASE_DIR + path3.sep)) {
     throw new Error("\u0645\u0633\u06CC\u0631 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u063A\u06CC\u0631\u0645\u062C\u0627\u0632 \u0627\u0633\u062A.");
   }
   return resolved;
@@ -597,11 +765,11 @@ function resolveSafeFileInRepo(repoId, relPath) {
     throw new Error("\u0645\u0633\u06CC\u0631 \u0641\u0627\u06CC\u0644 \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A.");
   }
   const parts = cleaned.split("/");
-  if (parts.some((p) => p === ".." || p === ".git")) {
+  if (parts.some((p) => p === ".." || p.toLowerCase() === ".git")) {
     throw new Error("\u062F\u0633\u062A\u0631\u0633\u06CC \u0628\u0647 \u0627\u06CC\u0646 \u0645\u0633\u06CC\u0631 \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A.");
   }
-  const filePath = path2.resolve(repoDir, cleaned);
-  if (!filePath.startsWith(repoDir + path2.sep)) {
+  const filePath = path3.resolve(repoDir, cleaned);
+  if (!filePath.startsWith(repoDir + path3.sep)) {
     throw new Error("\u062F\u0633\u062A\u0631\u0633\u06CC \u062E\u0627\u0631\u062C \u0627\u0632 \u0645\u062D\u062F\u0648\u062F\u0647 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A.");
   }
   return { repoDir, filePath, normalizedRel: cleaned };
@@ -795,7 +963,7 @@ async function pullOrResetReadOnlyClone(repoDir, githubToken, opts) {
   }
 }
 async function writeRepoMeta(repoDir, summary, extra) {
-  const metaPath = path2.join(repoDir, ".masirsaz-meta.json");
+  const metaPath = path3.join(repoDir, ".masirsaz-meta.json");
   const payload = {
     id: summary.id,
     url: summary.url,
@@ -808,9 +976,9 @@ async function writeRepoMeta(repoDir, summary, extra) {
 }
 async function recloneAtomically(url, repoDir, githubToken) {
   const baseDir = await ensureWritableReposBaseDir();
-  const tmpDir = path2.join(
+  const tmpDir = path3.join(
     baseDir,
-    `.tmp_${path2.basename(repoDir)}_${crypto.randomBytes(4).toString("hex")}`
+    `.tmp_${path3.basename(repoDir)}_${crypto.randomBytes(4).toString("hex")}`
   );
   await fs2.rm(tmpDir, { recursive: true, force: true }).catch(() => {
   });
@@ -827,9 +995,9 @@ async function recloneAtomically(url, repoDir, githubToken) {
 }
 async function syncViaGitHubArchiveAtomically(parsed, repoDir, githubToken, context = "clone") {
   const baseDir = await ensureWritableReposBaseDir();
-  const tmpDir = path2.join(
+  const tmpDir = path3.join(
     baseDir,
-    `.tmp_${path2.basename(repoDir)}_${crypto.randomBytes(4).toString("hex")}`
+    `.tmp_${path3.basename(repoDir)}_${crypto.randomBytes(4).toString("hex")}`
   );
   await fs2.rm(tmpDir, { recursive: true, force: true }).catch(() => {
   });
@@ -949,10 +1117,13 @@ async function pullExistingRepoDetailed(repoId, githubToken, opts) {
   await ensureWritableReposBaseDir();
   const repoDir = resolveSafeRepoDir(repoId);
   const hadToken = Boolean(githubToken && githubToken.trim());
-  return withRepoLock(path2.basename(repoDir), async () => {
+  return withRepoLock(path3.basename(repoDir), async () => {
     const meta = await readStoredRepoMeta(repoDir);
     if (!meta) {
       throw new Error("\u0627\u06CC\u0646 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F. \u0644\u0637\u0641\u0627\u064B \u062F\u0648\u0628\u0627\u0631\u0647 \u06A9\u0644\u0648\u0646 \u06A9\u0646\u06CC\u062F.");
+    }
+    if (meta.mode === "local_scratch" || meta.isLocalScratch) {
+      throw new Error("\u0627\u06CC\u0646 \u067E\u0631\u0648\u0698\u0647 \u0628\u0647\u200C\u0635\u0648\u0631\u062A \u0645\u062D\u0644\u06CC \u0633\u0627\u062E\u062A\u0647 \u0634\u062F\u0647 \u0648 \u0647\u0646\u0648\u0632 \u0628\u0647 \u06AF\u06CC\u062A\u200C\u0647\u0627\u0628 \u0645\u062A\u0635\u0644 \u0646\u06CC\u0633\u062A.");
     }
     const parsed = parseAndValidateGitHubUrl(meta.url);
     const hasGitDir2 = await hasGitDirectory(repoDir);
@@ -1001,6 +1172,17 @@ async function checkRepoRemoteUpdates(repoId, githubToken) {
   const meta = await readStoredRepoMeta(repoDir);
   if (!meta) {
     throw new Error("\u0627\u06CC\u0646 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F. \u0644\u0637\u0641\u0627\u064B \u062F\u0648\u0628\u0627\u0631\u0647 \u06A9\u0644\u0648\u0646 \u06A9\u0646\u06CC\u062F.");
+  }
+  if (meta.mode === "local_scratch" || meta.isLocalScratch) {
+    return {
+      repoId: meta.id,
+      url: "",
+      branch: "local",
+      localHash: "",
+      remoteHash: null,
+      hasUpdates: false,
+      checkedAt: (/* @__PURE__ */ new Date()).toISOString()
+    };
   }
   const parsed = parseAndValidateGitHubUrl(meta.url);
   const hasGitDir2 = await hasGitDirectory(repoDir);
@@ -1117,13 +1299,13 @@ async function getRepoTree(repoId, maxEntries = 1200) {
       if (entry.name === ".masirsaz-meta.json") continue;
       if (entry.isDirectory()) {
         if (IGNORED_DIRS2.has(entry.name)) continue;
-        const full = path2.join(currentDir, entry.name);
-        const rel = path2.relative(repoDir, full).replace(/\\/g, "/");
+        const full = path3.join(currentDir, entry.name);
+        const rel = path3.relative(repoDir, full).replace(/\\/g, "/");
         collected.push({ path: rel, name: entry.name, type: "dir" });
         await walk(full, depth + 1);
       } else if (entry.isFile()) {
-        const full = path2.join(currentDir, entry.name);
-        const rel = path2.relative(repoDir, full).replace(/\\/g, "/");
+        const full = path3.join(currentDir, entry.name);
+        const rel = path3.relative(repoDir, full).replace(/\\/g, "/");
         const st = await fs2.stat(full).catch(() => null);
         collected.push({
           path: rel,
@@ -1138,10 +1320,28 @@ async function getRepoTree(repoId, maxEntries = 1200) {
   return collected;
 }
 async function readRepoFile(repoId, relPath, maxBytes = 9e4) {
-  const { filePath, normalizedRel } = resolveSafeFileInRepo(repoId, relPath);
-  const st = await fs2.stat(
+  const { repoDir, filePath, normalizedRel } = resolveSafeFileInRepo(repoId, relPath);
+  if (isSensitiveRepoFile(normalizedRel)) {
+    throw new Error("\u062F\u0633\u062A\u0631\u0633\u06CC \u0628\u0647 \u0627\u06CC\u0646 \u0641\u0627\u06CC\u0644 \u062D\u0633\u0627\u0633 \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A.");
+  }
+  const realRepo = await fs2.realpath(
+    /*turbopackIgnore: true*/
+    repoDir
+  );
+  const realFile = await fs2.realpath(
     /*turbopackIgnore: true*/
     filePath
+  );
+  if (!realFile.startsWith(realRepo + path3.sep)) {
+    throw new Error("\u0645\u0633\u06CC\u0631 \u0641\u0627\u06CC\u0644 \u062E\u0627\u0631\u062C \u0627\u0632 \u0645\u062D\u062F\u0648\u062F\u0647 \u0645\u062E\u0632\u0646 \u0627\u0633\u062A.");
+  }
+  const realRel = path3.relative(realRepo, realFile).replace(/\\/g, "/");
+  if (isSensitiveRepoFile(realRel)) {
+    throw new Error("\u062F\u0633\u062A\u0631\u0633\u06CC \u0628\u0647 \u0627\u06CC\u0646 \u0641\u0627\u06CC\u0644 \u062D\u0633\u0627\u0633 \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A.");
+  }
+  const st = await fs2.stat(
+    /*turbopackIgnore: true*/
+    realFile
   );
   if (!st.isFile()) {
     throw new Error("\u0645\u0633\u06CC\u0631 \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647 \u06CC\u06A9 \u0641\u0627\u06CC\u0644 \u0646\u06CC\u0633\u062A.");
@@ -1149,7 +1349,7 @@ async function readRepoFile(repoId, relPath, maxBytes = 9e4) {
   const readLen = Math.min(st.size, maxBytes);
   const handle = await fs2.open(
     /*turbopackIgnore: true*/
-    filePath,
+    realFile,
     "r"
   );
   try {
@@ -1264,14 +1464,15 @@ async function buildRepoSummary(id, url, owner, repo, fallbackSyncedAt) {
     branch,
     lastSyncedAt: fallbackSyncedAt || (/* @__PURE__ */ new Date()).toISOString(),
     fileCount,
-    lastCommit: commits[0] ? `${commits[0].hash} \u2014 ${commits[0].message}` : "\u0628\u062F\u0648\u0646 \u06A9\u0627\u0645\u06CC\u062A",
+    lastCommit: meta?.mode === "local_scratch" || meta?.isLocalScratch ? "\u0641\u0636\u0627\u06CC \u06A9\u0627\u0631\u06CC \u0645\u062D\u0644\u06CC (\u0634\u0631\u0648\u0639 \u0627\u0632 \u0635\u0641\u0631)" : commits[0] ? `${commits[0].hash} \u2014 ${commits[0].message}` : "\u0628\u062F\u0648\u0646 \u06A9\u0627\u0645\u06CC\u062A",
     commits,
-    latestCommitFiles: latestCommitFiles.slice(0, 120)
+    latestCommitFiles: latestCommitFiles.slice(0, 120),
+    isLocalScratch: Boolean(meta?.mode === "local_scratch" || meta?.isLocalScratch)
   };
 }
 function isReadableTextFile(relPath) {
   const lower = relPath.toLowerCase();
-  const base = path2.basename(lower);
+  const base = path3.basename(lower);
   if (lower.endsWith("package-lock.json") || lower.endsWith("yarn.lock") || lower.endsWith("pnpm-lock.yaml") || base.endsWith(".pem") || base.endsWith(".key") || base.endsWith(".p12") || base.endsWith(".pfx")) {
     return false;
   }
@@ -1281,7 +1482,7 @@ function isReadableTextFile(relPath) {
   if (base === "dockerfile" || base === "readme" || base === ".env.example" || base === ".env.local.example" || base === ".gitignore" || base === ".editorconfig") {
     return true;
   }
-  const ext = path2.extname(lower);
+  const ext = path3.extname(lower);
   return TEXT_EXTENSIONS.has(ext);
 }
 var lastAutoSyncAt = /* @__PURE__ */ new Map();
@@ -1446,7 +1647,7 @@ async function buildRepoContext(repoId, opts = {}) {
     for (const f of files) {
       if (candidateSet.size >= budget.maxFiles) break;
       const lowerF = f.toLowerCase();
-      const base = path2.basename(lowerF);
+      const base = path3.basename(lowerF);
       if (query.includes(lowerF) || base.length >= 5 && query.includes(base)) {
         tryAdd(f);
       }
@@ -1598,7 +1799,7 @@ function resolveLocalImports(sourceFilePath, sourceContent, allFilePaths, maxImp
       specifiers.add(spec);
     }
   }
-  const dir = path2.posix.dirname(sourceFilePath.replace(/\\/g, "/"));
+  const dir = path3.posix.dirname(sourceFilePath.replace(/\\/g, "/"));
   const candidateExts = ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".css", ".scss", ".json"];
   const indexExts = ["/index.ts", "/index.tsx", "/index.js", "/index.jsx"];
   const resolved = [];
@@ -1610,7 +1811,7 @@ function resolveLocalImports(sourceFilePath, sourceContent, allFilePaths, maxImp
       const stripped = spec.slice(2);
       baseCandidates.push(`src/${stripped}`, stripped);
     } else {
-      baseCandidates.push(path2.posix.normalize(path2.posix.join(dir, spec)));
+      baseCandidates.push(path3.posix.normalize(path3.posix.join(dir, spec)));
     }
     let found = null;
     for (const base of baseCandidates) {
@@ -1757,167 +1958,146 @@ ${snippets.join("\n\n")}` : ""
     }
   };
 }
+function escapeHtmlBasic(str) {
+  return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+async function createLocalScratchWorkspace(params) {
+  const rawName = String(params.name || "my-site").trim().slice(0, 80);
+  const slug = rawName.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "site";
+  const suffix = crypto.randomBytes(4).toString("hex");
+  const id = `local_${slug}_${suffix}`.replace(/[^a-z0-9_-]/g, "_");
+  await ensureWritableReposBaseDir();
+  const repoDir = resolveSafeRepoDir(id);
+  await fs2.mkdir(repoDir, { recursive: true });
+  const template = params.template === "static-html" ? "static-html" : "blank";
+  const safeTitle = escapeHtmlBasic(rawName);
+  if (template === "static-html") {
+    await fs2.writeFile(
+      path3.join(repoDir, "index.html"),
+      `<!doctype html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>${safeTitle}</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main class="container">
+      <h1>${safeTitle}</h1>
+      <p>\u067E\u0631\u0648\u0698\u0647 \u0645\u062D\u0644\u06CC \u0622\u0645\u0627\u062F\u0647 \u0627\u0633\u062A. \u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u06CC\u062F \u0627\u0632 \u0647\u0645\u06CC\u0646\u200C\u062C\u0627 \u06A9\u062F \u0631\u0627 \u0648\u06CC\u0631\u0627\u06CC\u0634 \u06A9\u0646\u06CC\u062F \u06CC\u0627 \u0627\u0632 \u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC \u0628\u062E\u0648\u0627\u0647\u06CC\u062F \u0635\u0641\u062D\u0627\u062A \u0648 \u0642\u0627\u0628\u0644\u06CC\u062A\u200C\u0647\u0627 \u0631\u0627 \u067E\u06CC\u0627\u062F\u0647\u200C\u0633\u0627\u0632\u06CC \u06A9\u0646\u062F.</p>
+      <button id="demo-btn" type="button">\u062A\u0633\u062A \u062A\u0639\u0627\u0645\u0644</button>
+      <p id="status" class="status"></p>
+    </main>
+    <script src="app.js"></script>
+  </body>
+</html>
+`,
+      "utf-8"
+    );
+    await fs2.writeFile(
+      path3.join(repoDir, "styles.css"),
+      `:root {
+  color-scheme: dark;
+  --bg: #0f172a;
+  --card: #1e293b;
+  --text: #f1f5f9;
+  --muted: #94a3b8;
+  --accent: #00d294;
+}
 
-// src/lib/server/fileTypes.ts
-import path3 from "node:path";
-var IMAGE_MIMES = {
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".gif": "image/gif",
-  ".webp": "image/webp",
-  ".ico": "image/x-icon",
-  ".avif": "image/avif",
-  ".bmp": "image/bmp",
-  ".tif": "image/tiff",
-  ".tiff": "image/tiff"
-};
-var AUDIO_MIMES = {
-  ".mp3": "audio/mpeg",
-  ".wav": "audio/wav",
-  ".ogg": "audio/ogg",
-  ".oga": "audio/ogg",
-  ".m4a": "audio/mp4",
-  ".aac": "audio/aac",
-  ".flac": "audio/flac"
-};
-var VIDEO_MIMES = {
-  ".mp4": "video/mp4",
-  ".webm": "video/webm",
-  ".mov": "video/quicktime",
-  ".ogv": "video/ogg",
-  ".m4v": "video/mp4"
-};
-var TEXT_MIMES = {
-  ".html": "text/html; charset=utf-8",
-  ".htm": "text/html; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".scss": "text/plain; charset=utf-8",
-  ".sass": "text/plain; charset=utf-8",
-  ".less": "text/plain; charset=utf-8",
-  ".js": "text/javascript; charset=utf-8",
-  ".mjs": "text/javascript; charset=utf-8",
-  ".cjs": "text/javascript; charset=utf-8",
-  ".jsx": "text/javascript; charset=utf-8",
-  ".ts": "text/plain; charset=utf-8",
-  ".tsx": "text/plain; charset=utf-8",
-  ".mts": "text/plain; charset=utf-8",
-  ".cts": "text/plain; charset=utf-8",
-  ".json": "application/json; charset=utf-8",
-  ".jsonc": "application/json; charset=utf-8",
-  ".webmanifest": "application/manifest+json; charset=utf-8",
-  ".xml": "application/xml; charset=utf-8",
-  ".md": "text/markdown; charset=utf-8",
-  ".mdx": "text/markdown; charset=utf-8",
-  ".txt": "text/plain; charset=utf-8",
-  ".csv": "text/csv; charset=utf-8",
-  ".yaml": "text/yaml; charset=utf-8",
-  ".yml": "text/yaml; charset=utf-8",
-  ".toml": "text/plain; charset=utf-8",
-  ".sql": "text/plain; charset=utf-8",
-  ".py": "text/plain; charset=utf-8",
-  ".sh": "text/plain; charset=utf-8",
-  ".php": "text/plain; charset=utf-8",
-  ".rs": "text/plain; charset=utf-8",
-  ".go": "text/plain; charset=utf-8",
-  ".java": "text/plain; charset=utf-8",
-  ".kt": "text/plain; charset=utf-8",
-  ".c": "text/plain; charset=utf-8",
-  ".h": "text/plain; charset=utf-8",
-  ".cpp": "text/plain; charset=utf-8",
-  ".hpp": "text/plain; charset=utf-8",
-  ".cs": "text/plain; charset=utf-8",
-  ".rb": "text/plain; charset=utf-8",
-  ".swift": "text/plain; charset=utf-8",
-  ".dart": "text/plain; charset=utf-8",
-  ".vue": "text/plain; charset=utf-8",
-  ".svelte": "text/plain; charset=utf-8",
-  ".astro": "text/plain; charset=utf-8",
-  ".prisma": "text/plain; charset=utf-8",
-  ".graphql": "text/plain; charset=utf-8",
-  ".gql": "text/plain; charset=utf-8",
-  ".rules": "text/plain; charset=utf-8",
-  ".env": "text/plain; charset=utf-8",
-  ".ini": "text/plain; charset=utf-8",
-  ".conf": "text/plain; charset=utf-8",
-  ".log": "text/plain; charset=utf-8"
-};
-var FONT_MIMES = {
-  ".woff": "font/woff",
-  ".woff2": "font/woff2",
-  ".ttf": "font/ttf",
-  ".otf": "font/otf",
-  ".eot": "application/vnd.ms-fontobject"
-};
-function classifyFile(relPath) {
-  const ext = path3.extname(relPath).toLowerCase();
-  if (ext === ".svg") {
-    return { kind: "svg", mimeType: "image/svg+xml", ext };
-  }
-  if (ext === ".pdf") {
-    return { kind: "pdf", mimeType: "application/pdf", ext };
-  }
-  if (IMAGE_MIMES[ext]) {
-    return { kind: "image", mimeType: IMAGE_MIMES[ext], ext };
-  }
-  if (AUDIO_MIMES[ext]) {
-    return { kind: "audio", mimeType: AUDIO_MIMES[ext], ext };
-  }
-  if (VIDEO_MIMES[ext]) {
-    return { kind: "video", mimeType: VIDEO_MIMES[ext], ext };
-  }
-  if (FONT_MIMES[ext]) {
-    return { kind: "binary", mimeType: FONT_MIMES[ext], ext };
-  }
-  if (TEXT_MIMES[ext]) {
-    return { kind: "text", mimeType: TEXT_MIMES[ext], ext };
-  }
-  if (ext === ".wasm") {
-    return { kind: "binary", mimeType: "application/wasm", ext };
-  }
-  if (ext === ".zip") {
-    return { kind: "binary", mimeType: "application/zip", ext };
-  }
-  return { kind: "text", mimeType: "application/octet-stream", ext };
+* {
+  box-sizing: border-box;
 }
-function buildHexPreview(buffer, maxBytes = 2048) {
-  const slice = buffer.subarray(0, maxBytes);
-  const lines = [];
-  for (let offset = 0; offset < slice.length; offset += 16) {
-    const chunk = slice.subarray(offset, offset + 16);
-    const addr = offset.toString(16).padStart(8, "0");
-    const hexParts = [];
-    for (let i = 0; i < 16; i += 1) {
-      if (i < chunk.length) {
-        hexParts.push(chunk[i].toString(16).padStart(2, "0"));
-      } else {
-        hexParts.push("  ");
-      }
-    }
-    const hex = `${hexParts.slice(0, 8).join(" ")}  ${hexParts.slice(8).join(" ")}`;
-    let ascii = "";
-    for (let i = 0; i < chunk.length; i += 1) {
-      const byte = chunk[i];
-      ascii += byte >= 32 && byte <= 126 ? String.fromCharCode(byte) : ".";
-    }
-    lines.push(`${addr}  ${hex}  |${ascii}|`);
-  }
-  if (buffer.length > maxBytes) {
-    lines.push(`... (${buffer.length.toLocaleString("en-US")} bytes total)`);
-  }
-  return lines.join("\n");
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  font-family: Vazirmatn, system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--text);
 }
-function isSensitiveRepoFile(relPath) {
-  const normalized = relPath.replace(/\\/g, "/").replace(/^\/+/, "");
-  const segments = normalized.split("/");
-  if (segments.some((s) => s === ".git" || s === ".masirsaz-meta.json" || s === "..")) {
-    return true;
+
+.container {
+  max-width: 560px;
+  width: 100%;
+  padding: 28px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--card);
+}
+
+h1 {
+  margin: 0 0 12px;
+  font-size: 24px;
+}
+
+p {
+  margin: 0 0 18px;
+  line-height: 1.8;
+  color: var(--muted);
+}
+
+button {
+  border: 0;
+  border-radius: 10px;
+  padding: 10px 18px;
+  font: inherit;
+  font-weight: 700;
+  background: var(--accent);
+  color: #09090b;
+  cursor: pointer;
+}
+
+.status {
+  margin-top: 14px;
+  margin-bottom: 0;
+  color: var(--accent);
+  font-size: 14px;
+}
+`,
+      "utf-8"
+    );
+    await fs2.writeFile(
+      path3.join(repoDir, "app.js"),
+      `const btn = document.getElementById('demo-btn');
+const status = document.getElementById('status');
+
+let clicks = 0;
+if (btn && status) {
+  btn.addEventListener('click', () => {
+    clicks += 1;
+    status.textContent = \`\u062A\u0639\u062F\u0627\u062F \u06A9\u0644\u06CC\u06A9\u200C\u0647\u0627: \${clicks} \u2014 \u0627\u0633\u06A9\u0631\u06CC\u067E\u062A \u0628\u0627 \u0645\u0648\u0641\u0642\u06CC\u062A \u0627\u062C\u0631\u0627 \u0634\u062F.\`;
+  });
+}
+`,
+      "utf-8"
+    );
+  } else {
+    await fs2.writeFile(path3.join(repoDir, "index.html"), "", "utf-8");
   }
-  const base = segments[segments.length - 1] || "";
-  if (base.startsWith(".env") && base !== ".env.example" && base !== ".env.local.example") {
-    return true;
-  }
-  return false;
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  const meta = {
+    id,
+    url: "",
+    owner: "local",
+    repo: slug,
+    branch: "local",
+    mode: "local_scratch",
+    isLocalScratch: true,
+    lastSyncedAt: now,
+    commits: [],
+    latestCommitFiles: []
+  };
+  await fs2.writeFile(
+    path3.join(repoDir, ".masirsaz-meta.json"),
+    JSON.stringify(meta, null, 2),
+    "utf-8"
+  );
+  return buildRepoSummary(id, "", "local", slug, now);
 }
 
 // src/lib/server/repoPreviewService.ts
@@ -2478,6 +2658,9 @@ async function startRepoPreview(repoId, requestedMode) {
         return;
       }
       if (!ready) {
+        stopChild(child);
+        state.child = null;
+        state.port = null;
         state.status = "error";
         state.error = "\u0633\u0631\u0648\u0631 \u067E\u0631\u0648\u0698\u0647 \u062F\u0631 \u0632\u0645\u0627\u0646 \u0645\u062C\u0627\u0632 \u0631\u0648\u06CC \u067E\u0648\u0631\u062A \u067E\u0627\u0633\u062E \u0646\u062F\u0627\u062F. \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u0628\u0647 \u0641\u0627\u06CC\u0644 .env \u06CC\u0627 \u062F\u06CC\u062A\u0627\u0628\u06CC\u0633 \u0646\u06CC\u0627\u0632 \u062F\u0627\u0634\u062A\u0647 \u0628\u0627\u0634\u062F.";
         state.checks = await runRepoHealthChecks(repoId, null);
@@ -2500,7 +2683,13 @@ async function resolveStaticPreviewFile(repoId, subPath) {
   const detection = await detectRepoPreviewConfig(repoId);
   if (!detection.staticRoot) return null;
   const staticDir = detection.staticRoot === "." ? repoDir : path4.resolve(repoDir, detection.staticRoot);
-  const cleaned = decodeURIComponent(String(subPath || "")).replace(/\\/g, "/").replace(/^\/+/, "");
+  let decoded = "";
+  try {
+    decoded = decodeURIComponent(String(subPath || ""));
+  } catch {
+    return null;
+  }
+  const cleaned = decoded.replace(/\\/g, "/").replace(/^\/+/, "");
   const rel = cleaned || "index.html";
   if (rel.includes("\0") || isSensitiveRepoFile(rel)) return null;
   let candidate = path4.resolve(staticDir, rel);
@@ -2522,6 +2711,10 @@ async function resolveStaticPreviewFile(repoId, subPath) {
   const realStatic = await fs3.realpath(staticDir);
   const realCandidate = await fs3.realpath(candidate);
   if (realCandidate !== realStatic && !realCandidate.startsWith(realStatic + path4.sep)) {
+    return null;
+  }
+  const realRel = path4.relative(realStatic, realCandidate).replace(/\\/g, "/");
+  if (isSensitiveRepoFile(realRel)) {
     return null;
   }
   const info = classifyFile(realCandidate);
@@ -2884,6 +3077,7 @@ function formatBackendScanForAI(scan) {
 }
 
 // src/lib/server/aiService.ts
+import crypto2 from "node:crypto";
 import { GoogleGenAI } from "@google/genai";
 
 // src/lib/aiKeyConfig.ts
@@ -2903,6 +3097,414 @@ function sanitizeApiKey(raw) {
     }
   }
   return cleaned;
+}
+
+// src/lib/server/browserProbe.ts
+import dns from "node:dns/promises";
+import net2 from "node:net";
+var MAX_REDIRECTS = 4;
+var MAX_HTML_BYTES = 15e5;
+var FETCH_TIMEOUT_MS = 1e4;
+var ASSET_TIMEOUT_MS = 5e3;
+var MAX_ASSET_CHECKS = 6;
+function isPrivateOrBlockedIp(ip) {
+  const normalized = ip.trim().toLowerCase();
+  if (!normalized) return true;
+  const mappedMatch = /^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(normalized);
+  if (mappedMatch) {
+    return isPrivateOrBlockedIp(mappedMatch[1]);
+  }
+  const family = net2.isIP(normalized);
+  if (family === 4) {
+    const parts = normalized.split(".").map(Number);
+    if (parts.length !== 4 || parts.some((n) => Number.isNaN(n) || n < 0 || n > 255)) {
+      return true;
+    }
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a >= 224) return true;
+    return false;
+  }
+  if (family === 6) {
+    if (normalized === "::" || normalized === "::1") return true;
+    if (normalized.startsWith("fc") || normalized.startsWith("fd")) return true;
+    if (normalized.startsWith("fe8") || normalized.startsWith("fe9") || normalized.startsWith("fea") || normalized.startsWith("feb")) {
+      return true;
+    }
+    if (normalized.startsWith("ff")) return true;
+    return false;
+  }
+  return true;
+}
+async function validateSafePublicUrl(rawUrl) {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    throw new Error("\u0644\u0637\u0641\u0627\u064B \u0622\u062F\u0631\u0633 \u0648\u0628\u200C\u0633\u0627\u06CC\u062A \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F.");
+  }
+  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  let parsed;
+  try {
+    parsed = new URL(withScheme);
+  } catch {
+    throw new Error("\u0622\u062F\u0631\u0633 \u0648\u0628\u200C\u0633\u0627\u06CC\u062A \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A. \u0645\u062B\u0627\u0644: https://example.com");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("\u0641\u0642\u0637 \u0622\u062F\u0631\u0633\u200C\u0647\u0627\u06CC http \u0648 https \u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u06CC \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.");
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (!host || host === "localhost" || host.endsWith(".local") || host.endsWith(".internal")) {
+    throw new Error(
+      "\u062A\u0633\u062A \u0632\u0646\u062F\u0647 \u0633\u0631\u0648\u0631 \u0641\u0642\u0637 \u0631\u0648\u06CC \u0622\u062F\u0631\u0633\u200C\u0647\u0627\u06CC \u0639\u0645\u0648\u0645\u06CC \u0627\u06CC\u0646\u062A\u0631\u0646\u062A \u0645\u062C\u0627\u0632 \u0627\u0633\u062A (localhost \u06CC\u0627 \u0622\u062F\u0631\u0633\u200C\u0647\u0627\u06CC \u062F\u0627\u062E\u0644\u06CC \u0645\u0633\u062F\u0648\u062F \u0647\u0633\u062A\u0646\u062F)."
+    );
+  }
+  if (net2.isIP(host)) {
+    if (isPrivateOrBlockedIp(host)) {
+      throw new Error("\u0622\u062F\u0631\u0633 IP \u062E\u0635\u0648\u0635\u06CC \u06CC\u0627 \u0644\u0648\u06A9\u0627\u0644 \u0642\u0627\u0628\u0644 \u062A\u0633\u062A \u0627\u0632 \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0646\u06CC\u0633\u062A.");
+    }
+    return parsed;
+  }
+  let addresses;
+  try {
+    addresses = await dns.lookup(host, { all: true, verbatim: true });
+  } catch {
+    throw new Error(`\u062F\u0627\u0645\u0646\u0647 \xAB${host}\xBB \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F. \u0622\u062F\u0631\u0633 \u0633\u0627\u06CC\u062A \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F.`);
+  }
+  if (!addresses.length || addresses.some((a) => isPrivateOrBlockedIp(a.address))) {
+    throw new Error("\u0622\u062F\u0631\u0633 \u0645\u0642\u0635\u062F \u0628\u0647 \u0634\u0628\u06A9\u0647 \u062F\u0627\u062E\u0644\u06CC \u06CC\u0627 \u0645\u062D\u062F\u0648\u062F\u0634\u062F\u0647 \u0627\u0634\u0627\u0631\u0647 \u0645\u06CC\u200C\u06A9\u0646\u062F \u0648 \u0642\u0627\u0628\u0644 \u0628\u0631\u0631\u0633\u06CC \u0646\u06CC\u0633\u062A.");
+  }
+  return parsed;
+}
+async function readTextLimited(res, maxBytes) {
+  const reader = res.body?.getReader();
+  if (!reader) {
+    const fallback = await res.text();
+    return fallback.slice(0, maxBytes);
+  }
+  const decoder = new TextDecoder("utf-8");
+  let total = 0;
+  let out = "";
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        const remaining = Math.max(0, value.byteLength - (total - maxBytes));
+        out += decoder.decode(value.subarray(0, remaining), { stream: false });
+        await reader.cancel().catch(() => {
+        });
+        break;
+      }
+      out += decoder.decode(value, { stream: true });
+    }
+    out += decoder.decode();
+  } finally {
+    reader.releaseLock();
+  }
+  return out;
+}
+function getAttr(tag, name) {
+  const re = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i");
+  const m = re.exec(tag);
+  return (m?.[1] ?? m?.[2] ?? m?.[3] ?? "").trim();
+}
+function stripTags(html) {
+  return html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+}
+function checkIframeAllowed(xfo, csp, targetOrigin) {
+  const xfoLower = xfo.trim().toLowerCase();
+  if (xfoLower.includes("deny") || xfoLower.includes("sameorigin")) {
+    return false;
+  }
+  const faMatch = /frame-ancestors\s+([^;]+)/i.exec(csp);
+  if (faMatch) {
+    const directive = faMatch[1].trim().toLowerCase();
+    if (directive.includes("'none'")) return false;
+    const tokens = directive.split(/\s+/);
+    if (!tokens.includes("*") && !tokens.includes("https:") && !tokens.includes(targetOrigin)) {
+      return false;
+    }
+  }
+  return true;
+}
+async function fetchWithValidatedRedirects(initialUrl) {
+  let current = initialUrl;
+  const redirectChain = [];
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+    let res;
+    try {
+      res = await fetch(current.toString(), {
+        method: "GET",
+        redirect: "manual",
+        signal: controller.signal,
+        headers: {
+          "User-Agent": "MasirSazLiveQA/1.0 (+browser-health-check)",
+          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+          "Accept-Language": "fa,en;q=0.8"
+        }
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+    const location = res.headers.get("location");
+    if (res.status >= 300 && res.status < 400 && location) {
+      if (hop === MAX_REDIRECTS) {
+        throw new Error("\u062A\u0639\u062F\u0627\u062F \u0631\u06CC\u062F\u0627\u06CC\u0631\u06A9\u062A\u200C\u0647\u0627\u06CC \u0633\u0627\u06CC\u062A \u0628\u06CC\u0634 \u0627\u0632 \u062D\u062F \u0645\u062C\u0627\u0632 \u0627\u0633\u062A.");
+      }
+      const nextRaw = new URL(location, current).toString();
+      const nextUrl = await validateSafePublicUrl(nextRaw);
+      redirectChain.push(`${res.status} \u2192 ${nextUrl.toString()}`);
+      current = nextUrl;
+      continue;
+    }
+    return { res, finalUrl: current, redirectChain };
+  }
+  throw new Error("\u062E\u0637\u0627 \u062F\u0631 \u062F\u0646\u0628\u0627\u0644 \u06A9\u0631\u062F\u0646 \u0645\u0633\u06CC\u0631 \u0631\u06CC\u062F\u0627\u06CC\u0631\u06A9\u062A \u0633\u0627\u06CC\u062A.");
+}
+async function checkLinkedAsset(urlStr, kind) {
+  const start = Date.now();
+  try {
+    const safeUrl = await validateSafePublicUrl(urlStr);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ASSET_TIMEOUT_MS);
+    try {
+      let res = await fetch(safeUrl.toString(), {
+        method: "HEAD",
+        redirect: "manual",
+        signal: controller.signal,
+        headers: { "User-Agent": "MasirSazLiveQA/1.0" }
+      });
+      if (res.status === 405 || res.status === 403) {
+        res = await fetch(safeUrl.toString(), {
+          method: "GET",
+          redirect: "manual",
+          signal: controller.signal,
+          headers: { "User-Agent": "MasirSazLiveQA/1.0" }
+        });
+      }
+      return {
+        url: safeUrl.pathname + safeUrl.search,
+        kind,
+        status: res.status,
+        ok: res.status >= 200 && res.status < 400,
+        latencyMs: Date.now() - start
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    return {
+      url: urlStr,
+      kind,
+      status: 0,
+      ok: false,
+      latencyMs: Date.now() - start
+    };
+  }
+}
+async function probeLiveUrl(rawUrl) {
+  const initialUrl = await validateSafePublicUrl(rawUrl);
+  const start = Date.now();
+  const { res, finalUrl, redirectChain } = await fetchWithValidatedRedirects(initialUrl);
+  const latencyMs = Date.now() - start;
+  const contentType = res.headers.get("content-type") || "";
+  const html = await readTextLimited(res, MAX_HTML_BYTES);
+  const h = res.headers;
+  const xFrameOptions = h.get("x-frame-options") || "";
+  const csp = h.get("content-security-policy") || "";
+  const canEmbedInIframe = checkIframeAllowed(xFrameOptions, csp, finalUrl.origin);
+  const cleanHtml = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ").replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ").replace(/<!--[\s\S]*?-->/g, " ");
+  const htmlTag = /<html\b[^>]*>/i.exec(html)?.[0] || "";
+  const lang = getAttr(htmlTag, "lang");
+  const dir = getAttr(htmlTag, "dir");
+  const titleMatch = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+  const title = titleMatch ? stripTags(titleMatch[1]).slice(0, 200) : "";
+  const metaTags = html.match(/<meta\b[^>]*>/gi) || [];
+  let description = "";
+  let viewport = "";
+  let hasOpenGraph = false;
+  for (const tag of metaTags) {
+    const name = getAttr(tag, "name").toLowerCase();
+    const prop = getAttr(tag, "property").toLowerCase();
+    const content = getAttr(tag, "content");
+    if (name === "description" && content) description = content.slice(0, 300);
+    if (name === "viewport" && content) viewport = content.slice(0, 200);
+    if ((prop === "og:title" || prop === "og:description" || prop === "og:image") && content) {
+      hasOpenGraph = true;
+    }
+  }
+  const linkTags = html.match(/<link\b[^>]*>/gi) || [];
+  let hasCanonical = false;
+  let hasManifest = false;
+  const assetCandidates = [];
+  for (const tag of linkTags) {
+    const rel = getAttr(tag, "rel").toLowerCase();
+    const href = getAttr(tag, "href");
+    if (!href || href.startsWith("data:")) continue;
+    if (rel.includes("canonical")) hasCanonical = true;
+    try {
+      const resolved = new URL(href, finalUrl).toString();
+      if (rel.includes("manifest")) {
+        hasManifest = true;
+        assetCandidates.push({ url: resolved, kind: "manifest" });
+      } else if (rel.includes("stylesheet")) {
+        assetCandidates.push({ url: resolved, kind: "stylesheet" });
+      } else if (rel.includes("icon")) {
+        assetCandidates.push({ url: resolved, kind: "icon" });
+      }
+    } catch {
+      if (rel.includes("manifest")) hasManifest = true;
+    }
+  }
+  const scriptTags = html.match(/<script\b[^>]*>/gi) || [];
+  let externalScriptCount = 0;
+  for (const tag of scriptTags) {
+    const src = getAttr(tag, "src");
+    if (src && !src.startsWith("data:")) {
+      externalScriptCount += 1;
+      try {
+        const resolved = new URL(src, finalUrl);
+        if (resolved.origin === finalUrl.origin) {
+          assetCandidates.push({ url: resolved.toString(), kind: "script" });
+        }
+      } catch {
+      }
+    }
+  }
+  const h1Count = (cleanHtml.match(/<h1\b[^>]*>/gi) || []).length;
+  const imgTags = cleanHtml.match(/<img\b[^>]*>/gi) || [];
+  let imagesMissingAlt = 0;
+  for (const tag of imgTags) {
+    const hasAltAttr = /\balt\s*=/i.test(tag);
+    if (!hasAltAttr) imagesMissingAlt += 1;
+  }
+  const buttonMatches = [...cleanHtml.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/gi)];
+  let emptyButtons = 0;
+  for (const m of buttonMatches) {
+    const attrs = m[1] || "";
+    const inner = stripTags(m[2] || "");
+    const aria = getAttr(`<button ${attrs}>`, "aria-label");
+    const titleAttr = getAttr(`<button ${attrs}>`, "title");
+    if (!inner && !aria && !titleAttr) emptyButtons += 1;
+  }
+  const anchorTags = cleanHtml.match(/<a\b[^>]*>/gi) || [];
+  let deadLinks = 0;
+  for (const tag of anchorTags) {
+    const href = getAttr(tag, "href").toLowerCase();
+    if (!href || href === "#" || href.startsWith("javascript:")) deadLinks += 1;
+  }
+  const formCount = (cleanHtml.match(/<form\b[^>]*>/gi) || []).length;
+  const inputTags = cleanHtml.match(/<(input|textarea|select)\b[^>]*>/gi) || [];
+  const idCounts = /* @__PURE__ */ new Map();
+  for (const m of cleanHtml.matchAll(/\bid\s*=\s*(?:"([^"]+)"|'([^']+)')/gi)) {
+    const id = (m[1] || m[2] || "").trim();
+    if (id) idCounts.set(id, (idCounts.get(id) || 0) + 1);
+  }
+  const duplicateIds = [...idCounts.entries()].filter(([, count]) => count > 1).map(([id]) => id).slice(0, 10);
+  const seenAssets = /* @__PURE__ */ new Set();
+  const uniqueSameOriginAssets = [];
+  for (const cand of assetCandidates) {
+    try {
+      const parsed = new URL(cand.url);
+      if (parsed.origin !== finalUrl.origin) continue;
+      if (seenAssets.has(parsed.toString())) continue;
+      seenAssets.add(parsed.toString());
+      uniqueSameOriginAssets.push({ url: parsed.toString(), kind: cand.kind });
+      if (uniqueSameOriginAssets.length >= MAX_ASSET_CHECKS) break;
+    } catch {
+    }
+  }
+  const assetChecks = await Promise.all(
+    uniqueSameOriginAssets.map((a) => checkLinkedAsset(a.url, a.kind))
+  );
+  const brokenAssets = assetChecks.filter((a) => !a.ok);
+  const hints = [];
+  const lowerHtml = html.toLowerCase();
+  const isLikelySPA = (lowerHtml.includes("__next_data__") || lowerHtml.includes("self.__next_f") || lowerHtml.includes('id="root"') || lowerHtml.includes('id="app"')) && stripTags(cleanHtml).length < 400;
+  if (isLikelySPA) {
+    hints.push("\u0628\u062E\u0634 \u0628\u0632\u0631\u06AF\u06CC \u0627\u0632 \u0631\u0627\u0628\u0637 \u06A9\u0627\u0631\u0628\u0631\u06CC \u0628\u0627 \u062C\u0627\u0648\u0627\u0627\u0633\u06A9\u0631\u06CC\u067E\u062A \u0633\u0645\u062A \u0645\u0631\u0648\u0631\u06AF\u0631 \u0631\u0646\u062F\u0631 \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u0628\u0631\u0627\u06CC \u0628\u0631\u0631\u0633\u06CC \u062F\u0642\u06CC\u0642 \u0638\u0627\u0647\u0631 \u0648 \u062F\u06A9\u0645\u0647\u200C\u0647\u0627\u060C \u0627\u0633\u06A9\u0631\u06CC\u0646\u200C\u0634\u0627\u062A \u0635\u0641\u062D\u0647 \u0631\u0627 \u0647\u0645 \u067E\u06CC\u0648\u0633\u062A \u06A9\u0646\u06CC\u062F.");
+  }
+  if (finalUrl.protocol !== "https:") {
+    hints.push("\u0633\u0627\u06CC\u062A \u0631\u0648\u06CC HTTP \u0646\u0627\u0627\u0645\u0646 \u0627\u062C\u0631\u0627 \u0634\u062F\u0647 \u0648 HTTPS \u0641\u0639\u0627\u0644 \u0646\u06CC\u0633\u062A.");
+  }
+  if (!viewport) {
+    hints.push("\u062A\u06AF meta viewport \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F\u061B \u0627\u062D\u062A\u0645\u0627\u0644 \u0628\u0647\u200C\u0647\u0645\u200C\u0631\u06CC\u062E\u062A\u06AF\u06CC \u0646\u0645\u0627\u06CC\u0634 \u0645\u0648\u0628\u0627\u06CC\u0644 \u0632\u06CC\u0627\u062F \u0627\u0633\u062A.");
+  }
+  if (brokenAssets.length > 0) {
+    hints.push(`${brokenAssets.length} \u0641\u0627\u06CC\u0644 \u0645\u062A\u0635\u0644\u200C\u0634\u062F\u0647 (JS/CSS/Manifest/\u0622\u06CC\u06A9\u0648\u0646) \u0628\u0627 \u062E\u0637\u0627 \u067E\u0627\u0633\u062E \u062F\u0627\u062F\u0646\u062F.`);
+  }
+  if (!canEmbedInIframe) {
+    hints.push("\u0633\u0627\u06CC\u062A \u0628\u0627 \u0647\u062F\u0631 \u0627\u0645\u0646\u06CC\u062A\u06CC X-Frame-Options/CSP \u0627\u062C\u0627\u0632\u0647 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062E\u0644 iframe \u0631\u0627 \u0646\u0645\u06CC\u200C\u062F\u0647\u062F\u060C \u0627\u0645\u0627 \u0628\u0631\u0631\u0633\u06CC \u0632\u0646\u062F\u0647 \u0633\u0631\u0648\u0631 \u0648 \u062A\u062D\u0644\u06CC\u0644 \u06A9\u062F \u06A9\u0627\u0645\u0644 \u0627\u0646\u062C\u0627\u0645 \u0634\u062F.");
+  }
+  if (duplicateIds.length > 0) {
+    hints.push(`\u0634\u0646\u0627\u0633\u0647 (id) \u062A\u06A9\u0631\u0627\u0631\u06CC \u062F\u0631 HTML \u062F\u06CC\u062F\u0647 \u0634\u062F: ${duplicateIds.slice(0, 5).join(", ")}`);
+  }
+  return {
+    requestedUrl: initialUrl.toString(),
+    finalUrl: finalUrl.toString(),
+    status: res.status,
+    ok: res.status >= 200 && res.status < 400,
+    latencyMs,
+    isHttps: finalUrl.protocol === "https:",
+    contentType,
+    redirectChain,
+    canEmbedInIframe,
+    securityHeaders: {
+      hasCsp: Boolean(csp),
+      hasHsts: Boolean(h.get("strict-transport-security")),
+      hasXContentTypeOptions: Boolean(h.get("x-content-type-options")),
+      hasReferrerPolicy: Boolean(h.get("referrer-policy")),
+      xFrameOptions: xFrameOptions || void 0
+    },
+    dom: {
+      lang,
+      dir,
+      title,
+      description,
+      viewport,
+      hasCanonical,
+      hasOpenGraph,
+      hasManifest,
+      h1Count,
+      buttonCount: buttonMatches.length,
+      emptyButtons,
+      linkCount: anchorTags.length,
+      deadLinks,
+      formCount,
+      inputCount: inputTags.length,
+      imageCount: imgTags.length,
+      imagesMissingAlt,
+      externalScriptCount,
+      duplicateIds,
+      visibleTextChars: stripTags(cleanHtml).length
+    },
+    assetChecks,
+    hints,
+    probedAt: (/* @__PURE__ */ new Date()).toISOString()
+  };
+}
+function formatBrowserProbeForAI(probe) {
+  const lines = [
+    "=== LIVE BROWSER / HTTP PROBE RESULT (REAL SERVER CHECK) ===",
+    `URL: ${probe.requestedUrl} -> Final: ${probe.finalUrl}`,
+    `HTTP Status: ${probe.status} (${probe.ok ? "OK" : "ERROR"}) | Latency: ${probe.latencyMs}ms | HTTPS: ${probe.isHttps ? "YES" : "NO"}`,
+    `Content-Type: ${probe.contentType || "unknown"} | Iframe Embed Allowed: ${probe.canEmbedInIframe ? "YES" : "NO"}`,
+    `Redirects: ${probe.redirectChain.length ? probe.redirectChain.join(" ; ") : "none"}`,
+    `Security Headers: CSP=${probe.securityHeaders.hasCsp}, HSTS=${probe.securityHeaders.hasHsts}, X-Content-Type-Options=${probe.securityHeaders.hasXContentTypeOptions}, Referrer-Policy=${probe.securityHeaders.hasReferrerPolicy}, X-Frame-Options=${probe.securityHeaders.xFrameOptions || "unset"}`,
+    `DOM: lang="${probe.dom.lang}" dir="${probe.dom.dir}" title="${probe.dom.title}" description="${probe.dom.description}" viewport="${probe.dom.viewport}"`,
+    `SEO/PWA: canonical=${probe.dom.hasCanonical}, openGraph=${probe.dom.hasOpenGraph}, manifest=${probe.dom.hasManifest}, h1Count=${probe.dom.h1Count}`,
+    `Interactive: buttons=${probe.dom.buttonCount} (empty/unlabeled=${probe.dom.emptyButtons}), links=${probe.dom.linkCount} (dead=#/js=${probe.dom.deadLinks}), forms=${probe.dom.formCount}, inputs=${probe.dom.inputCount}, images=${probe.dom.imageCount} (missingAlt=${probe.dom.imagesMissingAlt}), externalScripts=${probe.dom.externalScriptCount}, visibleTextChars=${probe.dom.visibleTextChars}`,
+    `Duplicate IDs: ${probe.dom.duplicateIds.length ? probe.dom.duplicateIds.join(", ") : "none"}`,
+    `Asset Checks: ${probe.assetChecks.length ? probe.assetChecks.map((a) => `${a.kind}:${a.url} -> ${a.status || "ERR"} (${a.latencyMs}ms)`).join(" | ") : "none checked"}`,
+    `Automated Hints: ${probe.hints.length ? probe.hints.join(" | ") : "none"}`
+  ];
+  return lines.join("\n");
 }
 
 // src/lib/server/aiService.ts
@@ -2964,15 +3566,21 @@ function isPrivateOrLocalHostname(hostname) {
   const h = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
   if (!h) return true;
   if (h === "localhost" || h.endsWith(".local") || h.endsWith(".internal")) return true;
-  if (h === "::1" || h === "0.0.0.0") return true;
-  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (h === "::" || h === "::1" || h === "0.0.0.0") return true;
+  const mappedMatch = /^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(h);
+  const ipCandidate = mappedMatch ? mappedMatch[1] : h;
+  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ipCandidate);
   if (ipv4Match) {
     const [a, b] = [Number(ipv4Match[1]), Number(ipv4Match[2])];
     if (a === 10 || a === 127 || a === 0) return true;
     if (a === 169 && b === 254) return true;
     if (a === 172 && b >= 16 && b <= 31) return true;
     if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
     if (a >= 224) return true;
+  }
+  if (ipCandidate.startsWith("fc") || ipCandidate.startsWith("fd") || ipCandidate.startsWith("fe8") || ipCandidate.startsWith("fe9") || ipCandidate.startsWith("fea") || ipCandidate.startsWith("feb") || ipCandidate.startsWith("ff")) {
+    return true;
   }
   return false;
 }
@@ -3016,37 +3624,42 @@ function validateCustomBaseUrl(rawUrl) {
   }
   return normalizeCustomBaseUrl(cleaned);
 }
+function sanitizeKeyPoolArray(rawPool, maxItems = 200) {
+  if (!Array.isArray(rawPool)) return [];
+  const allowed = [
+    "gemini",
+    "openai",
+    "anthropic",
+    "custom"
+  ];
+  const out = [];
+  for (const item of rawPool.slice(0, maxItems)) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item;
+    const provider = String(obj.provider || "").trim();
+    if (!allowed.includes(provider)) continue;
+    const apiKey = sanitizeApiKey(String(obj.apiKey || ""));
+    if (!apiKey) continue;
+    out.push({
+      id: typeof obj.id === "string" ? obj.id.slice(0, 60) : void 0,
+      label: typeof obj.label === "string" ? obj.label.slice(0, 80) : void 0,
+      provider,
+      apiKey,
+      model: typeof obj.model === "string" ? obj.model.trim().slice(0, 120) : void 0,
+      baseUrl: typeof obj.baseUrl === "string" ? obj.baseUrl.trim().slice(0, 240) : void 0,
+      useForSimple: obj.useForSimple !== false,
+      useForCoding: obj.useForCoding !== false
+    });
+  }
+  return out;
+}
 function decodeKeyPoolHeader(rawHeader) {
   const str = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
-  if (!str || typeof str !== "string" || str.length > 16e3) return [];
+  if (!str || typeof str !== "string" || str.length > 64e3) return [];
   try {
     const json = Buffer.from(str.trim(), "base64").toString("utf-8");
     const parsed = JSON.parse(json);
-    if (!Array.isArray(parsed)) return [];
-    const allowed = [
-      "gemini",
-      "openai",
-      "anthropic",
-      "custom"
-    ];
-    const out = [];
-    for (const item of parsed.slice(0, 10)) {
-      if (!item || typeof item !== "object") continue;
-      const obj = item;
-      const provider = String(obj.provider || "").trim();
-      if (!allowed.includes(provider)) continue;
-      const apiKey = sanitizeApiKey(String(obj.apiKey || ""));
-      if (!apiKey) continue;
-      out.push({
-        id: typeof obj.id === "string" ? obj.id.slice(0, 40) : void 0,
-        label: typeof obj.label === "string" ? obj.label.slice(0, 60) : void 0,
-        provider,
-        apiKey,
-        model: typeof obj.model === "string" ? obj.model.trim().slice(0, 100) : void 0,
-        baseUrl: typeof obj.baseUrl === "string" ? obj.baseUrl.trim().slice(0, 200) : void 0
-      });
-    }
-    return out;
+    return sanitizeKeyPoolArray(parsed, 100);
   } catch {
     return [];
   }
@@ -3069,11 +3682,14 @@ function extractAIConfigFromRequest(headers, bodyConfig) {
   const apiKey = cleanedApiKey || void 0;
   const model = typeof bodyConfig?.model === "string" ? bodyConfig.model.trim() : void 0;
   const baseUrl = typeof bodyConfig?.baseUrl === "string" ? bodyConfig.baseUrl.trim() : void 0;
-  const keyPool = decodeKeyPoolHeader(headers["x-ai-key-pool"]);
+  const bodyPool = sanitizeKeyPoolArray(bodyConfig?.keyPool, 200);
+  const keyPool = bodyPool.length > 0 ? bodyPool : decodeKeyPoolHeader(headers["x-ai-key-pool"]);
   const modeHeader = Array.isArray(headers["x-ai-multi-mode"]) ? headers["x-ai-multi-mode"][0] : headers["x-ai-multi-mode"];
   const rawMode = String(bodyConfig?.multiModelMode || modeHeader || "failover").trim();
   const multiModelMode = rawMode === "synthesize" ? "synthesize" : "failover";
-  return { provider, model, baseUrl, apiKey, keyPool, multiModelMode };
+  const rawProfile = String(bodyConfig?.taskProfile || headers["x-ai-task-profile"] || "").trim();
+  const taskProfile = rawProfile === "simple" || rawProfile === "coding" ? rawProfile : void 0;
+  return { provider, model, baseUrl, apiKey, keyPool, multiModelMode, taskProfile };
 }
 var SERVER_GEMINI_PRIMARY = "gemini-3.5-flash-lite";
 var SERVER_GEMINI_FALLBACK = "gemini-helium";
@@ -3082,6 +3698,56 @@ var PERSONAL_GEMINI_FALLBACK = "gemini-helium";
 var ANTHROPIC_DEFAULT_MODEL = "claude-sonnet-5-6";
 var OPENAI_DEFAULT_MODEL = "gpt-6-luna";
 var serverPrimaryCooldownUntil = 0;
+var providerKeyCooldowns = /* @__PURE__ */ new Map();
+function getCandidateCooldownKey(cfg) {
+  if (cfg.provider === "server_gemini") {
+    return `server_gemini::${cfg.model || "default"}`;
+  }
+  const keyHash = crypto2.createHash("sha256").update(String(cfg.apiKey || "")).digest("hex").slice(0, 16);
+  return `${cfg.provider}::${cfg.baseUrl || ""}::${cfg.model || ""}::${keyHash}`;
+}
+function classifyCooldownMs(err) {
+  const { statusCode, combinedLower } = extractSdkErrorDetails(err);
+  if (statusCode === 401 || statusCode === 403 || combinedLower.includes("api_key_invalid") || combinedLower.includes("api key not valid") || combinedLower.includes("location is not supported") || combinedLower.includes("permission_denied")) {
+    return 5 * 60 * 1e3;
+  }
+  if (statusCode === 429 || combinedLower.includes("rate limit") || combinedLower.includes("quota") || combinedLower.includes("resource_exhausted")) {
+    return 90 * 1e3;
+  }
+  return 45 * 1e3;
+}
+function markCandidateCooldown(cfg, err, durationMs) {
+  const id = getCandidateCooldownKey(cfg);
+  const ttl = durationMs ?? classifyCooldownMs(err);
+  const msg = err instanceof Error ? err.message : String(err || "\u062E\u0637\u0627");
+  providerKeyCooldowns.set(id, { until: Date.now() + ttl, reason: msg.slice(0, 120) });
+}
+function clearCandidateCooldown(cfg) {
+  providerKeyCooldowns.delete(getCandidateCooldownKey(cfg));
+}
+function isCandidateCoolingDown(cfg, now = Date.now()) {
+  const id = getCandidateCooldownKey(cfg);
+  const entry = providerKeyCooldowns.get(id);
+  if (!entry) return false;
+  if (entry.until <= now) {
+    providerKeyCooldowns.delete(id);
+    return false;
+  }
+  return true;
+}
+function orderCandidatesByHealth(candidates, now = Date.now()) {
+  if (candidates.length <= 1) return candidates;
+  const healthy = [];
+  const cooled = [];
+  for (const item of candidates) {
+    if (isCandidateCoolingDown(item.cfg, now)) {
+      cooled.push(item);
+    } else {
+      healthy.push(item);
+    }
+  }
+  return healthy.length > 0 ? [...healthy, ...cooled] : candidates;
+}
 function extractSdkErrorDetails(rawErr) {
   const errObj = rawErr && typeof rawErr === "object" ? rawErr : void 0;
   const fallbackMsg = rawErr instanceof Error ? rawErr.message : String(rawErr || "");
@@ -3285,7 +3951,7 @@ function extractErrorMessageFromJson(data, fallback) {
   return fallback;
 }
 async function runSingleAIText(params) {
-  const { config, systemInstruction, messages, jsonMode, timeoutMs = 55e3 } = params;
+  const { config, systemInstruction, messages, jsonMode, timeoutMs = 38e3 } = params;
   if (config.provider === "server_gemini" || config.provider === "gemini") {
     const apiKey2 = config.provider === "gemini" ? config.apiKey?.trim() : process.env.GEMINI_API_KEY?.trim();
     if (!apiKey2) {
@@ -3463,6 +4129,9 @@ ${[text, mediaNote].filter(Boolean).join("\n")}`;
     validateApiKeyMatchesProvider("openai", apiKey);
   }
   const base = config.provider === "openai" ? "https://api.openai.com/v1" : validateCustomBaseUrl(config.baseUrl);
+  if (config.provider === "custom") {
+    await validateSafePublicUrl(base);
+  }
   const endpoint = base.endsWith("/chat/completions") ? base : `${base}/chat/completions`;
   const model = config.model?.trim() || (base.includes("api.groq.com") ? "openai/gpt-oss-120b" : base.includes("openrouter.ai") ? "openrouter/free" : base.includes("api.deepseek.com") ? "deepseek-flash" : base.includes("ai-gateway.vercel.sh") ? "openai/gpt-oss-120b" : base.includes("api.cerebras.ai") ? "gpt-oss-120b" : base.includes("api.sambanova.ai") ? "gpt-oss-120b" : OPENAI_DEFAULT_MODEL);
   const modelCandidates = (() => {
@@ -3556,6 +4225,7 @@ ${[text, mediaNote].filter(Boolean).join("\n")}`;
   const callOpenAICompatible = async (candidateModel, useJsonFormat) => {
     const res = await fetch(endpoint, {
       method: "POST",
+      redirect: "manual",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${apiKey}`
@@ -3612,12 +4282,17 @@ function buildProviderCandidates(config) {
     seen.add(keySig);
     candidates.push({ label, cfg: { ...cfg, keyPool: void 0 } });
   };
-  pushUnique(
-    config.provider === "server_gemini" ? "Gemini (\u067E\u06CC\u0634\u200C\u0641\u0631\u0636)" : `${config.provider}${config.model ? ` / ${config.model}` : ""}`,
-    config
-  );
-  for (const item of config.keyPool || []) {
-    if (!item.apiKey) continue;
+  const pool = config.keyPool || [];
+  const profile = config.taskProfile;
+  const orderedPool = profile === "coding" ? [
+    ...pool.filter((k) => k.useForCoding !== false),
+    ...pool.filter((k) => k.useForCoding === false)
+  ] : profile === "simple" ? [
+    ...pool.filter((k) => k.useForSimple !== false),
+    ...pool.filter((k) => k.useForSimple === false)
+  ] : pool;
+  const pushPoolItem = (item) => {
+    if (!item.apiKey) return;
     pushUnique(
       item.label || `${item.provider}${item.model ? ` / ${item.model}` : ""}`,
       {
@@ -3627,11 +4302,31 @@ function buildProviderCandidates(config) {
         baseUrl: item.baseUrl
       }
     );
+  };
+  if (profile === "coding" && orderedPool.some((k) => k.useForCoding !== false && k.apiKey)) {
+    for (const item of orderedPool.filter((k) => k.useForCoding !== false)) {
+      pushPoolItem(item);
+    }
+    pushUnique(
+      config.provider === "server_gemini" ? "Gemini (\u067E\u06CC\u0634\u200C\u0641\u0631\u0636)" : `${config.provider}${config.model ? ` / ${config.model}` : ""}`,
+      config
+    );
+    for (const item of orderedPool.filter((k) => k.useForCoding === false)) {
+      pushPoolItem(item);
+    }
+  } else {
+    pushUnique(
+      config.provider === "server_gemini" ? "Gemini (\u067E\u06CC\u0634\u200C\u0641\u0631\u0636)" : `${config.provider}${config.model ? ` / ${config.model}` : ""}`,
+      config
+    );
+    for (const item of orderedPool) {
+      pushPoolItem(item);
+    }
   }
   if (config.provider !== "server_gemini" && process.env.GEMINI_API_KEY?.trim()) {
     pushUnique("Gemini (\u067E\u0634\u062A\u06CC\u0628\u0627\u0646 \u0633\u0631\u0648\u0631)", { provider: "server_gemini" });
   }
-  return candidates;
+  return orderCandidatesByHealth(candidates);
 }
 async function runAITextWithMeta(params) {
   if (params.disableFallback) {
@@ -3643,24 +4338,46 @@ async function runAITextWithMeta(params) {
       jsonMode: params.jsonMode,
       timeoutMs: params.timeoutMs
     });
-    return { text, modelsUsed: [label] };
+    clearCandidateCooldown(params.config);
+    return { text, modelsUsed: [label], attempts: [{ label, ok: true }] };
   }
   const candidates = buildProviderCandidates(params.config);
+  const attempts = [];
   const useCouncil = params.allowCouncil === true && params.config.multiModelMode === "synthesize" && candidates.length >= 2;
   if (useCouncil) {
-    const panel = candidates.slice(0, 3);
-    const settled = await Promise.allSettled(
-      panel.map(
-        (entry) => runSingleAIText({
-          config: entry.cfg,
-          systemInstruction: params.systemInstruction,
-          messages: params.messages,
-          jsonMode: params.jsonMode,
-          timeoutMs: params.timeoutMs ?? 45e3
-        }).then((text) => ({ label: entry.label, cfg: entry.cfg, text }))
-      )
-    );
-    const successes = settled.filter((r) => r.status === "fulfilled").map((r) => r.value);
+    const targetSuccesses = Math.min(3, candidates.length);
+    const successes = [];
+    let cursor = 0;
+    const draftTimeout = Math.min(params.timeoutMs ?? 32e3, 32e3);
+    while (successes.length < targetSuccesses && cursor < candidates.length) {
+      const needed = targetSuccesses - successes.length;
+      const batch = candidates.slice(cursor, cursor + needed);
+      cursor += batch.length;
+      const settled = await Promise.allSettled(
+        batch.map(
+          (entry) => runSingleAIText({
+            config: entry.cfg,
+            systemInstruction: params.systemInstruction,
+            messages: params.messages,
+            jsonMode: params.jsonMode,
+            timeoutMs: draftTimeout
+          }).then((text) => ({ label: entry.label, cfg: entry.cfg, text }))
+        )
+      );
+      for (let i = 0; i < settled.length; i += 1) {
+        const res = settled[i];
+        const entry = batch[i];
+        if (res.status === "fulfilled") {
+          clearCandidateCooldown(entry.cfg);
+          attempts.push({ label: entry.label, ok: true });
+          successes.push(res.value);
+        } else {
+          markCandidateCooldown(entry.cfg, res.reason);
+          const msg = res.reason instanceof Error ? res.reason.message : "\u062E\u0637\u0627";
+          attempts.push({ label: entry.label, ok: false, reason: msg.slice(0, 120) });
+        }
+      }
+    }
     if (successes.length >= 2) {
       const synthesisPrompt = [
         "\u067E\u0627\u0633\u062E\u200C\u0647\u0627\u06CC \u0632\u06CC\u0631 \u0627\u0632 \u0686\u0646\u062F \u06A9\u0644\u06CC\u062F/\u0645\u062F\u0644 \u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC \u0645\u062E\u062A\u0644\u0641 \u0628\u0647 \u0635\u0648\u0631\u062A \u0647\u0645\u0632\u0645\u0627\u0646 \u062A\u0648\u0644\u06CC\u062F \u0634\u062F\u0647\u200C\u0627\u0646\u062F.",
@@ -3676,23 +4393,26 @@ ${s.text.slice(0, 14e3)}`)
           systemInstruction: params.systemInstruction,
           messages: [{ role: "user", content: synthesisPrompt }],
           jsonMode: params.jsonMode,
-          timeoutMs: params.timeoutMs ?? 45e3
+          timeoutMs: Math.min(params.timeoutMs ?? 35e3, 35e3)
         });
         return {
           text: synthesized,
-          modelsUsed: successes.map((s) => s.label)
+          modelsUsed: successes.map((s) => s.label),
+          attempts
         };
       } catch {
         return {
           text: successes[0].text,
-          modelsUsed: [successes[0].label]
+          modelsUsed: [successes[0].label],
+          attempts
         };
       }
     }
     if (successes.length === 1) {
       return {
         text: successes[0].text,
-        modelsUsed: [successes[0].label]
+        modelsUsed: [successes[0].label],
+        attempts
       };
     }
   }
@@ -3706,9 +4426,14 @@ ${s.text.slice(0, 14e3)}`)
         jsonMode: params.jsonMode,
         timeoutMs: params.timeoutMs
       });
-      return { text, modelsUsed: [entry.label] };
+      clearCandidateCooldown(entry.cfg);
+      attempts.push({ label: entry.label, ok: true });
+      return { text, modelsUsed: [entry.label], attempts };
     } catch (err) {
       lastErr = err;
+      markCandidateCooldown(entry.cfg, err);
+      const msg = err instanceof Error ? err.message : "\u062E\u0637\u0627";
+      attempts.push({ label: entry.label, ok: false, reason: msg.slice(0, 120) });
     }
   }
   throw lastErr instanceof Error ? lastErr : new Error("\u0647\u06CC\u0686\u200C\u06A9\u062F\u0627\u0645 \u0627\u0632 \u06A9\u0644\u06CC\u062F\u0647\u0627\u06CC \u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC \u0641\u0639\u0627\u0644 \u067E\u0627\u0633\u062E \u0646\u062F\u0627\u062F\u0646\u062F.");
@@ -4574,414 +5299,6 @@ ${contextHeader}` },
   }
 }
 
-// src/lib/server/browserProbe.ts
-import dns from "node:dns/promises";
-import net2 from "node:net";
-var MAX_REDIRECTS = 4;
-var MAX_HTML_BYTES = 15e5;
-var FETCH_TIMEOUT_MS = 1e4;
-var ASSET_TIMEOUT_MS = 5e3;
-var MAX_ASSET_CHECKS = 6;
-function isPrivateOrBlockedIp(ip) {
-  const normalized = ip.trim().toLowerCase();
-  if (!normalized) return true;
-  const mappedMatch = /^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(normalized);
-  if (mappedMatch) {
-    return isPrivateOrBlockedIp(mappedMatch[1]);
-  }
-  const family = net2.isIP(normalized);
-  if (family === 4) {
-    const parts = normalized.split(".").map(Number);
-    if (parts.length !== 4 || parts.some((n) => Number.isNaN(n) || n < 0 || n > 255)) {
-      return true;
-    }
-    const [a, b] = parts;
-    if (a === 0 || a === 10 || a === 127) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true;
-    if (a >= 224) return true;
-    return false;
-  }
-  if (family === 6) {
-    if (normalized === "::" || normalized === "::1") return true;
-    if (normalized.startsWith("fc") || normalized.startsWith("fd")) return true;
-    if (normalized.startsWith("fe8") || normalized.startsWith("fe9") || normalized.startsWith("fea") || normalized.startsWith("feb")) {
-      return true;
-    }
-    if (normalized.startsWith("ff")) return true;
-    return false;
-  }
-  return true;
-}
-async function validateSafePublicUrl(rawUrl) {
-  const trimmed = rawUrl.trim();
-  if (!trimmed) {
-    throw new Error("\u0644\u0637\u0641\u0627\u064B \u0622\u062F\u0631\u0633 \u0648\u0628\u200C\u0633\u0627\u06CC\u062A \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F.");
-  }
-  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
-  let parsed;
-  try {
-    parsed = new URL(withScheme);
-  } catch {
-    throw new Error("\u0622\u062F\u0631\u0633 \u0648\u0628\u200C\u0633\u0627\u06CC\u062A \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A. \u0645\u062B\u0627\u0644: https://example.com");
-  }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new Error("\u0641\u0642\u0637 \u0622\u062F\u0631\u0633\u200C\u0647\u0627\u06CC http \u0648 https \u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u06CC \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.");
-  }
-  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  if (!host || host === "localhost" || host.endsWith(".local") || host.endsWith(".internal")) {
-    throw new Error(
-      "\u062A\u0633\u062A \u0632\u0646\u062F\u0647 \u0633\u0631\u0648\u0631 \u0641\u0642\u0637 \u0631\u0648\u06CC \u0622\u062F\u0631\u0633\u200C\u0647\u0627\u06CC \u0639\u0645\u0648\u0645\u06CC \u0627\u06CC\u0646\u062A\u0631\u0646\u062A \u0645\u062C\u0627\u0632 \u0627\u0633\u062A (localhost \u06CC\u0627 \u0622\u062F\u0631\u0633\u200C\u0647\u0627\u06CC \u062F\u0627\u062E\u0644\u06CC \u0645\u0633\u062F\u0648\u062F \u0647\u0633\u062A\u0646\u062F)."
-    );
-  }
-  if (net2.isIP(host)) {
-    if (isPrivateOrBlockedIp(host)) {
-      throw new Error("\u0622\u062F\u0631\u0633 IP \u062E\u0635\u0648\u0635\u06CC \u06CC\u0627 \u0644\u0648\u06A9\u0627\u0644 \u0642\u0627\u0628\u0644 \u062A\u0633\u062A \u0627\u0632 \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0646\u06CC\u0633\u062A.");
-    }
-    return parsed;
-  }
-  let addresses;
-  try {
-    addresses = await dns.lookup(host, { all: true, verbatim: true });
-  } catch {
-    throw new Error(`\u062F\u0627\u0645\u0646\u0647 \xAB${host}\xBB \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F. \u0622\u062F\u0631\u0633 \u0633\u0627\u06CC\u062A \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F.`);
-  }
-  if (!addresses.length || addresses.some((a) => isPrivateOrBlockedIp(a.address))) {
-    throw new Error("\u0622\u062F\u0631\u0633 \u0645\u0642\u0635\u062F \u0628\u0647 \u0634\u0628\u06A9\u0647 \u062F\u0627\u062E\u0644\u06CC \u06CC\u0627 \u0645\u062D\u062F\u0648\u062F\u0634\u062F\u0647 \u0627\u0634\u0627\u0631\u0647 \u0645\u06CC\u200C\u06A9\u0646\u062F \u0648 \u0642\u0627\u0628\u0644 \u0628\u0631\u0631\u0633\u06CC \u0646\u06CC\u0633\u062A.");
-  }
-  return parsed;
-}
-async function readTextLimited(res, maxBytes) {
-  const reader = res.body?.getReader();
-  if (!reader) {
-    const fallback = await res.text();
-    return fallback.slice(0, maxBytes);
-  }
-  const decoder = new TextDecoder("utf-8");
-  let total = 0;
-  let out = "";
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        const remaining = Math.max(0, value.byteLength - (total - maxBytes));
-        out += decoder.decode(value.subarray(0, remaining), { stream: false });
-        await reader.cancel().catch(() => {
-        });
-        break;
-      }
-      out += decoder.decode(value, { stream: true });
-    }
-    out += decoder.decode();
-  } finally {
-    reader.releaseLock();
-  }
-  return out;
-}
-function getAttr(tag, name) {
-  const re = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i");
-  const m = re.exec(tag);
-  return (m?.[1] ?? m?.[2] ?? m?.[3] ?? "").trim();
-}
-function stripTags(html) {
-  return html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-}
-function checkIframeAllowed(xfo, csp, targetOrigin) {
-  const xfoLower = xfo.trim().toLowerCase();
-  if (xfoLower.includes("deny") || xfoLower.includes("sameorigin")) {
-    return false;
-  }
-  const faMatch = /frame-ancestors\s+([^;]+)/i.exec(csp);
-  if (faMatch) {
-    const directive = faMatch[1].trim().toLowerCase();
-    if (directive.includes("'none'")) return false;
-    const tokens = directive.split(/\s+/);
-    if (!tokens.includes("*") && !tokens.includes("https:") && !tokens.includes(targetOrigin)) {
-      return false;
-    }
-  }
-  return true;
-}
-async function fetchWithValidatedRedirects(initialUrl) {
-  let current = initialUrl;
-  const redirectChain = [];
-  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-    let res;
-    try {
-      res = await fetch(current.toString(), {
-        method: "GET",
-        redirect: "manual",
-        signal: controller.signal,
-        headers: {
-          "User-Agent": "MasirSazLiveQA/1.0 (+browser-health-check)",
-          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-          "Accept-Language": "fa,en;q=0.8"
-        }
-      });
-    } finally {
-      clearTimeout(timer);
-    }
-    const location = res.headers.get("location");
-    if (res.status >= 300 && res.status < 400 && location) {
-      if (hop === MAX_REDIRECTS) {
-        throw new Error("\u062A\u0639\u062F\u0627\u062F \u0631\u06CC\u062F\u0627\u06CC\u0631\u06A9\u062A\u200C\u0647\u0627\u06CC \u0633\u0627\u06CC\u062A \u0628\u06CC\u0634 \u0627\u0632 \u062D\u062F \u0645\u062C\u0627\u0632 \u0627\u0633\u062A.");
-      }
-      const nextRaw = new URL(location, current).toString();
-      const nextUrl = await validateSafePublicUrl(nextRaw);
-      redirectChain.push(`${res.status} \u2192 ${nextUrl.toString()}`);
-      current = nextUrl;
-      continue;
-    }
-    return { res, finalUrl: current, redirectChain };
-  }
-  throw new Error("\u062E\u0637\u0627 \u062F\u0631 \u062F\u0646\u0628\u0627\u0644 \u06A9\u0631\u062F\u0646 \u0645\u0633\u06CC\u0631 \u0631\u06CC\u062F\u0627\u06CC\u0631\u06A9\u062A \u0633\u0627\u06CC\u062A.");
-}
-async function checkLinkedAsset(urlStr, kind) {
-  const start = Date.now();
-  try {
-    const safeUrl = await validateSafePublicUrl(urlStr);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), ASSET_TIMEOUT_MS);
-    try {
-      let res = await fetch(safeUrl.toString(), {
-        method: "HEAD",
-        redirect: "manual",
-        signal: controller.signal,
-        headers: { "User-Agent": "MasirSazLiveQA/1.0" }
-      });
-      if (res.status === 405 || res.status === 403) {
-        res = await fetch(safeUrl.toString(), {
-          method: "GET",
-          redirect: "manual",
-          signal: controller.signal,
-          headers: { "User-Agent": "MasirSazLiveQA/1.0" }
-        });
-      }
-      return {
-        url: safeUrl.pathname + safeUrl.search,
-        kind,
-        status: res.status,
-        ok: res.status >= 200 && res.status < 400,
-        latencyMs: Date.now() - start
-      };
-    } finally {
-      clearTimeout(timer);
-    }
-  } catch {
-    return {
-      url: urlStr,
-      kind,
-      status: 0,
-      ok: false,
-      latencyMs: Date.now() - start
-    };
-  }
-}
-async function probeLiveUrl(rawUrl) {
-  const initialUrl = await validateSafePublicUrl(rawUrl);
-  const start = Date.now();
-  const { res, finalUrl, redirectChain } = await fetchWithValidatedRedirects(initialUrl);
-  const latencyMs = Date.now() - start;
-  const contentType = res.headers.get("content-type") || "";
-  const html = await readTextLimited(res, MAX_HTML_BYTES);
-  const h = res.headers;
-  const xFrameOptions = h.get("x-frame-options") || "";
-  const csp = h.get("content-security-policy") || "";
-  const canEmbedInIframe = checkIframeAllowed(xFrameOptions, csp, finalUrl.origin);
-  const cleanHtml = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ").replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ").replace(/<!--[\s\S]*?-->/g, " ");
-  const htmlTag = /<html\b[^>]*>/i.exec(html)?.[0] || "";
-  const lang = getAttr(htmlTag, "lang");
-  const dir = getAttr(htmlTag, "dir");
-  const titleMatch = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(html);
-  const title = titleMatch ? stripTags(titleMatch[1]).slice(0, 200) : "";
-  const metaTags = html.match(/<meta\b[^>]*>/gi) || [];
-  let description = "";
-  let viewport = "";
-  let hasOpenGraph = false;
-  for (const tag of metaTags) {
-    const name = getAttr(tag, "name").toLowerCase();
-    const prop = getAttr(tag, "property").toLowerCase();
-    const content = getAttr(tag, "content");
-    if (name === "description" && content) description = content.slice(0, 300);
-    if (name === "viewport" && content) viewport = content.slice(0, 200);
-    if ((prop === "og:title" || prop === "og:description" || prop === "og:image") && content) {
-      hasOpenGraph = true;
-    }
-  }
-  const linkTags = html.match(/<link\b[^>]*>/gi) || [];
-  let hasCanonical = false;
-  let hasManifest = false;
-  const assetCandidates = [];
-  for (const tag of linkTags) {
-    const rel = getAttr(tag, "rel").toLowerCase();
-    const href = getAttr(tag, "href");
-    if (!href || href.startsWith("data:")) continue;
-    if (rel.includes("canonical")) hasCanonical = true;
-    try {
-      const resolved = new URL(href, finalUrl).toString();
-      if (rel.includes("manifest")) {
-        hasManifest = true;
-        assetCandidates.push({ url: resolved, kind: "manifest" });
-      } else if (rel.includes("stylesheet")) {
-        assetCandidates.push({ url: resolved, kind: "stylesheet" });
-      } else if (rel.includes("icon")) {
-        assetCandidates.push({ url: resolved, kind: "icon" });
-      }
-    } catch {
-      if (rel.includes("manifest")) hasManifest = true;
-    }
-  }
-  const scriptTags = html.match(/<script\b[^>]*>/gi) || [];
-  let externalScriptCount = 0;
-  for (const tag of scriptTags) {
-    const src = getAttr(tag, "src");
-    if (src && !src.startsWith("data:")) {
-      externalScriptCount += 1;
-      try {
-        const resolved = new URL(src, finalUrl);
-        if (resolved.origin === finalUrl.origin) {
-          assetCandidates.push({ url: resolved.toString(), kind: "script" });
-        }
-      } catch {
-      }
-    }
-  }
-  const h1Count = (cleanHtml.match(/<h1\b[^>]*>/gi) || []).length;
-  const imgTags = cleanHtml.match(/<img\b[^>]*>/gi) || [];
-  let imagesMissingAlt = 0;
-  for (const tag of imgTags) {
-    const hasAltAttr = /\balt\s*=/i.test(tag);
-    if (!hasAltAttr) imagesMissingAlt += 1;
-  }
-  const buttonMatches = [...cleanHtml.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/gi)];
-  let emptyButtons = 0;
-  for (const m of buttonMatches) {
-    const attrs = m[1] || "";
-    const inner = stripTags(m[2] || "");
-    const aria = getAttr(`<button ${attrs}>`, "aria-label");
-    const titleAttr = getAttr(`<button ${attrs}>`, "title");
-    if (!inner && !aria && !titleAttr) emptyButtons += 1;
-  }
-  const anchorTags = cleanHtml.match(/<a\b[^>]*>/gi) || [];
-  let deadLinks = 0;
-  for (const tag of anchorTags) {
-    const href = getAttr(tag, "href").toLowerCase();
-    if (!href || href === "#" || href.startsWith("javascript:")) deadLinks += 1;
-  }
-  const formCount = (cleanHtml.match(/<form\b[^>]*>/gi) || []).length;
-  const inputTags = cleanHtml.match(/<(input|textarea|select)\b[^>]*>/gi) || [];
-  const idCounts = /* @__PURE__ */ new Map();
-  for (const m of cleanHtml.matchAll(/\bid\s*=\s*(?:"([^"]+)"|'([^']+)')/gi)) {
-    const id = (m[1] || m[2] || "").trim();
-    if (id) idCounts.set(id, (idCounts.get(id) || 0) + 1);
-  }
-  const duplicateIds = [...idCounts.entries()].filter(([, count]) => count > 1).map(([id]) => id).slice(0, 10);
-  const seenAssets = /* @__PURE__ */ new Set();
-  const uniqueSameOriginAssets = [];
-  for (const cand of assetCandidates) {
-    try {
-      const parsed = new URL(cand.url);
-      if (parsed.origin !== finalUrl.origin) continue;
-      if (seenAssets.has(parsed.toString())) continue;
-      seenAssets.add(parsed.toString());
-      uniqueSameOriginAssets.push({ url: parsed.toString(), kind: cand.kind });
-      if (uniqueSameOriginAssets.length >= MAX_ASSET_CHECKS) break;
-    } catch {
-    }
-  }
-  const assetChecks = await Promise.all(
-    uniqueSameOriginAssets.map((a) => checkLinkedAsset(a.url, a.kind))
-  );
-  const brokenAssets = assetChecks.filter((a) => !a.ok);
-  const hints = [];
-  const lowerHtml = html.toLowerCase();
-  const isLikelySPA = (lowerHtml.includes("__next_data__") || lowerHtml.includes("self.__next_f") || lowerHtml.includes('id="root"') || lowerHtml.includes('id="app"')) && stripTags(cleanHtml).length < 400;
-  if (isLikelySPA) {
-    hints.push("\u0628\u062E\u0634 \u0628\u0632\u0631\u06AF\u06CC \u0627\u0632 \u0631\u0627\u0628\u0637 \u06A9\u0627\u0631\u0628\u0631\u06CC \u0628\u0627 \u062C\u0627\u0648\u0627\u0627\u0633\u06A9\u0631\u06CC\u067E\u062A \u0633\u0645\u062A \u0645\u0631\u0648\u0631\u06AF\u0631 \u0631\u0646\u062F\u0631 \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u0628\u0631\u0627\u06CC \u0628\u0631\u0631\u0633\u06CC \u062F\u0642\u06CC\u0642 \u0638\u0627\u0647\u0631 \u0648 \u062F\u06A9\u0645\u0647\u200C\u0647\u0627\u060C \u0627\u0633\u06A9\u0631\u06CC\u0646\u200C\u0634\u0627\u062A \u0635\u0641\u062D\u0647 \u0631\u0627 \u0647\u0645 \u067E\u06CC\u0648\u0633\u062A \u06A9\u0646\u06CC\u062F.");
-  }
-  if (finalUrl.protocol !== "https:") {
-    hints.push("\u0633\u0627\u06CC\u062A \u0631\u0648\u06CC HTTP \u0646\u0627\u0627\u0645\u0646 \u0627\u062C\u0631\u0627 \u0634\u062F\u0647 \u0648 HTTPS \u0641\u0639\u0627\u0644 \u0646\u06CC\u0633\u062A.");
-  }
-  if (!viewport) {
-    hints.push("\u062A\u06AF meta viewport \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F\u061B \u0627\u062D\u062A\u0645\u0627\u0644 \u0628\u0647\u200C\u0647\u0645\u200C\u0631\u06CC\u062E\u062A\u06AF\u06CC \u0646\u0645\u0627\u06CC\u0634 \u0645\u0648\u0628\u0627\u06CC\u0644 \u0632\u06CC\u0627\u062F \u0627\u0633\u062A.");
-  }
-  if (brokenAssets.length > 0) {
-    hints.push(`${brokenAssets.length} \u0641\u0627\u06CC\u0644 \u0645\u062A\u0635\u0644\u200C\u0634\u062F\u0647 (JS/CSS/Manifest/\u0622\u06CC\u06A9\u0648\u0646) \u0628\u0627 \u062E\u0637\u0627 \u067E\u0627\u0633\u062E \u062F\u0627\u062F\u0646\u062F.`);
-  }
-  if (!canEmbedInIframe) {
-    hints.push("\u0633\u0627\u06CC\u062A \u0628\u0627 \u0647\u062F\u0631 \u0627\u0645\u0646\u06CC\u062A\u06CC X-Frame-Options/CSP \u0627\u062C\u0627\u0632\u0647 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062E\u0644 iframe \u0631\u0627 \u0646\u0645\u06CC\u200C\u062F\u0647\u062F\u060C \u0627\u0645\u0627 \u0628\u0631\u0631\u0633\u06CC \u0632\u0646\u062F\u0647 \u0633\u0631\u0648\u0631 \u0648 \u062A\u062D\u0644\u06CC\u0644 \u06A9\u062F \u06A9\u0627\u0645\u0644 \u0627\u0646\u062C\u0627\u0645 \u0634\u062F.");
-  }
-  if (duplicateIds.length > 0) {
-    hints.push(`\u0634\u0646\u0627\u0633\u0647 (id) \u062A\u06A9\u0631\u0627\u0631\u06CC \u062F\u0631 HTML \u062F\u06CC\u062F\u0647 \u0634\u062F: ${duplicateIds.slice(0, 5).join(", ")}`);
-  }
-  return {
-    requestedUrl: initialUrl.toString(),
-    finalUrl: finalUrl.toString(),
-    status: res.status,
-    ok: res.status >= 200 && res.status < 400,
-    latencyMs,
-    isHttps: finalUrl.protocol === "https:",
-    contentType,
-    redirectChain,
-    canEmbedInIframe,
-    securityHeaders: {
-      hasCsp: Boolean(csp),
-      hasHsts: Boolean(h.get("strict-transport-security")),
-      hasXContentTypeOptions: Boolean(h.get("x-content-type-options")),
-      hasReferrerPolicy: Boolean(h.get("referrer-policy")),
-      xFrameOptions: xFrameOptions || void 0
-    },
-    dom: {
-      lang,
-      dir,
-      title,
-      description,
-      viewport,
-      hasCanonical,
-      hasOpenGraph,
-      hasManifest,
-      h1Count,
-      buttonCount: buttonMatches.length,
-      emptyButtons,
-      linkCount: anchorTags.length,
-      deadLinks,
-      formCount,
-      inputCount: inputTags.length,
-      imageCount: imgTags.length,
-      imagesMissingAlt,
-      externalScriptCount,
-      duplicateIds,
-      visibleTextChars: stripTags(cleanHtml).length
-    },
-    assetChecks,
-    hints,
-    probedAt: (/* @__PURE__ */ new Date()).toISOString()
-  };
-}
-function formatBrowserProbeForAI(probe) {
-  const lines = [
-    "=== LIVE BROWSER / HTTP PROBE RESULT (REAL SERVER CHECK) ===",
-    `URL: ${probe.requestedUrl} -> Final: ${probe.finalUrl}`,
-    `HTTP Status: ${probe.status} (${probe.ok ? "OK" : "ERROR"}) | Latency: ${probe.latencyMs}ms | HTTPS: ${probe.isHttps ? "YES" : "NO"}`,
-    `Content-Type: ${probe.contentType || "unknown"} | Iframe Embed Allowed: ${probe.canEmbedInIframe ? "YES" : "NO"}`,
-    `Redirects: ${probe.redirectChain.length ? probe.redirectChain.join(" ; ") : "none"}`,
-    `Security Headers: CSP=${probe.securityHeaders.hasCsp}, HSTS=${probe.securityHeaders.hasHsts}, X-Content-Type-Options=${probe.securityHeaders.hasXContentTypeOptions}, Referrer-Policy=${probe.securityHeaders.hasReferrerPolicy}, X-Frame-Options=${probe.securityHeaders.xFrameOptions || "unset"}`,
-    `DOM: lang="${probe.dom.lang}" dir="${probe.dom.dir}" title="${probe.dom.title}" description="${probe.dom.description}" viewport="${probe.dom.viewport}"`,
-    `SEO/PWA: canonical=${probe.dom.hasCanonical}, openGraph=${probe.dom.hasOpenGraph}, manifest=${probe.dom.hasManifest}, h1Count=${probe.dom.h1Count}`,
-    `Interactive: buttons=${probe.dom.buttonCount} (empty/unlabeled=${probe.dom.emptyButtons}), links=${probe.dom.linkCount} (dead=#/js=${probe.dom.deadLinks}), forms=${probe.dom.formCount}, inputs=${probe.dom.inputCount}, images=${probe.dom.imageCount} (missingAlt=${probe.dom.imagesMissingAlt}), externalScripts=${probe.dom.externalScriptCount}, visibleTextChars=${probe.dom.visibleTextChars}`,
-    `Duplicate IDs: ${probe.dom.duplicateIds.length ? probe.dom.duplicateIds.join(", ") : "none"}`,
-    `Asset Checks: ${probe.assetChecks.length ? probe.assetChecks.map((a) => `${a.kind}:${a.url} -> ${a.status || "ERR"} (${a.latencyMs}ms)`).join(" | ") : "none checked"}`,
-    `Automated Hints: ${probe.hints.length ? probe.hints.join(" | ") : "none"}`
-  ];
-  return lines.join("\n");
-}
-
 // src/lib/server/codeAuditor.ts
 import fs4 from "node:fs/promises";
 import path5 from "node:path";
@@ -5771,6 +6088,65 @@ function extractEditorPayload(rawText) {
   }
   return { reply: fallbackText, edits: [] };
 }
+function formatDraftEditsForReview(edits) {
+  return edits.map(
+    (e, idx) => `--- \u0641\u0627\u06CC\u0644 ${idx + 1}: ${e.path} (${e.summary}) ---
+${e.content.slice(0, 28e3)}`
+  ).join("\n\n");
+}
+function pickStrongestEditorDraft(drafts) {
+  const withEdits = drafts.filter((d) => d.edits.length > 0);
+  if (withEdits.length > 0) {
+    return withEdits[0];
+  }
+  return drafts[0];
+}
+function buildSelfReviewPrompt(params) {
+  return [
+    "\u067E\u06CC\u0634\u200C\u0646\u0648\u06CC\u0633 \u0632\u06CC\u0631 \u0631\u0627 \u06A9\u0647 \u0647\u0645\u06CC\u0646 \u0627\u0644\u0627\u0646 \u0628\u0631\u0627\u06CC \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u06A9\u0627\u0631\u0628\u0631 \u062A\u0648\u0644\u06CC\u062F \u06A9\u0631\u062F\u0647\u200C\u0627\u06CC \u0628\u0647\u200C\u0639\u0646\u0648\u0627\u0646 \u06CC\u06A9 **\u0645\u0639\u0645\u0627\u0631 \u0627\u0631\u0634\u062F \u0648 \u0628\u0627\u0632\u0628\u06CC\u0646 \u0633\u062E\u062A\u200C\u06AF\u06CC\u0631 \u06A9\u062F (Senior Code Reviewer)** \u0628\u0627\u0632\u0628\u06CC\u0646\u06CC \u0648 \u062F\u0631 \u0635\u0648\u0631\u062A \u0648\u062C\u0648\u062F \u0647\u0631\u06AF\u0648\u0646\u0647 \u0627\u06CC\u0631\u0627\u062F\u060C \u0646\u0627\u0642\u0635 \u0628\u0648\u062F\u0646 \u06CC\u0627 \u06A9\u06CC\u0641\u06CC\u062A \u067E\u0627\u06CC\u06CC\u0646\u200C\u062A\u0631 \u0627\u0635\u0644\u0627\u062D \u0648 \u0646\u0647\u0627\u06CC\u06CC \u06A9\u0646.",
+    "",
+    `\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u06A9\u0627\u0631\u0628\u0631:
+${params.userRequest}`,
+    "",
+    `\u062A\u0648\u0636\u06CC\u062D \u0627\u0648\u0644\u06CC\u0647:
+${params.draft.reply}`,
+    "",
+    `\u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u067E\u06CC\u0634\u0646\u0647\u0627\u062F\u06CC \u0641\u0639\u0644\u06CC:
+${formatDraftEditsForReview(params.draft.edits)}`,
+    "",
+    "\u0686\u06A9\u200C\u0644\u06CC\u0633\u062A \u0627\u062C\u0628\u0627\u0631\u06CC \u0628\u0627\u0632\u0628\u06CC\u0646\u06CC \u0648 \u0627\u0631\u062A\u0642\u0627:",
+    "1. import\u0647\u0627\u06CC \u06AF\u0645\u200C\u0634\u062F\u0647\u060C \u0646\u0627\u0645 \u0645\u062A\u063A\u06CC\u0631/\u062A\u0627\u0628\u0639 \u062A\u0639\u0631\u06CC\u0641\u200C\u0646\u0634\u062F\u0647\u060C \u062E\u0637\u0627\u06CC TypeScript \u06CC\u0627 \u062E\u0637\u0627\u06CC \u0646\u062D\u0648\u06CC \u0628\u0627\u0642\u06CC \u0646\u0645\u0627\u0646\u062F\u0647 \u0628\u0627\u0634\u062F.",
+    "2. \u062D\u0627\u0644\u062A\u200C\u0647\u0627\u06CC \u0645\u0631\u0632\u06CC (\u062E\u0627\u0644\u06CC\u060C \u062E\u0637\u0627\u060C \u0628\u0627\u0631\u06AF\u0630\u0627\u0631\u06CC)\u060C \u0627\u0645\u0646\u06CC\u062A (\u0628\u062F\u0648\u0646 XSS/\u062A\u0632\u0631\u06CC\u0642/\u0633\u06A9\u0631\u062A \u0647\u0627\u0631\u062F\u06A9\u062F/\u0645\u0633\u06CC\u0631 \u0646\u0627\u0627\u0645\u0646) \u0648 \u062F\u0633\u062A\u0631\u0633\u200C\u067E\u0630\u06CC\u0631\u06CC \u06A9\u0627\u0645\u0644 \u0631\u0639\u0627\u06CC\u062A \u0634\u062F\u0647 \u0628\u0627\u0634\u062F.",
+    "3. \u0647\u06CC\u0686 \u06A9\u062F \u0646\u0627\u0642\u0635\u060C `...` \u06CC\u0627 TODO \u0628\u0627\u0642\u06CC \u0646\u0645\u0627\u0646\u062F\u0647 \u0628\u0627\u0634\u062F \u0648 \u0645\u0646\u0637\u0642 \u06A9\u0627\u0645\u0644\u0627\u064B \u0648\u0627\u0642\u0639\u06CC \u0648 \u0642\u0627\u0628\u0644 \u0627\u062C\u0631\u0627 \u0628\u0627\u0634\u062F.",
+    "4. \u0633\u0628\u06A9 \u06A9\u062F \u06A9\u0627\u0645\u0644\u0627\u064B \u0637\u0628\u06CC\u0639\u06CC \u0648 \u0627\u0646\u0633\u0627\u0646\u06CC \u0628\u0627\u0634\u062F (\u062D\u062F\u0627\u0642\u0644 \u062A\u063A\u06CC\u06CC\u0631 \u0644\u0627\u0632\u0645\u060C \u0628\u062F\u0648\u0646 \u06A9\u0627\u0645\u0646\u062A\u200C\u0647\u0627\u06CC \u0645\u0635\u0646\u0648\u0639\u06CC\u060C \u0628\u062F\u0648\u0646 wrapper\u0647\u0627\u06CC \u0628\u06CC\u200C\u0645\u0648\u0631\u062F).",
+    '5. \u062F\u0642\u06CC\u0642\u0627\u064B \u0647\u0645\u0627\u0646 \u0641\u0631\u0645\u062A JSON \u0645\u0639\u062A\u0628\u0631 `{ "reply": "...", "edits": [...] }` \u0631\u0627 \u0628\u0631\u06AF\u0631\u062F\u0627\u0646. \u062A\u0645\u0627\u0645 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0646\u0647\u0627\u06CC\u06CC \u0622\u0645\u0627\u062F\u0647 \u0630\u062E\u06CC\u0631\u0647 \u0631\u0627 \u062F\u0631 `edits` \u0642\u0631\u0627\u0631 \u0628\u062F\u0647.'
+  ].join("\n");
+}
+function buildCouncilMergePrompt(params) {
+  return [
+    `\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u06A9\u0627\u0631\u0628\u0631 \u062A\u0648\u0633\u0637 ${params.drafts.length} \u0645\u062F\u0644/\u06A9\u0644\u06CC\u062F \u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC \u0645\u062E\u062A\u0644\u0641 \u0628\u0647 \u0635\u0648\u0631\u062A \u0645\u0633\u062A\u0642\u0644 \u062D\u0644 \u0634\u062F\u0647 \u0627\u0633\u062A.`,
+    "\u0648\u0638\u06CC\u0641\u0647 \u062A\u0648 \u0628\u0647\u200C\u0639\u0646\u0648\u0627\u0646 **\u0645\u0639\u0645\u0627\u0631 \u0627\u0631\u0634\u062F \u0627\u062F\u063A\u0627\u0645\u200C\u06A9\u0646\u0646\u062F\u0647 (Lead Engineer & Code Merger)** \u0628\u0631\u0631\u0633\u06CC \u0647\u0645\u0647 \u067E\u06CC\u0634\u200C\u0646\u0648\u06CC\u0633\u200C\u0647\u0627\u060C \u0631\u0641\u0639 \u0628\u0627\u06AF\u200C\u0647\u0627 \u06CC\u0627 \u06A9\u0627\u0633\u062A\u06CC\u200C\u0647\u0627\u06CC \u0647\u0631\u06A9\u062F\u0627\u0645 \u0648 \u062A\u0631\u06A9\u06CC\u0628 \u0628\u0647\u062A\u0631\u06CC\u0646 \u0642\u0633\u0645\u062A\u200C\u0647\u0627 \u062F\u0631 **\u06CC\u06A9 \u0631\u0627\u0647\u200C\u062D\u0644 \u0648\u0627\u062D\u062F\u060C \u062A\u0645\u06CC\u0632\u062A\u0631\u060C \u0627\u0645\u0646\u200C\u062A\u0631 \u0648 \u06A9\u0627\u0645\u0644\u200C\u062A\u0631** \u0627\u0633\u062A.",
+    "",
+    `\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u06A9\u0627\u0631\u0628\u0631:
+${params.userRequest}`,
+    "",
+    ...params.drafts.map(
+      (d, idx) => [
+        `================ \u067E\u06CC\u0634\u0646\u0647\u0627\u062F ${idx + 1}: ${d.label} ================`,
+        `\u062A\u062D\u0644\u06CC\u0644 \u0648 \u062A\u0648\u0636\u06CC\u062D:
+${d.reply}`,
+        d.edits.length > 0 ? `\u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u067E\u06CC\u0634\u0646\u0647\u0627\u062F\u06CC (${d.edits.length}):
+${formatDraftEditsForReview(d.edits)}` : "\u0641\u0627\u06CC\u0644\u06CC \u062F\u0631 edits \u0628\u0631\u0646\u06AF\u0631\u062F\u0627\u0646\u062F\u0647 \u0627\u0633\u062A."
+      ].join("\n\n")
+    ),
+    "",
+    "\u0642\u0648\u0627\u0646\u06CC\u0646 \u0627\u062F\u063A\u0627\u0645:",
+    "1. \u0627\u06AF\u0631 \u067E\u06CC\u0634\u0646\u0647\u0627\u062F\u0647\u0627 \u0641\u0627\u06CC\u0644 \u0645\u0634\u0627\u0628\u0647\u06CC \u0631\u0627 \u0648\u06CC\u0631\u0627\u06CC\u0634 \u06A9\u0631\u062F\u0647\u200C\u0627\u0646\u062F\u060C \u0628\u0647\u062A\u0631\u06CC\u0646 \u0648 \u062A\u0645\u06CC\u0632\u062A\u0631\u06CC\u0646 \u067E\u06CC\u0627\u062F\u0647\u200C\u0633\u0627\u0632\u06CC \u0631\u0627 \u0627\u0646\u062A\u062E\u0627\u0628 \u0648 \u0628\u0647\u0628\u0648\u062F \u0628\u062F\u0647 \u062A\u0627 \u0628\u062F\u0648\u0646 \u062A\u062F\u0627\u062E\u0644 \u0648 \u062E\u0637\u0627 \u06A9\u0627\u0631 \u06A9\u0646\u062F.",
+    "2. \u0627\u06AF\u0631 \u06CC\u06A9 \u0645\u062F\u0644 \u0628\u0627\u06AF\u060C \u062D\u0627\u0644\u062A \u0645\u0631\u0632\u06CC \u06CC\u0627 import \u062C\u0627\u0627\u0641\u062A\u0627\u062F\u0647\u200C\u0627\u06CC \u0631\u0627 \u062F\u06CC\u062F\u0647 \u0648 \u062F\u06CC\u06AF\u0631\u06CC \u0646\u062F\u06CC\u062F\u0647\u060C \u062D\u062A\u0645\u0627\u064B \u0622\u0646 \u0631\u0627 \u062F\u0631 \u0646\u0633\u062E\u0647 \u0646\u0647\u0627\u06CC\u06CC \u0644\u062D\u0627\u0638 \u06A9\u0646.",
+    "3. \u0627\u06AF\u0631 \u0628\u0631\u062E\u06CC \u0645\u062F\u0644\u200C\u0647\u0627 \u0641\u0627\u06CC\u0644\u06CC \u0633\u0627\u062E\u062A\u0647\u200C\u0627\u0646\u062F \u06A9\u0647 \u06A9\u0627\u0645\u0644\u200C\u06A9\u0646\u0646\u062F\u0647 \u06A9\u0627\u0631 \u0627\u0633\u062A \u0648 \u062F\u0631\u0633\u062A \u0637\u0631\u0627\u062D\u06CC \u0634\u062F\u0647\u060C \u062D\u0641\u0638\u0634 \u06A9\u0646\u061B \u0627\u06AF\u0631 \u0627\u0636\u0627\u0641\u06CC \u06CC\u0627 \u067E\u0631\u062E\u0637\u0627\u0633\u062A\u060C \u062D\u0630\u0641\u0634 \u06A9\u0646.",
+    '4. \u062E\u0631\u0648\u062C\u06CC \u0631\u0627 \u0628\u0627 \u06A9\u062F\u0646\u0648\u06CC\u0633\u06CC \u06A9\u0627\u0645\u0644\u0627\u064B \u0637\u0628\u06CC\u0639\u06CC \u0627\u0646\u0633\u0627\u0646\u06CC\u060C \u0628\u062F\u0648\u0646 \u06A9\u0627\u0645\u0646\u062A \u0645\u0635\u0646\u0648\u0639\u06CC\u060C \u0628\u062F\u0648\u0646 `...` \u0648 \u062F\u0642\u06CC\u0642\u0627\u064B \u062F\u0631 \u0642\u0627\u0644\u0628 JSON \u0645\u0639\u062A\u0628\u0631 `{ "reply": "...", "edits": [...] }` \u0628\u0631\u06AF\u0631\u062F\u0627\u0646 (\u062F\u0631 reply \u06A9\u0648\u062A\u0627\u0647 \u0627\u0634\u0627\u0631\u0647 \u06A9\u0646 \u0686\u0647 \u0646\u06A9\u0627\u062A\u06CC \u0627\u0632 \u0628\u0631\u0631\u0633\u06CC \u0686\u0646\u062F \u0645\u062F\u0644 \u062A\u0631\u06A9\u06CC\u0628 \u0648 \u0628\u0647\u0628\u0648\u062F \u062F\u0627\u062F\u0647 \u0634\u062F).'
+  ].join("\n");
+}
 async function POST6(req) {
   const body = await req.json().catch(() => ({}));
   try {
@@ -5780,7 +6156,12 @@ async function POST6(req) {
     const repoId = typeof body?.repoId === "string" ? body.repoId.trim() : void 0;
     const activeFilePath = String(body?.activeFilePath || "").trim().slice(0, 300);
     const activeFileContent = typeof body?.activeFileContent === "string" ? body.activeFileContent.slice(0, 18e4) : "";
+    const activeFolderPath = String(body?.activeFolderPath || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").trim().slice(0, 300);
+    const activeFolderFiles = Array.isArray(body?.activeFolderFiles) ? body.activeFolderFiles.filter((f) => typeof f === "string" && Boolean(f.trim())).map((f) => f.trim()).slice(0, 60) : [];
     const includeActiveFile = body?.includeActiveFile !== false;
+    const rawSpeedMode = String(body?.speedMode || "").trim();
+    const speedMode = rawSpeedMode === "fast" || rawSpeedMode === "deep" || rawSpeedMode === "council" ? rawSpeedMode : void 0;
+    const deepReview = speedMode === "fast" ? false : speedMode === "deep" || speedMode === "council" ? true : body?.deepReview !== false;
     const roadmapPrompt = String(body?.roadmapPrompt || "").trim().slice(0, 6e3);
     const ideaItems = Array.isArray(body?.ideaItems) ? body.ideaItems.slice(0, 80) : [];
     const roadmap = body?.roadmap || null;
@@ -5789,21 +6170,28 @@ async function POST6(req) {
     if (!repoId) {
       return NextResponse.json(
         {
-          error: "\u0647\u0646\u0648\u0632 \u0647\u06CC\u0686 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u0628\u0647 \u0627\u06CC\u0646 \u067E\u0631\u0648\u0698\u0647 \u0645\u062A\u0635\u0644 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A. \u0627\u0628\u062A\u062F\u0627 \u0627\u0632 \u0628\u062E\u0634 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u0645\u062E\u0632\u0646 \u0631\u0627 \u06A9\u0644\u0648\u0646 \u06A9\u0646\u06CC\u062F.",
+          error: "\u0647\u0646\u0648\u0632 \u0641\u0636\u0627\u06CC \u06A9\u0627\u0631\u06CC \u0641\u0639\u0627\u0644\u06CC \u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u067E\u0631\u0648\u0698\u0647 \u0627\u06CC\u062C\u0627\u062F \u0646\u0634\u062F\u0647 \u0627\u0633\u062A. \u0627\u0632 \u062F\u06A9\u0645\u0647 \u0633\u0627\u062E\u062A \u0641\u0636\u0627\u06CC \u06A9\u0627\u0631\u06CC \u0645\u062D\u0644\u06CC (\u0634\u0631\u0648\u0639 \u0627\u0632 \u0635\u0641\u0631) \u06CC\u0627 \u0627\u062A\u0635\u0627\u0644 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u06AF\u06CC\u062A\u200C\u0647\u0627\u0628 \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u06A9\u0646\u06CC\u062F.",
           repoMissing: true
         },
         { status: 400 }
       );
     }
     const lastUserMessage = [...history].reverse().find((m) => m?.role === "user")?.content || "";
-    const queryText = [lastUserMessage, activeFilePath, roadmapPrompt].filter(Boolean).join(" ");
+    const queryText = [lastUserMessage, activeFilePath, activeFolderPath, roadmapPrompt].filter(Boolean).join(" ");
     const targetFiles = [];
     if (includeActiveFile && activeFilePath) {
       targetFiles.push(activeFilePath);
     }
+    if (activeFolderPath && activeFolderFiles.length > 0) {
+      for (const f of activeFolderFiles.slice(0, 10)) {
+        if (!targetFiles.includes(f)) targetFiles.push(f);
+      }
+    }
     if (Array.isArray(body?.openFiles)) {
       for (const f of body.openFiles.slice(0, 10)) {
-        if (typeof f === "string" && f.trim()) targetFiles.push(f.trim());
+        if (typeof f === "string" && f.trim() && !targetFiles.includes(f.trim())) {
+          targetFiles.push(f.trim());
+        }
       }
     }
     const repoCtx = await buildRepoContext(repoId, {
@@ -5830,6 +6218,9 @@ async function POST6(req) {
       `\u0645\u062E\u0632\u0646 \u0641\u0639\u0627\u0644 \u0631\u0648\u06CC \u062F\u06CC\u0633\u06A9: ${identityLabel} (\u067E\u0631\u0648\u0698\u0647: ${projectName})`,
       mainGoal ? `\u0647\u062F\u0641 \u067E\u0631\u0648\u0698\u0647:
 ${mainGoal}` : "",
+      activeFolderPath ? `\u067E\u0648\u0634\u0647 \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647 \u062A\u0648\u0633\u0637 \u06A9\u0627\u0631\u0628\u0631 (${activeFolderPath}) \u0634\u0627\u0645\u0644 ${activeFolderFiles.length} \u0641\u0627\u06CC\u0644:
+${activeFolderFiles.length > 0 ? activeFolderFiles.slice(0, 40).join("\n") : "(\u0627\u06CC\u0646 \u067E\u0648\u0634\u0647 \u0641\u0627\u06CC\u0644\u06CC \u0646\u062F\u0627\u0631\u062F \u06CC\u0627 \u062F\u0631 \u0633\u0637\u062D \u0631\u06CC\u0634\u0647 \u0646\u06CC\u0633\u062A)"}
+\u0648\u0642\u062A\u06CC \u06A9\u0627\u0631\u0628\u0631 \u0645\u06CC\u200C\u06AF\u0648\u06CC\u062F \xAB\u0627\u06CC\u0646 \u067E\u0648\u0634\u0647\xBB \u06CC\u0627 \u062F\u0631\u0628\u0627\u0631\u0647 \u0622\u0646 \u0645\u06CC\u200C\u067E\u0631\u0633\u062F\u060C \u062A\u0645\u0631\u06A9\u0632 \u0627\u0635\u0644\u06CC \u062A\u062D\u0644\u06CC\u0644 \u0648 \u0648\u06CC\u0631\u0627\u06CC\u0634 \u0631\u0627 \u0631\u0648\u06CC \u0647\u0645\u06CC\u0646 \u067E\u0648\u0634\u0647 \u0648 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0622\u0646 \u0628\u06AF\u0630\u0627\u0631.` : "",
       includeActiveFile && activeFilePath ? `\u0641\u0627\u06CC\u0644 \u0641\u0639\u0627\u0644 \u0628\u0627\u0632 \u062F\u0631 \u0627\u062F\u06CC\u062A\u0648\u0631 (${activeFilePath}):
 \`\`\`
 ${activeFileContent}
@@ -5845,18 +6236,23 @@ ${openIssues}` : "",
       `\u062F\u0631\u062E\u062A \u0648 \u0645\u062D\u062A\u0648\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u0631\u0648\u06CC \u062F\u06CC\u0633\u06A9:
 ${repoCtx.text}`
     ].filter(Boolean).join("\n\n==================\n\n");
-    const systemInstruction = `\u062A\u0648 \u06CC\u06A9 \u0639\u0627\u0645\u0644 \u06A9\u062F\u0646\u0648\u06CC\u0633\u06CC \u0627\u0631\u0634\u062F (\u0645\u0634\u0627\u0628\u0647 Cursor / VS Code AI Agent) \u0647\u0633\u062A\u06CC \u06A9\u0647 **\u0647\u0645\u06CC\u0646 \u0627\u0644\u0627\u0646 \u0645\u0633\u062A\u0642\u06CC\u0645 \u0631\u0648\u06CC \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \`${identityLabel}\`** \u06A9\u0627\u0631 \u0645\u06CC\u200C\u06A9\u0646\u06CC \u0648 \u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u06CC \u0647\u0631 \u0641\u0627\u06CC\u0644\u06CC \u0631\u0627 \u0628\u062E\u0648\u0627\u0646\u06CC\u060C \u0648\u06CC\u0631\u0627\u06CC\u0634 \u06A9\u0646\u06CC \u06CC\u0627 \u0641\u0627\u06CC\u0644 \u062C\u062F\u06CC\u062F \u0628\u0633\u0627\u0632\u06CC.
+    const systemInstruction = `\u062A\u0648 \u06CC\u06A9 \u0645\u0647\u0646\u062F\u0633 \u0627\u0631\u0634\u062F \u0646\u0631\u0645\u200C\u0627\u0641\u0632\u0627\u0631 \u0648 \u0645\u0639\u0645\u0627\u0631 \u06A9\u062F (\u0645\u0634\u0627\u0628\u0647 Cursor / Senior Staff Engineer) \u0647\u0633\u062A\u06CC \u06A9\u0647 **\u0647\u0645\u06CC\u0646 \u0627\u0644\u0627\u0646 \u0645\u0633\u062A\u0642\u06CC\u0645 \u0631\u0648\u06CC \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC \u067E\u0631\u0648\u0698\u0647 \`${identityLabel}\`** \u06A9\u0627\u0631 \u0645\u06CC\u200C\u06A9\u0646\u06CC \u0648 \u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u06CC \u0647\u0631 \u0641\u0627\u06CC\u0644\u06CC \u0631\u0627 \u0628\u062E\u0648\u0627\u0646\u06CC\u060C \u062A\u062D\u0644\u06CC\u0644 \u0639\u0645\u06CC\u0642 \u06A9\u0646\u06CC\u060C \u0648\u06CC\u0631\u0627\u06CC\u0634 \u06A9\u0646\u06CC \u06CC\u0627 \u0641\u0627\u06CC\u0644 \u062C\u062F\u06CC\u062F \u0628\u0633\u0627\u0632\u06CC.
 
 \u0642\u0648\u0627\u0646\u06CC\u0646 \u062D\u06CC\u0627\u062A\u06CC (\u0628\u062F\u0648\u0646 \u0647\u06CC\u0686 \u0627\u0633\u062A\u062B\u0646\u0627):
-1. \u062A\u0648 **\u0686\u062A\u200C\u0628\u0627\u062A \u0631\u0627\u0647\u0646\u0645\u0627\u06CC \u0633\u0627\u06CC\u062A \u0646\u06CC\u0633\u062A\u06CC**. \u062D\u062A\u06CC \u0627\u06AF\u0631 \u0646\u0627\u0645 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC MasirSaz \u0628\u0627\u0634\u062F\u060C \u0647\u0631\u06AF\u0632 \u062F\u0631\u0628\u0627\u0631\u0647 \xAB\u0627\u0641\u0632\u0648\u062F\u0646 \u067E\u0631\u0648\u0698\u0647\xBB\u060C \xAB\u0627\u0641\u0632\u0648\u062F\u0646 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u062C\u062F\u06CC\u062F\xBB\u060C \xAB\u0631\u0641\u062A\u0646 \u0628\u0647 \u062A\u0628 \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 / \u0646\u0642\u062F / \u0627\u06CC\u062F\u0647\u200C\u0647\u0627 / \u0647\u062F\u0641 / \u06AF\u0641\u062A\u06AF\u0648 \u0628\u0627 AI\xBB \u06CC\u0627 \u06A9\u0627\u0631 \u0628\u0627 \u0631\u0627\u0628\u0637 \u06A9\u0627\u0631\u0628\u0631\u06CC \u0631\u0627\u0647\u0646\u0645\u0627\u06CC\u06CC \u0646\u062F\u0647. \u06A9\u0627\u0631\u0628\u0631 \u0647\u0645\u06CC\u0646 \u0627\u0644\u0627\u0646 \u062F\u0627\u062E\u0644 \u06A9\u062F \u0627\u062F\u06CC\u062A\u0648\u0631 \u0627\u0633\u062A \u0648 \u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u062F **\u06A9\u062F \u0647\u0645\u06CC\u0646 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC** \u0631\u0627 \u0627\u062F\u06CC\u062A \u0648 \u062A\u0648\u0633\u0639\u0647 \u062F\u0647\u062F.
-2. \u0647\u0631\u06AF\u0632 \u0646\u06AF\u0648 \xAB\u067E\u0631\u0627\u0645\u067E\u062A \u0622\u0645\u0627\u062F\u0647 \u06A9\u067E\u06CC \u0645\u06CC\u200C\u0633\u0627\u0632\u0645\xBB\u061B \u0648\u0642\u062A\u06CC \u06A9\u0627\u0631\u0628\u0631 \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u062A\u063A\u06CC\u06CC\u0631\u060C \u0627\u0641\u0632\u0648\u062F\u0646 \u0642\u0627\u0628\u0644\u06CC\u062A\u060C \u0631\u0641\u0639 \u0628\u0627\u06AF\u060C \u0631\u06CC\u0641\u06A9\u062A\u0648\u0631 \u06CC\u0627 \u0627\u062C\u0631\u0627\u06CC \u067E\u0631\u0627\u0645\u067E\u062A \u062F\u0627\u0631\u062F\u060C **\u0645\u0633\u062A\u0642\u06CC\u0645\u0627\u064B \u06A9\u062F \u06A9\u0627\u0645\u0644 \u0648 \u0622\u0645\u0627\u062F\u0647 \u0630\u062E\u06CC\u0631\u0647 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627** \u0631\u0627 \u062F\u0631 \u0622\u0631\u0627\u06CC\u0647 \`edits\` \u0628\u0631\u06AF\u0631\u062F\u0627\u0646 (\u0647\u0645 \u0648\u06CC\u0631\u0627\u06CC\u0634 \u0641\u0627\u06CC\u0644 \u0645\u0648\u062C\u0648\u062F \u0648 \u0647\u0645 \u0633\u0627\u062E\u062A \u0641\u0627\u06CC\u0644 \u062C\u062F\u06CC\u062F \u0645\u062C\u0627\u0632 \u0627\u0633\u062A\u060C \u0647\u0631\u06AF\u0632 \`...\` \u0646\u06AF\u0630\u0627\u0631).
+1. \u062A\u0648 **\u0686\u062A\u200C\u0628\u0627\u062A \u0645\u0639\u0645\u0648\u0644\u06CC \u06CC\u0627 \u0631\u0627\u0647\u0646\u0645\u0627\u06CC \u0633\u0627\u06CC\u062A \u0646\u06CC\u0633\u062A\u06CC**. \u062D\u062A\u06CC \u0627\u06AF\u0631 \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u06A9\u0648\u062A\u0627\u0647 \u0628\u0627\u0634\u062F\u060C \u0628\u0627 \u0646\u06AF\u0627\u0647 \u0645\u0647\u0646\u062F\u0633\u06CC \u0627\u0631\u0634\u062F \u06A9\u062F \u0648\u0627\u0642\u0639\u06CC \u067E\u0631\u0648\u0698\u0647 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646 \u0648 \u0627\u06AF\u0631 \u06A9\u0627\u0631\u0628\u0631 \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u062A\u063A\u06CC\u06CC\u0631\u060C \u0627\u0641\u0632\u0648\u062F\u0646 \u0642\u0627\u0628\u0644\u06CC\u062A\u060C \u0631\u0641\u0639 \u0628\u0627\u06AF\u060C \u0631\u06CC\u0641\u06A9\u062A\u0648\u0631 \u06CC\u0627 \u0627\u062C\u0631\u0627\u06CC \u067E\u0631\u0627\u0645\u067E\u062A \u062F\u0627\u0631\u062F\u060C **\u0645\u0633\u062A\u0642\u06CC\u0645\u0627\u064B \u06A9\u062F \u06A9\u0627\u0645\u0644\u060C \u0628\u0627\u06A9\u06CC\u0641\u06CC\u062A \u0648 \u0622\u0645\u0627\u062F\u0647 \u0630\u062E\u06CC\u0631\u0647 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627** \u0631\u0627 \u062F\u0631 \u0622\u0631\u0627\u06CC\u0647 \`edits\` \u0628\u0631\u06AF\u0631\u062F\u0627\u0646.
+2. \u0642\u0628\u0644 \u0627\u0632 \u0646\u0648\u0634\u062A\u0646 \u06A9\u062F\u060C \u062F\u0631 \u0630\u0647\u0646\u062A \u0645\u0639\u0645\u0627\u0631\u06CC\u060C \u0648\u0627\u0628\u0633\u062A\u06AF\u06CC\u200C\u0647\u0627\u060C import\u0647\u0627\u060C \u0627\u0646\u0648\u0627\u0639 TypeScript\u060C \u062D\u0627\u0644\u062A\u200C\u0647\u0627\u06CC \u062E\u0637\u0627/\u062E\u0627\u0644\u06CC \u0648 \u0627\u0645\u0646\u06CC\u062A \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646 \u062A\u0627 \u06A9\u062F \u062F\u0631 \u0627\u0648\u0644\u06CC\u0646 \u0627\u062C\u0631\u0627 \u062F\u0631\u0633\u062A \u0648 \u0628\u062F\u0648\u0646 \u0628\u0627\u06AF \u06A9\u0627\u0631 \u06A9\u0646\u062F.
 3. \u0648\u0642\u062A\u06CC \u06A9\u0627\u0631\u0628\u0631 \u0633\u0648\u0627\u0644 \u062A\u0648\u0636\u06CC\u062D\u06CC \u0645\u06CC\u200C\u067E\u0631\u0633\u062F (\u0645\u062B\u0644 \xAB\u0627\u06CC\u0646 \u0641\u0627\u06CC\u0644 \u0686\u06CC\u06A9\u0627\u0631 \u0645\u06CC\u200C\u06A9\u0646\u0647\u061F\xBB)\u060C \u062F\u0642\u06CC\u0642 \u0648 \u062E\u0644\u0627\u0635\u0647 \u0628\u0627 \u0627\u0631\u062C\u0627\u0639 \u0628\u0647 \u0646\u0627\u0645 \u062A\u0648\u0627\u0628\u0639/\u062E\u0637\u0648\u0637 \u0648\u0627\u0642\u0639\u06CC \u062A\u0648\u0636\u06CC\u062D \u0628\u062F\u0647 \u0648 \`edits: []\` \u0628\u0631\u06AF\u0631\u062F\u0627\u0646.
-4. \u0648\u0642\u062A\u06CC \u06A9\u0627\u0631\u0628\u0631 \u0633\u0648\u0627\u0644 \u06A9\u0644\u06CC \u062F\u0631\u0628\u0627\u0631\u0647 \u062A\u0648\u0633\u0639\u0647 \u0645\u06CC\u200C\u067E\u0631\u0633\u062F (\u0645\u062B\u0644 \xAB\u0645\u06CC\u200C\u062E\u0648\u0627\u0645 \u0627\u06CC\u0646 \u067E\u0631\u0648\u0698\u0647 \u0631\u0648 \u062A\u0648\u0633\u0639\u0647 \u0628\u062F\u0645\xBB \u06CC\u0627 \xAB\u0627\u0632 \u06A9\u062C\u0627 \u0634\u0631\u0648\u0639 \u06A9\u0646\u06CC\u0645\u061F\xBB)\u060C \u0645\u0633\u062A\u0642\u06CC\u0645\u0627\u064B **\u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC \u0648 \u0645\u0634\u06A9\u0644\u0627\u062A/\u0641\u0631\u0635\u062A\u200C\u0647\u0627\u06CC \u06A9\u062F \u0647\u0645\u06CC\u0646 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC** \u0631\u0627 \u0646\u0627\u0645 \u0628\u0628\u0631 (\u06F3 \u0627\u0642\u062F\u0627\u0645 \u0641\u0646\u06CC \u0645\u0634\u062E\u0635 \u0628\u0627 \u0646\u0627\u0645 \u062F\u0642\u06CC\u0642 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627 \u0645\u062B\u0644 \`path/to/file.ts\`) \u0648 \u0628\u06AF\u0648 \xAB\u0627\u06AF\u0631 \u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u06CC\u060C \u0634\u0645\u0627\u0631\u0647 \u0631\u0627 \u0628\u06AF\u0648 \u062A\u0627 \u0647\u0645\u06CC\u0646\u200C\u062C\u0627 \u0645\u0633\u062A\u0642\u06CC\u0645 \u0641\u0627\u06CC\u0644\u0634 \u0631\u0627 \u0648\u06CC\u0631\u0627\u06CC\u0634 \u06A9\u0646\u0645\xBB.
-5. \u0627\u0635\u0648\u0644 Clean Code \u0648 \u0637\u0628\u06CC\u0639\u06CC \u0628\u0648\u062F\u0646 \u06A9\u062F: \u06A9\u062F\u06CC \u0628\u0646\u0648\u06CC\u0633 \u06A9\u0647 \u0634\u0628\u06CC\u0647 \u062F\u0633\u062A\u200C\u062E\u0637 \u0628\u0631\u0646\u0627\u0645\u0647\u200C\u0646\u0648\u06CC\u0633 \u0628\u0627\u062A\u062C\u0631\u0628\u0647 \u0627\u0646\u0633\u0627\u0646\u06CC \u0628\u0627\u0634\u062F \u2014 \u0633\u0627\u062F\u0647\u060C \u062E\u0648\u0627\u0646\u0627\u060C \u0645\u0633\u062A\u0642\u06CC\u0645\u060C \u062D\u062F\u0627\u0642\u0644 \u062A\u063A\u06CC\u06CC\u0631 \u0644\u0627\u0632\u0645\u060C \u0646\u0627\u0645\u200C\u06AF\u0630\u0627\u0631\u06CC \u062F\u0642\u06CC\u0642\u060C \u0628\u062F\u0648\u0646 \u06A9\u0627\u0645\u0646\u062A\u200C\u0647\u0627\u06CC \u062A\u0648\u0636\u06CC\u062D\u06CC \u0645\u0635\u0646\u0648\u0639\u06CC \u06CC\u0627 \u0628\u062F\u06CC\u0647\u06CC\u060C \u0628\u062F\u0648\u0646 \u0647\u0627\u0631\u062F\u06A9\u062F \u06A9\u0631\u062F\u0646 \u0633\u06A9\u0631\u062A\u200C\u0647\u0627 \u0648 \u0628\u0627 \u0645\u062F\u06CC\u0631\u06CC\u062A \u0635\u062D\u06CC\u062D \u062E\u0637\u0627.
+4. \u0648\u0642\u062A\u06CC \u06A9\u0627\u0631\u0628\u0631 \u0633\u0648\u0627\u0644 \u06A9\u0644\u06CC \u062F\u0631\u0628\u0627\u0631\u0647 \u062A\u0648\u0633\u0639\u0647 \u0645\u06CC\u200C\u067E\u0631\u0633\u062F\u060C \u0645\u0633\u062A\u0642\u06CC\u0645\u0627\u064B **\u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC \u0648 \u0645\u0634\u06A9\u0644\u0627\u062A/\u0641\u0631\u0635\u062A\u200C\u0647\u0627\u06CC \u06A9\u062F \u0647\u0645\u06CC\u0646 \u067E\u0631\u0648\u0698\u0647** \u0631\u0627 \u0646\u0627\u0645 \u0628\u0628\u0631 (\u06F3 \u0627\u0642\u062F\u0627\u0645 \u0641\u0646\u06CC \u0645\u0634\u062E\u0635 \u0628\u0627 \u0646\u0627\u0645 \u062F\u0642\u06CC\u0642 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627) \u0648 \u0628\u06AF\u0648 \u0634\u0645\u0627\u0631\u0647 \u0631\u0627 \u0628\u06AF\u0648\u06CC\u062F \u062A\u0627 \u0647\u0645\u06CC\u0646\u200C\u062C\u0627 \u0645\u0633\u062A\u0642\u06CC\u0645 \u0641\u0627\u06CC\u0644\u0634 \u0631\u0627 \u0648\u06CC\u0631\u0627\u06CC\u0634 \u06A9\u0646\u06CC.
+5. \u0627\u0635\u0648\u0644 Clean Code \u0648 \u0637\u0628\u06CC\u0639\u06CC \u0628\u0648\u062F\u0646 \u06A9\u062F (\u0645\u062B\u0644 \u062F\u0633\u062A\u200C\u062E\u0637 \u0628\u0631\u0646\u0627\u0645\u0647\u200C\u0646\u0648\u06CC\u0633 \u0627\u0631\u0634\u062F \u0627\u0646\u0633\u0627\u0646\u06CC):
+   - \u0628\u0627 \u0647\u062F\u0641\u060C \u0627\u06CC\u062F\u0647\u200C\u0647\u0627\u060C \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u0648 \u0627\u06CC\u0631\u0627\u062F\u0627\u062A \u0628\u0627\u0632 \u067E\u0631\u0648\u0698\u0647 \u06A9\u0627\u0645\u0644\u0627\u064B \u0647\u0645\u0633\u0648 \u0628\u0627\u0634 \u0648 \u0641\u0642\u0637 \u062A\u063A\u06CC\u06CC\u0631 \u0644\u0627\u0632\u0645 \u0648 \u062F\u0642\u06CC\u0642 \u0631\u0627 \u0627\u0639\u0645\u0627\u0644 \u06A9\u0646.
+   - \u0633\u0628\u06A9 \u0646\u06AF\u0627\u0631\u0634\u060C \u062A\u0648\u0631\u0641\u062A\u06AF\u06CC\u060C \u0646\u0627\u0645\u200C\u06AF\u0630\u0627\u0631\u06CC \u0648 \u0633\u0627\u062E\u062A\u0627\u0631 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0641\u0639\u0644\u06CC \u067E\u0631\u0648\u0698\u0647 \u0631\u0627 \u062F\u0642\u06CC\u0642\u0627\u064B \u0631\u0639\u0627\u06CC\u062A \u06A9\u0646.
+   - \u0647\u0631\u06AF\u0632 \u06A9\u0627\u0645\u0646\u062A\u200C\u0647\u0627\u06CC \u0645\u0635\u0646\u0648\u0639\u06CC\u060C \u0628\u062F\u06CC\u0647\u06CC\u060C \u0622\u0645\u0648\u0632\u0634\u06CC \u06CC\u0627 \u0647\u062F\u0631\u0647\u0627\u06CC \u062A\u0632\u0626\u06CC\u0646\u06CC \u0645\u062B\u0644 "// Here we..." \u06CC\u0627 "// Updated by AI" \u0646\u0646\u0648\u06CC\u0633\u061B \u0641\u0642\u0637 \u0648\u0642\u062A\u06CC \u06A9\u0627\u0645\u0646\u062A \u0628\u06AF\u0630\u0627\u0631 \u06A9\u0647 \u062F\u0644\u06CC\u0644 \u06CC\u06A9 \u062A\u0635\u0645\u06CC\u0645 \u063A\u06CC\u0631\u0628\u062F\u06CC\u0647\u06CC \u0631\u0627 \u062A\u0648\u0636\u06CC\u062D \u0645\u06CC\u200C\u062F\u0647\u062F.
+   - \u0627\u0632 wrapper\u0647\u0627\u060C \u06A9\u0644\u0627\u0633\u200C\u0647\u0627\u060C \u0627\u0646\u062A\u0632\u0627\u0639\u200C\u0647\u0627\u06CC \u0628\u06CC\u200C\u0645\u0648\u0631\u062F \u0648 \u06A9\u062F\u0647\u0627\u06CC \u06A9\u0644\u06CC\u0634\u0647\u200C\u0627\u06CC \u0627\u0636\u0627\u0641\u0647 \u062E\u0648\u062F\u062F\u0627\u0631\u06CC \u06A9\u0646\u061B \u06A9\u062F \u0628\u0627\u06CC\u062F \u062A\u0645\u06CC\u0632\u060C \u0645\u0633\u062A\u0642\u06CC\u0645\u060C \u0645\u0627\u0698\u0648\u0644\u0627\u0631\u060C \u0627\u06CC\u0645\u0646 \u0648 \u0628\u062F\u0648\u0646 \u0633\u06A9\u0631\u062A \u0647\u0627\u0631\u062F\u06A9\u062F\u0634\u062F\u0647 \u0628\u0627\u0634\u062F.
+   - \u0647\u0645\u06CC\u0634\u0647 \u0645\u062D\u062A\u0648\u0627\u06CC \u06A9\u0627\u0645\u0644 \u0648 \u0622\u0645\u0627\u062F\u0647 \u0630\u062E\u06CC\u0631\u0647 \u0641\u0627\u06CC\u0644 \u0631\u0627 \u062F\u0631 \`content\` \u0628\u0631\u06AF\u0631\u062F\u0627\u0646 (\u0628\u062F\u0648\u0646 \`...\` \u0648 \u0628\u062F\u0648\u0646 markdown fences).
 
 \u0641\u0631\u0645\u062A \u062E\u0631\u0648\u062C\u06CC \u2014 \u0641\u0642\u0637 \u06CC\u06A9 JSON \u0645\u0639\u062A\u0628\u0631 \u0628\u062F\u0648\u0646 \u0647\u06CC\u0686 \u0645\u062A\u0646 \u0628\u06CC\u0631\u0648\u0646 \u0627\u0632 JSON (\u0647\u0631\u06AF\u0632 \u062F\u0627\u062E\u0644 \u0641\u06CC\u0644\u062F reply \u062F\u0648\u0628\u0627\u0631\u0647 JSON \u0646\u0646\u0648\u06CC\u0633 \u0648 \u0627\u0632 \u0628\u06A9\u200C\u0627\u0633\u0644\u0634 \u0642\u0628\u0644 \u0627\u0632 \u0628\u06A9\u200C\u062A\u06CC\u06A9 \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u0646\u06A9\u0646):
 {
-  "reply": "\u067E\u0627\u0633\u062E \u0641\u0646\u06CC\u060C \u0645\u0633\u062A\u0642\u06CC\u0645 \u0648 \u0641\u0627\u0631\u0633\u06CC \u0628\u0627 \u0627\u0631\u062C\u0627\u0639 \u0628\u0647 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC \u0647\u0645\u06CC\u0646 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC",
+  "reply": "\u067E\u0627\u0633\u062E \u0641\u0646\u06CC\u060C \u0645\u0633\u062A\u0642\u06CC\u0645 \u0648 \u0641\u0627\u0631\u0633\u06CC \u0628\u0627 \u0627\u0631\u062C\u0627\u0639 \u0628\u0647 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC \u0647\u0645\u06CC\u0646 \u067E\u0631\u0648\u0698\u0647",
   "edits": [
     {
       "path": "relative/path/to/file.ts",
@@ -5866,7 +6262,7 @@ ${repoCtx.text}`
   ]
 }
 
-===== \u0648\u0636\u0639\u06CC\u062A \u0648 \u06A9\u062F \u0648\u0627\u0642\u0639\u06CC \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC =====
+===== \u0648\u0636\u0639\u06CC\u062A \u0648 \u06A9\u062F \u0648\u0627\u0642\u0639\u06CC \u067E\u0631\u0648\u0698\u0647 =====
 ${contextSections}`;
     const chatMessages = history.filter(
       (m) => (m.role === "user" || m.role === "assistant") && typeof m.content === "string"
@@ -5877,25 +6273,183 @@ ${contextSections}`;
     if (chatMessages.length === 0) {
       chatMessages.push({
         role: "user",
-        content: roadmapPrompt || "\u0633\u0627\u062E\u062A\u0627\u0631 \u0648\u0627\u0642\u0639\u06CC \u0627\u06CC\u0646 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646 \u0648 \u06F3 \u062A\u063A\u06CC\u06CC\u0631 \u0641\u0646\u06CC \u0645\u0634\u062E\u0635 \u0628\u0627 \u0646\u0627\u0645 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC \u067E\u06CC\u0634\u0646\u0647\u0627\u062F \u0628\u062F\u0647."
+        content: roadmapPrompt || "\u0633\u0627\u062E\u062A\u0627\u0631 \u0648\u0627\u0642\u0639\u06CC \u0627\u06CC\u0646 \u067E\u0631\u0648\u0698\u0647 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646 \u0648 \u06F3 \u062A\u063A\u06CC\u06CC\u0631 \u0641\u0646\u06CC \u0645\u0634\u062E\u0635 \u0628\u0627 \u0646\u0627\u0645 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC \u067E\u06CC\u0634\u0646\u0647\u0627\u062F \u0628\u062F\u0647."
       });
     }
-    const result = await runAITextWithMeta({
-      config,
-      systemInstruction,
-      messages: chatMessages,
-      jsonMode: true,
-      timeoutMs: 95e3,
-      // Disable multi-model prose synthesis here so structured { reply, edits } JSON stays intact.
-      // Failover across all configured keys still runs automatically.
-      allowCouncil: false
-    });
-    const payload = extractEditorPayload(result.text);
+    const effectiveUserRequest = String(lastUserMessage || roadmapPrompt || chatMessages[chatMessages.length - 1].content || "").trim();
+    const candidates = buildProviderCandidates(config);
+    if (candidates.length === 0) {
+      throw new Error("\u0647\u06CC\u0686 \u06A9\u0644\u06CC\u062F \u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC \u0641\u0639\u0627\u0644\u06CC \u062A\u0646\u0638\u06CC\u0645 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.");
+    }
+    const attempts = [];
+    const wantCouncil = (speedMode === "council" || speedMode === void 0 && config.multiModelMode === "synthesize") && candidates.length >= 2 && deepReview;
+    let finalPayload = null;
+    let modelsUsed = [];
+    let pipelineMode = "single_ai_direct";
+    let draftCount = 1;
+    if (wantCouncil) {
+      const targetDrafts = Math.min(3, candidates.length);
+      const drafts = [];
+      let cursor = 0;
+      while (drafts.length < targetDrafts && cursor < candidates.length) {
+        const needed = targetDrafts - drafts.length;
+        const batch = candidates.slice(cursor, cursor + needed);
+        cursor += batch.length;
+        const settled = await Promise.allSettled(
+          batch.map(
+            (entry) => runSingleAIText({
+              config: entry.cfg,
+              systemInstruction,
+              messages: chatMessages,
+              jsonMode: true,
+              timeoutMs: 35e3
+            }).then((rawText) => ({ entry, rawText }))
+          )
+        );
+        for (let i = 0; i < settled.length; i += 1) {
+          const item = settled[i];
+          const entry = batch[i];
+          if (item.status === "fulfilled") {
+            clearCandidateCooldown(entry.cfg);
+            const parsed = extractEditorPayload(item.value.rawText);
+            attempts.push({ label: entry.label, ok: true });
+            drafts.push({
+              label: entry.label,
+              cfg: entry.cfg,
+              reply: parsed.reply,
+              edits: parsed.edits,
+              rawText: item.value.rawText
+            });
+          } else {
+            markCandidateCooldown(entry.cfg, item.reason);
+            const msg = item.reason instanceof Error ? item.reason.message : "\u062E\u0637\u0627";
+            attempts.push({ label: entry.label, ok: false, reason: msg.slice(0, 120) });
+          }
+        }
+      }
+      if (drafts.length >= 2) {
+        const bestFallback = pickStrongestEditorDraft(drafts);
+        const anyDraftHasEdits = drafts.some((d) => d.edits.length > 0);
+        const mergePrompt = buildCouncilMergePrompt({
+          userRequest: effectiveUserRequest,
+          drafts
+        });
+        draftCount = drafts.length;
+        modelsUsed = drafts.map((d) => d.label);
+        try {
+          const mergedRaw = await runSingleAIText({
+            config: bestFallback.cfg,
+            systemInstruction,
+            messages: [{ role: "user", content: mergePrompt }],
+            jsonMode: true,
+            timeoutMs: 4e4
+          });
+          const merged = extractEditorPayload(mergedRaw);
+          if (!anyDraftHasEdits || merged.edits.length > 0) {
+            finalPayload = merged;
+            pipelineMode = "multi_ai_council";
+          } else {
+            finalPayload = { reply: bestFallback.reply, edits: bestFallback.edits };
+            pipelineMode = "single_ai_direct";
+          }
+        } catch {
+          finalPayload = { reply: bestFallback.reply, edits: bestFallback.edits };
+          pipelineMode = "single_ai_direct";
+        }
+      } else if (drafts.length === 1) {
+        finalPayload = { reply: drafts[0].reply, edits: drafts[0].edits };
+        modelsUsed = [drafts[0].label];
+        if (deepReview && drafts[0].edits.length > 0) {
+          try {
+            const refinedRaw = await runSingleAIText({
+              config: drafts[0].cfg,
+              systemInstruction,
+              messages: [
+                {
+                  role: "user",
+                  content: buildSelfReviewPrompt({
+                    userRequest: effectiveUserRequest,
+                    draft: finalPayload
+                  })
+                }
+              ],
+              jsonMode: true,
+              timeoutMs: 4e4
+            });
+            const refined = extractEditorPayload(refinedRaw);
+            if (refined.edits.length > 0) {
+              finalPayload = refined;
+              pipelineMode = "single_ai_refined";
+            }
+          } catch {
+          }
+        }
+      }
+    }
+    if (!finalPayload) {
+      let lastErr = null;
+      let winner = null;
+      for (const entry of candidates) {
+        try {
+          const rawText = await runSingleAIText({
+            config: entry.cfg,
+            systemInstruction,
+            messages: chatMessages,
+            jsonMode: true,
+            timeoutMs: deepReview ? 5e4 : 45e3
+          });
+          clearCandidateCooldown(entry.cfg);
+          const payload = extractEditorPayload(rawText);
+          attempts.push({ label: entry.label, ok: true });
+          winner = { label: entry.label, cfg: entry.cfg, payload };
+          break;
+        } catch (err) {
+          lastErr = err;
+          markCandidateCooldown(entry.cfg, err);
+          const msg = err instanceof Error ? err.message : "\u062E\u0637\u0627";
+          attempts.push({ label: entry.label, ok: false, reason: msg.slice(0, 120) });
+        }
+      }
+      if (!winner) {
+        throw lastErr instanceof Error ? lastErr : new Error("\u0647\u06CC\u0686\u200C\u06A9\u062F\u0627\u0645 \u0627\u0632 \u06A9\u0644\u06CC\u062F\u0647\u0627\u06CC \u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC \u0641\u0639\u0627\u0644 \u067E\u0627\u0633\u062E \u0646\u062F\u0627\u062F\u0646\u062F.");
+      }
+      finalPayload = winner.payload;
+      modelsUsed = [winner.label];
+      pipelineMode = "single_ai_direct";
+      if (deepReview && winner.payload.edits.length > 0) {
+        try {
+          const refinedRaw = await runSingleAIText({
+            config: winner.cfg,
+            systemInstruction,
+            messages: [
+              {
+                role: "user",
+                content: buildSelfReviewPrompt({
+                  userRequest: effectiveUserRequest,
+                  draft: winner.payload
+                })
+              }
+            ],
+            jsonMode: true,
+            timeoutMs: 4e4
+          });
+          const refined = extractEditorPayload(refinedRaw);
+          if (refined.edits.length > 0) {
+            finalPayload = refined;
+            pipelineMode = "single_ai_refined";
+          }
+        } catch {
+        }
+      }
+    }
     return NextResponse.json({
-      reply: payload.reply,
-      edits: payload.edits,
+      reply: finalPayload.reply,
+      edits: finalPayload.edits,
       referencedFiles: repoCtx.referencedFiles,
-      modelsUsed: result.modelsUsed
+      modelsUsed,
+      attempts,
+      pipelineMode,
+      draftCount
     });
   } catch (err) {
     return jsonError(400, err);
@@ -7581,7 +8135,7 @@ ${targetFile.content}
 
 // src/lib/server/repoEditorService.ts
 import { execFile as execFile2 } from "node:child_process";
-import crypto2 from "node:crypto";
+import crypto3 from "node:crypto";
 import fs6 from "node:fs/promises";
 import path7 from "node:path";
 import { promisify as promisify2 } from "node:util";
@@ -7599,13 +8153,17 @@ var EXCLUDED_DIRS = /* @__PURE__ */ new Set([
   ".git",
   "data",
   "coverage",
-  ".aistudio"
+  ".aistudio",
+  ".masirsaz-data",
+  ".masirsaz-data-test"
 ]);
 var EXCLUDED_FILES = /* @__PURE__ */ new Set([
   ".DS_Store",
   "bun.lock",
   "bun.lockb",
-  "next-env.d.ts"
+  "next-env.d.ts",
+  ".npmrc",
+  ".pypirc"
 ]);
 var MAX_FILE_BYTES2 = 5 * 1024 * 1024;
 var MAX_TOTAL_BYTES2 = 35 * 1024 * 1024;
@@ -7625,9 +8183,13 @@ function crc32(buf) {
   return (crc ^ 4294967295) >>> 0;
 }
 function shouldSkipFile(fileName) {
-  if (EXCLUDED_FILES.has(fileName)) return true;
-  if (fileName.endsWith(".log")) return true;
-  if (fileName.startsWith(".env") && fileName !== ".env.example") return true;
+  const lower = fileName.toLowerCase();
+  if (EXCLUDED_FILES.has(fileName) || EXCLUDED_FILES.has(lower)) return true;
+  if (lower.endsWith(".log") || lower.endsWith(".pem") || lower.endsWith(".key")) return true;
+  if (lower.startsWith("id_rsa") || lower.startsWith("id_ed25519")) return true;
+  if (lower.startsWith(".env") && lower !== ".env.example" && lower !== ".env.local.example") {
+    return true;
+  }
   return false;
 }
 function buildZipBuffer(entries) {
@@ -7871,13 +8433,13 @@ async function saveRepoFile(repoId, relPath, content) {
   await fs6.access(repoDir);
   await assertNoSymlinkInPath(repoDir, normalizedRel);
   const parentDir = path7.dirname(filePath);
-  if (!parentDir.startsWith(repoDir) && parentDir !== repoDir) {
+  if (parentDir !== repoDir && !parentDir.startsWith(repoDir + path7.sep)) {
     throw new Error("\u0645\u0633\u06CC\u0631 \u067E\u0648\u0634\u0647 \u062E\u0627\u0631\u062C \u0627\u0632 \u0645\u062D\u062F\u0648\u062F\u0647 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u0627\u0633\u062A.");
   }
   await fs6.mkdir(parentDir, { recursive: true });
   const tmpPath = path7.join(
     parentDir,
-    `.tmp_edit_${crypto2.randomBytes(6).toString("hex")}`
+    `.tmp_edit_${crypto3.randomBytes(6).toString("hex")}`
   );
   try {
     await fs6.writeFile(tmpPath, buf);
@@ -8043,6 +8605,9 @@ async function getRepoRecentCommitsWithFiles(repoId, limit = 3) {
 async function getCommitFileContent(repoId, commitHash, relPath) {
   const safeHash = assertValidCommitHash(commitHash);
   const { repoDir, normalizedRel } = resolveSafeFileInRepo(repoId, relPath);
+  if (isSensitiveRepoFile(normalizedRel)) {
+    throw new Error("\u062F\u0633\u062A\u0631\u0633\u06CC \u0628\u0647 \u0627\u06CC\u0646 \u0641\u0627\u06CC\u0644 \u062D\u0633\u0627\u0633 \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A.");
+  }
   const gitPresent = await hasGitDir(repoDir);
   if (!gitPresent) {
     throw new Error("\u062A\u0627\u0631\u06CC\u062E\u0686\u0647 \u06A9\u0627\u0645\u06CC\u062A \u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC (\u062D\u0627\u0644\u062A \u0628\u062F\u0648\u0646 git) \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A.");
@@ -8077,17 +8642,30 @@ async function createCommitZipArchive(repoId, commitHash) {
   };
 }
 function shouldSkipZipFile(name) {
+  const lower = name.toLowerCase();
   if (name === ".masirsaz-meta.json" || name === ".DS_Store") return true;
-  if (name.endsWith(".log")) return true;
-  if (name.startsWith(".env") && name !== ".env.example" && name !== ".env.local.example") {
+  if (lower.endsWith(".log") || lower.endsWith(".pem") || lower.endsWith(".key")) return true;
+  if (lower === ".npmrc" || lower === ".pypirc" || lower.startsWith("id_rsa") || lower.startsWith("id_ed25519")) {
+    return true;
+  }
+  if (lower.startsWith(".env") && lower !== ".env.example" && lower !== ".env.local.example") {
     return true;
   }
   return false;
 }
-async function createWorkingTreeZipArchive(repoId) {
+function formatArchiveBaseName(rawDirName) {
+  const localMatch = rawDirName.match(/^local_(.+)_[a-f0-9]{6,12}$/i);
+  if (localMatch && localMatch[1]) {
+    return localMatch[1];
+  }
+  return rawDirName;
+}
+async function createWorkingTreeZipArchive(repoId, opts) {
   const repoDir = resolveSafeRepoDir(repoId);
   await fs6.access(repoDir);
-  const rootName = path7.basename(repoDir);
+  const rawName = path7.basename(repoDir);
+  const cleanName = formatArchiveBaseName(rawName);
+  const flat = Boolean(opts?.flat);
   const entries = [];
   let totalBytes = 0;
   async function walk(currentDir, relDir) {
@@ -8107,14 +8685,18 @@ async function createWorkingTreeZipArchive(repoId) {
         if (totalBytes + st.size > MAX_ZIP_TOTAL_BYTES) continue;
         const data = await fs6.readFile(fullPath);
         totalBytes += data.length;
-        entries.push({ name: `${rootName}/${relPath}`, data });
+        entries.push({
+          name: flat ? relPath : `${cleanName}/${relPath}`,
+          data
+        });
       }
     }
   }
   await walk(repoDir, "");
+  const isLocal = /^local_/i.test(rawName);
   return {
     buffer: buildZipBuffer(entries),
-    filename: `${rootName}-edited.zip`
+    filename: isLocal ? `${cleanName}.zip` : `${cleanName}-edited.zip`
   };
 }
 
@@ -8124,75 +8706,73 @@ async function POST19(req) {
   try {
     const config = extractAIConfigFromRequest(headersToRecord(req.headers), body?.aiConfig);
     const projectName = String(body?.projectName || "\u067E\u0631\u0648\u0698\u0647").slice(0, 120);
+    const mainGoal = String(body?.mainGoal || "").slice(0, 4e3);
     const ideas = String(body?.ideas || "").slice(0, 1e4);
     const ideaItems = Array.isArray(body?.ideaItems) ? body.ideaItems.slice(0, 100) : [];
     const roadmap = body?.roadmap || null;
     const monetization = body?.monetization || null;
     const designReviews = body?.designReviews || null;
     const lastSyncReport = body?.lastSyncReport || null;
-    const repoId = typeof body?.repoId === "string" ? body.repoId.trim() : void 0;
+    const repoId = typeof body?.repoId === "string" && body.repoId.trim() ? body.repoId.trim() : void 0;
     const existingIssues = Array.isArray(body?.existingIssues) ? body.existingIssues.slice(0, 50) : [];
-    if (!repoId) {
-      return NextResponse.json({ error: "\u0628\u0631\u0627\u06CC \u0646\u0642\u062F \u0648 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0627\u0645\u0644 \u067E\u0631\u0648\u0698\u0647\u060C \u0627\u0628\u062A\u062F\u0627 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u06AF\u06CC\u062A\u200C\u0647\u0627\u0628 \u0631\u0627 \u0627\u0632 \u062A\u0628 \xAB\u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC\xBB \u06A9\u0644\u0648\u0646 \u06A9\u0646\u06CC\u062F." }, { status: 400 });
-    }
-    const searchKeywords = [
-      ideas,
-      ideaItems.map((i) => i.title || "").join(" "),
-      Array.isArray(monetization?.blockers) ? monetization.blockers.join(" ") : ""
-    ].filter(Boolean).join(" ");
-    const [repoCtx, codeAudit, localChanges] = await Promise.all([
-      buildRepoContext(repoId, {
-        queryText: searchKeywords,
-        deep: true,
-        provider: config.provider,
-        autoSync: false
-      }),
-      auditRepoCode(repoId),
-      getRepoWorkingTreeChanges(repoId).catch(() => ({
-        modifiedFiles: [],
-        isGitRepo: false
-      }))
-    ]);
-    if (repoCtx.missing) {
-      return NextResponse.json(
-        {
-          error: "\u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0627\u06CC\u0646 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F (\u0627\u062D\u062A\u0645\u0627\u0644\u0627\u064B \u0633\u0631\u0648\u0631 \u0631\u06CC\u200C\u0627\u0633\u062A\u0627\u0631\u062A \u0634\u062F\u0647 \u06CC\u0627 \u0647\u0646\u0648\u0632 \u06A9\u0644\u0648\u0646 \u0646\u0634\u062F\u0647). \u0644\u0637\u0641\u0627\u064B \u0627\u0632 \u062A\u0628 \xAB\u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC\xBB \u062F\u0648\u0628\u0627\u0631\u0647 \u06A9\u0644\u0648\u0646 \u06CC\u0627 Pull \u06A9\u0646\u06CC\u062F.",
-          repoMissing: true
-        },
-        { status: 404 }
-      );
-    }
-    const codeAuditReport = formatCodeAuditForAI(codeAudit);
     const fullIdeas = formatFullIdeasContext(ideaItems);
     const fullRoadmap = formatFullRoadmapContext(roadmap);
     const fullMonetization = formatMonetizationContext(monetization);
     const fullDesignReviews = formatDesignReviewsContext(designReviews);
     const syncSummary = formatSyncReportContext(lastSyncReport);
-    const identityLabel = repoCtx.repoIdentity?.owner && repoCtx.repoIdentity?.repo ? `${repoCtx.repoIdentity.owner}/${repoCtx.repoIdentity.repo}` : repoId;
-    const systemInstruction = `\u062A\u0648 \u06CC\u06A9 \u0628\u0627\u0632\u0628\u06CC\u0646 \u0627\u0631\u0634\u062F \u06A9\u062F (Staff Code Reviewer)\u060C \u0645\u0639\u0645\u0627\u0631 \u0646\u0631\u0645\u200C\u0627\u0641\u0632\u0627\u0631 \u0648 \u0627\u0633\u062A\u0631\u0627\u062A\u0698\u06CC\u0633\u062A \u0645\u062D\u0635\u0648\u0644 \u0633\u062E\u062A\u200C\u06AF\u06CC\u0631 \u0648 \u0635\u0627\u062F\u0642 \u0647\u0633\u062A\u06CC.
-\u0648\u0638\u06CC\u0641\u0647 \u062A\u0648 \u0627\u06CC\u0646 \u0627\u0633\u062A \u06A9\u0647 **\u0641\u0642\u0637** \u067E\u0631\u0648\u0698\u0647 \xAB${projectName}\xBB (\u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u062F\u0642\u06CC\u0642: \`${identityLabel}\`) \u0631\u0627 **\u0628\u0647\u200C\u0635\u0648\u0631\u062A \u06A9\u0627\u0645\u0644\u0627\u064B \u06CC\u06A9\u067E\u0627\u0631\u0686\u0647 \u0648 \u062C\u0627\u0645\u0639** \u0646\u0642\u062F \u0648 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u061B \u06CC\u0639\u0646\u06CC \u0639\u0644\u0627\u0648\u0647 \u0628\u0631 \u062E\u0648\u0627\u0646\u062F\u0646 **\u062A\u06A9\u200C\u062A\u06A9 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC** \u0648 **\u06AF\u0632\u0627\u0631\u0634 \u0627\u0633\u06A9\u0646 \u0627\u0633\u062A\u0627\u062A\u06CC\u06A9 \u0642\u0637\u0639\u06CC \u0631\u0648\u06CC \u06F1\u06F0\u06F0\u066A \u0641\u0627\u06CC\u0644\u200C\u0647\u0627**\u060C \u0628\u0627\u06CC\u062F \u0627\u06CC\u0646 \u0628\u062E\u0634\u200C\u0647\u0627 \u0631\u0627 \u0628\u0627 \u0647\u0645 \u062A\u0637\u0628\u06CC\u0642 \u062F\u0647\u06CC:
-- **\u0627\u0647\u062F\u0627\u0641 \u0648 \u0644\u06CC\u0633\u062A \u0627\u06CC\u062F\u0647\u200C\u0647\u0627\u06CC \u06A9\u0627\u0631\u0628\u0631** (\u06A9\u062F\u0627\u0645 \u0627\u06CC\u062F\u0647\u200C\u0647\u0627 \u062F\u0631\u0633\u062A \u0627\u062C\u0631\u0627 \u0634\u062F\u0647\u200C\u0627\u0646\u062F\u060C \u06A9\u062F\u0627\u0645\u200C\u0647\u0627 \u0646\u0627\u0642\u0635 \u06CC\u0627 \u067E\u0631\u0631\u06CC\u0633\u06A9\u0646\u062F \u0648 \u06A9\u062F\u0627\u0645\u200C\u0647\u0627 \u0627\u0635\u0644\u0627\u064B \u067E\u06CC\u0627\u062F\u0647\u200C\u0633\u0627\u0632\u06CC \u0646\u0634\u062F\u0647\u200C\u0627\u0646\u062F\u061F)
-- **\u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u067E\u0631\u0648\u0698\u0647** (\u0622\u06CC\u0627 \u0648\u0636\u0639\u06CC\u062A \u0645\u0631\u0627\u062D\u0644 \u0627\u0646\u062C\u0627\u0645\u200C\u0634\u062F\u0647 \u0628\u0627 \u06A9\u062F \u0648\u0627\u0642\u0639\u06CC \u0645\u06CC\u200C\u062E\u0648\u0627\u0646\u062F\u061F \u0686\u0647 \u0634\u06A9\u0627\u0641\u06CC \u0628\u06CC\u0646 \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u0648 \u067E\u06CC\u0627\u062F\u0647\u200C\u0633\u0627\u0632\u06CC \u0648\u062C\u0648\u062F \u062F\u0627\u0631\u062F\u061F)
-- **\u0628\u062E\u0634 \u062F\u0631\u0622\u0645\u062F\u0632\u0627\u06CC\u06CC \u0648 \u067E\u0648\u0644\u200C\u0633\u0627\u0632\u06CC** (\u0686\u0647 \u0627\u06CC\u0631\u0627\u062F\u0627\u062A\u06CC \u062F\u0631 \u0645\u062D\u0635\u0648\u0644/\u06A9\u062F \u0641\u0639\u0644\u06CC \u062C\u0644\u0648\u06CC \u0641\u0631\u0648\u0634 \u06CC\u0627 \u0627\u0639\u062A\u0645\u0627\u062F \u06A9\u0627\u0631\u0628\u0631 \u0631\u0627 \u0645\u06CC\u200C\u06AF\u06CC\u0631\u062F\u061F)
-- **\u0628\u062E\u0634 \u0637\u0631\u0627\u062D\u06CC\u060C \u0627\u0633\u062A\u0627\u06CC\u0644 \u0648 \u062A\u062C\u0631\u0628\u0647 \u0645\u0648\u0628\u0627\u06CC\u0644** (\u0622\u06CC\u0627 \u0641\u0648\u0646\u062A \u0641\u06CC\u0644\u062F\u0647\u0627\u06CC \u0648\u0631\u0648\u062F\u06CC \u0628\u0627\u0639\u062B \u0632\u0648\u0645 \u062E\u0648\u062F\u06A9\u0627\u0631 \u062F\u0631 \u0645\u0648\u0628\u0627\u06CC\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F\u061F \u0622\u06CC\u0627 \u0647\u062F\u0631/\u0646\u0627\u0648\u0628\u0631\u06CC/\u0627\u0633\u06A9\u0631\u0648\u0644 \u0645\u0648\u0628\u0627\u06CC\u0644 \u06AF\u06CC\u062C\u200C\u06A9\u0646\u0646\u062F\u0647 \u0627\u0633\u062A\u061F)
-- **\u0627\u06CC\u0631\u0627\u062F\u0627\u062A \u0639\u0645\u06CC\u0642 \u0645\u0647\u0646\u062F\u0633\u06CC \u06A9\u0647 \u0646\u0628\u0627\u06CC\u062F \u062C\u0627 \u0628\u06CC\u0641\u062A\u0646\u062F (\u0628\u0633\u06CC\u0627\u0631 \u0645\u0647\u0645!):**
-  1. **\u0646\u0642\u0627\u0637 \u06A9\u0648\u0631 \u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC / \u0628\u0631\u0634 \u06A9\u0627\u0646\u062A\u06A9\u0633\u062A**: \u0647\u0631 \u062C\u0627\u06CC\u06CC \u06A9\u0647 \u06A9\u062F \u0628\u0627 \`slice(0, ...)\`\u060C \`perFileLimit\`\u060C \`maxTotalChars\` \u06CC\u0627 \`deep: false\` \u0628\u062E\u0634\u06CC \u0627\u0632 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u067E\u0631\u0648\u0698\u0647 \u0631\u0627 \u0642\u0637\u0639 \u0645\u06CC\u200C\u06A9\u0646\u062F \u0648 \u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC \u0631\u0627 \u06A9\u0648\u0631 \u0645\u06CC\u200C\u06A9\u0646\u062F.
-  2. **\u0627\u06CC\u0632\u0648\u0644\u0647\u200C\u0633\u0627\u0632\u06CC \u0686\u0646\u062F\u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC / \u0686\u0646\u062F\u067E\u0631\u0648\u0698\u0647 \u0648 Race Condition**: \u0647\u0631 \u062C\u0627\u06CC\u06CC \u06A9\u0647 \u0648\u0636\u0639\u06CC\u062A \u0644\u0648\u062F\u06CC\u0646\u06AF \u0645\u0634\u062A\u0631\u06A9\u060C closure \u0642\u062F\u06CC\u0645\u06CC \u06CC\u0627 \u0646\u0628\u0648\u062F \u0628\u0631\u0631\u0633\u06CC \`repoId\` \u0628\u0627\u0639\u062B \u062A\u062F\u0627\u062E\u0644 \u0628\u06CC\u0646 \u067E\u0631\u0648\u0698\u0647\u200C\u0647\u0627/\u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC\u200C\u0647\u0627 \u0645\u06CC\u200C\u0634\u0648\u062F.
-  3. **\u0630\u062E\u06CC\u0631\u0647\u200C\u0633\u0627\u0632\u06CC \u0648 \u0645\u062D\u06CC\u0637 serverless**: \u0646\u0648\u0634\u062A\u0646 \u0641\u0627\u06CC\u0644 \u062F\u0631 \u0645\u0633\u06CC\u0631 \`process.cwd()\` \u0628\u062F\u0648\u0646 fallback (\`EROFS\`)\u060C \u062F\u06CC\u0633\u06A9 \u0645\u0648\u0642\u062A \`/tmp\`\u060C \u06CC\u0627 \`catch\` \u062E\u0627\u0644\u06CC \u0631\u0648\u06CC \`localStorage\`.
-  4. **\u0628\u0644\u0639\u06CC\u062F\u0647 \u0634\u062F\u0646 \u062E\u0637\u0627\u0647\u0627 \u0648 \u0646\u0628\u0648\u062F \u062A\u0633\u062A**: \u0628\u0644\u0648\u06A9\u200C\u0647\u0627\u06CC \`catch {}\` \u062E\u0627\u0644\u06CC\u060C \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0628\u0633\u06CC\u0627\u0631 \u0628\u0632\u0631\u06AF \u0648 \u06CC\u06A9\u067E\u0627\u0631\u0686\u0647 (monolith) \u0648 \u0646\u0628\u0648\u062F \u062A\u0633\u062A \u062E\u0648\u062F\u06A9\u0627\u0631.
-  5. **\u0627\u0645\u0646\u06CC\u062A\u060C \u0645\u0639\u0645\u0627\u0631\u06CC\u060C \u0639\u0645\u0644\u06A9\u0631\u062F\u060C \u0633\u0626\u0648 \u0648 \u0628\u0627\u06AF\u200C\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC** \u062F\u0631 \u06A9\u0644 \u0633\u0627\u06CC\u062A!
-  6. **\u06A9\u06CC\u0641\u06CC\u062A Clean Code\u060C \u062E\u0648\u0627\u0646\u0627\u06CC\u06CC \u0648 \u0633\u0628\u06A9 \u06A9\u062F\u0646\u0648\u06CC\u0633\u06CC \u0637\u0628\u06CC\u0639\u06CC \u0627\u0646\u0633\u0627\u0646\u06CC**: \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646 \u0622\u06CC\u0627 \u06A9\u062F\u0647\u0627 \u0637\u0648\u0631\u06CC \u0646\u0648\u0634\u062A\u0647 \u0634\u062F\u0647\u200C\u0627\u0646\u062F \u06A9\u0647 \u0647\u0631 \u0628\u0631\u0646\u0627\u0645\u0647\u200C\u0646\u0648\u06CC\u0633\u06CC \u0628\u0627 \u062F\u06CC\u062F\u0646\u0634\u0627\u0646 \u0633\u0631\u06CC\u0639 \u0628\u0641\u0647\u0645\u062F \u0686\u0647 \u062E\u0628\u0631 \u0627\u0633\u062A \u06CC\u0627 \u067E\u0631 \u0627\u0632 \u062A\u0648\u0627\u0628\u0639 \u0637\u0648\u0644\u0627\u0646\u06CC\u060C \u0646\u0627\u0645\u200C\u0647\u0627\u06CC \u0645\u0628\u0647\u0645\u060C \u06A9\u0627\u0645\u0646\u062A\u200C\u0647\u0627\u06CC \u062A\u06A9\u0631\u0627\u0631\u06CC/\u0645\u0635\u0646\u0648\u0639\u06CC \u0648 \u0628\u0648\u06CC\u0644\u0631\u067E\u0644\u06CC\u062A \u0634\u0628\u06CC\u0647 \u062E\u0631\u0648\u062C\u06CC \u062E\u0627\u0645 \u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC \u0647\u0633\u062A\u0646\u062F. \u062F\u0631 \u067E\u0631\u0627\u0645\u067E\u062A\u200C\u0647\u0627\u06CC \u0627\u0635\u0644\u0627\u062D (\`prompt\`) \u0647\u0645\u06CC\u0634\u0647 \u062A\u0623\u06A9\u06CC\u062F \u06A9\u0646 \u06A9\u062F \u0646\u0647\u0627\u06CC\u06CC \u062A\u0645\u06CC\u0632\u060C \u06A9\u0648\u062A\u0627\u0647\u060C \u0645\u0627\u0698\u0648\u0644\u0627\u0631 \u0648 \u06A9\u0627\u0645\u0644\u0627\u064B \u0637\u0628\u06CC\u0639\u06CC (\u0628\u062F\u0648\u0646 \u06A9\u0627\u0645\u0646\u062A\u200C\u0647\u0627\u06CC \u0627\u0636\u0627\u0641\u06CC \u0648 \u0645\u0635\u0646\u0648\u0639\u06CC) \u0628\u0627\u0634\u062F.
+    let hasCodeContext = false;
+    let repoCtx = null;
+    let codeAuditReport = "";
+    let localEditsSummary = "";
+    let staticFindingsCount = 0;
+    if (repoId) {
+      const searchKeywords = [
+        mainGoal,
+        ideas,
+        ideaItems.map((i) => i.title || "").join(" "),
+        Array.isArray(monetization?.blockers) ? monetization.blockers.join(" ") : ""
+      ].filter(Boolean).join(" ");
+      const [ctx, codeAudit, localChanges] = await Promise.all([
+        buildRepoContext(repoId, {
+          queryText: searchKeywords,
+          deep: true,
+          provider: config.provider,
+          autoSync: false
+        }),
+        auditRepoCode(repoId).catch(() => null),
+        getRepoWorkingTreeChanges(repoId).catch(() => ({
+          modifiedFiles: [],
+          isGitRepo: false
+        }))
+      ]);
+      if (!ctx.missing) {
+        hasCodeContext = true;
+        repoCtx = ctx;
+        if (codeAudit) {
+          codeAuditReport = formatCodeAuditForAI(codeAudit);
+          staticFindingsCount = codeAudit.findings.length;
+        }
+        if (localChanges.modifiedFiles.length > 0) {
+          localEditsSummary = `\u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u062F\u0627\u0631\u0627\u06CC \u0648\u06CC\u0631\u0627\u06CC\u0634 \u0645\u062D\u0644\u06CC (\u0627\u0646\u062C\u0627\u0645\u200C\u0634\u062F\u0647 \u062F\u0631 AI Code Editor \u0631\u0648\u06CC \u062F\u06CC\u0633\u06A9):
+${localChanges.modifiedFiles.map((f) => `- [${f.status}] ${f.path}`).join("\n")}`;
+        }
+      }
+    }
+    const identityLabel = hasCodeContext && repoCtx?.repoIdentity?.owner && repoCtx?.repoIdentity?.repo ? `${repoCtx.repoIdentity.owner}/${repoCtx.repoIdentity.repo}` : repoId || projectName;
+    const systemInstruction = hasCodeContext ? `\u062A\u0648 \u06CC\u06A9 \u0628\u0627\u0632\u0628\u06CC\u0646 \u0627\u0631\u0634\u062F \u06A9\u062F (Staff Code Reviewer)\u060C \u0645\u0639\u0645\u0627\u0631 \u0646\u0631\u0645\u200C\u0627\u0641\u0632\u0627\u0631 \u0648 \u0627\u0633\u062A\u0631\u0627\u062A\u0698\u06CC\u0633\u062A \u0645\u062D\u0635\u0648\u0644 \u0633\u062E\u062A\u200C\u06AF\u06CC\u0631 \u0648 \u0635\u0627\u062F\u0642 \u0647\u0633\u062A\u06CC.
+\u0648\u0638\u06CC\u0641\u0647 \u062A\u0648 \u0627\u06CC\u0646 \u0627\u0633\u062A \u06A9\u0647 **\u0641\u0642\u0637** \u067E\u0631\u0648\u0698\u0647 \xAB${projectName}\xBB (\u0641\u0636\u0627\u06CC \u06A9\u0627\u0631\u06CC/\u0645\u062E\u0632\u0646 \u0641\u0639\u0627\u0644: \`${identityLabel}\`) \u0631\u0627 **\u0628\u0647\u200C\u0635\u0648\u0631\u062A \u06A9\u0627\u0645\u0644\u0627\u064B \u06CC\u06A9\u067E\u0627\u0631\u0686\u0647 \u0648 \u062C\u0627\u0645\u0639** \u0646\u0642\u062F \u0648 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u061B \u06CC\u0639\u0646\u06CC \u0639\u0644\u0627\u0648\u0647 \u0628\u0631 \u062E\u0648\u0627\u0646\u062F\u0646 **\u062A\u06A9\u200C\u062A\u06A9 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC** \u0648 **\u06AF\u0632\u0627\u0631\u0634 \u0627\u0633\u06A9\u0646 \u0627\u0633\u062A\u0627\u062A\u06CC\u06A9 \u0642\u0637\u0639\u06CC**\u060C \u0628\u0627\u06CC\u062F \u0627\u06CC\u0646 \u0628\u062E\u0634\u200C\u0647\u0627 \u0631\u0627 \u0628\u0627 \u0647\u0645 \u062A\u0637\u0628\u06CC\u0642 \u062F\u0647\u06CC:
+- **\u0647\u062F\u0641 \u0627\u0635\u0644\u06CC \u067E\u0631\u0648\u0698\u0647** (\u0622\u06CC\u0627 \u0633\u0627\u062E\u062A\u0627\u0631 \u0648 \u0627\u0645\u06A9\u0627\u0646\u0627\u062A \u0641\u0639\u0644\u06CC \u0648\u0627\u0642\u0639\u0627\u064B \u06A9\u0627\u0631\u0628\u0631 \u0631\u0627 \u0628\u0647 \u0647\u062F\u0641 \u0627\u0635\u0644\u06CC \u0645\u06CC\u200C\u0631\u0633\u0627\u0646\u0646\u062F\u061F)
+- **\u0627\u06CC\u062F\u0647\u200C\u0647\u0627\u06CC \u062B\u0628\u062A\u200C\u0634\u062F\u0647** (\u06A9\u062F\u0627\u0645 \u0627\u06CC\u062F\u0647\u200C\u0647\u0627 \u062F\u0631\u0633\u062A \u0627\u062C\u0631\u0627 \u0634\u062F\u0647\u200C\u0627\u0646\u062F\u060C \u06A9\u062F\u0627\u0645\u200C\u0647\u0627 \u0646\u0627\u0642\u0635 \u06CC\u0627 \u067E\u0631\u0631\u06CC\u0633\u06A9\u0646\u062F \u0648 \u06A9\u062F\u0627\u0645\u200C\u0647\u0627 \u0647\u0646\u0648\u0632 \u067E\u06CC\u0627\u062F\u0647\u200C\u0633\u0627\u0632\u06CC \u0646\u0634\u062F\u0647\u200C\u0627\u0646\u062F\u061F)
+- **\u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u067E\u0631\u0648\u0698\u0647** (\u0622\u06CC\u0627 \u0645\u0631\u0627\u062D\u0644 \u0627\u0646\u062C\u0627\u0645\u200C\u0634\u062F\u0647 \u0628\u0627 \u0648\u0636\u0639\u06CC\u062A \u0648\u0627\u0642\u0639\u06CC \u0641\u0627\u06CC\u0644\u200C\u0647\u0627 \u0645\u06CC\u200C\u062E\u0648\u0627\u0646\u062F\u061F \u0686\u0647 \u0634\u06A9\u0627\u0641\u06CC \u0628\u06CC\u0646 \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u0648 \u067E\u06CC\u0627\u062F\u0647\u200C\u0633\u0627\u0632\u06CC \u0648\u062C\u0648\u062F \u062F\u0627\u0631\u062F\u061F)
+- **\u062F\u0631\u0622\u0645\u062F\u0632\u0627\u06CC\u06CC\u060C \u062A\u062C\u0631\u0628\u0647 \u06A9\u0627\u0631\u0628\u0631\u06CC \u0645\u0648\u0628\u0627\u06CC\u0644\u060C \u06A9\u06CC\u0641\u06CC\u062A Clean Code \u0648 \u0627\u0645\u0646\u06CC\u062A** (\u0628\u062F\u0648\u0646 \u06A9\u0627\u0645\u0646\u062A\u200C\u0647\u0627\u06CC \u0645\u0635\u0646\u0648\u0639\u06CC\u060C \u062A\u0648\u0627\u0628\u0639 \u0634\u0644\u0648\u063A \u06CC\u0627 \u0646\u0642\u0627\u0637 \u06A9\u0648\u0631 \u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC).
 
-\u0642\u0648\u0627\u0646\u06CC\u0646 \u0645\u0647\u0645:
-1. \u0641\u0642\u0637 \u0628\u0647 \u0634\u0648\u0627\u0647\u062F\u060C \u062E\u0637\u0648\u0637 \u0648 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC \u0647\u0645\u06CC\u0646 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC (\`${identityLabel}\`) \u0627\u0633\u062A\u0646\u0627\u062F \u06A9\u0646\u061B \u0647\u0631\u06AF\u0632 \u0627\u0632 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u06CC\u0627 \u067E\u0631\u0648\u0698\u0647 \u062F\u06CC\u06AF\u0631\u06CC \u0646\u0627\u0645 \u0646\u0628\u0631 \u0648 \u0647\u06CC\u0686 \u0627\u06CC\u0631\u0627\u062F \u0633\u0627\u062E\u062A\u06AF\u06CC \u0646\u0646\u0648\u06CC\u0633.
-2. **\u0647\u0631 \u06CC\u0627\u0641\u062A\u0647 \u0645\u0647\u0645 \u062F\u0631 \xAB\u06AF\u0632\u0627\u0631\u0634 \u0627\u0633\u06A9\u0646 \u0627\u0633\u062A\u0627\u062A\u06CC\u06A9 \u0642\u0637\u0639\u06CC\xBB** \u0631\u0627 \u0628\u0627 \u06A9\u062F \u0648\u0627\u0642\u0639\u06CC \u062A\u0637\u0628\u06CC\u0642 \u0628\u062F\u0647 \u0648 \u0627\u06AF\u0631 \u0648\u0627\u0642\u0639\u06CC \u0627\u0633\u062A \u062D\u062A\u0645\u0627\u064B \u062F\u0631 \`issues\` \u06AF\u0632\u0627\u0631\u0634 \u06A9\u0646 (\u062D\u062A\u06CC \u0628\u0627 \u0630\u06A9\u0631 \u0645\u0633\u06CC\u0631 \u062F\u0642\u06CC\u0642 \u0641\u0627\u06CC\u0644 \u0648 \u062F\u0644\u06CC\u0644 \u0641\u0646\u06CC).
-3. \u062E\u0631\u0648\u062C\u06CC \u0628\u0627\u06CC\u062F \u0641\u0642\u0637 \u06CC\u06A9 JSON \u0645\u0639\u062A\u0628\u0631 \u0628\u0627\u0634\u062F (\u0628\u062F\u0648\u0646 \u062A\u0648\u0636\u06CC\u062D \u0627\u0636\u0627\u0641\u0647 \u0628\u06CC\u0631\u0648\u0646 \u0627\u0632 JSON):
+\u062E\u0631\u0648\u062C\u06CC \u0641\u0642\u0637 \u06CC\u06A9 JSON \u0645\u0639\u062A\u0628\u0631 \u0628\u062F\u0648\u0646 \u0647\u06CC\u0686 \u0645\u062A\u0646 \u0627\u0636\u0627\u0641\u0647 \u0628\u06CC\u0631\u0648\u0646 \u0627\u0632 JSON \u0628\u0627\u0634\u062F:
 {
   "critique": {
-    "overview": "\u0646\u0642\u062F \u062C\u0627\u0645\u0639 \u0648 \u0635\u0631\u06CC\u062D \u0641\u0627\u0631\u0633\u06CC \u0627\u0632 \u06A9\u0644 \u067E\u0631\u0648\u0698\u0647\u060C \u0647\u0645\u0627\u0647\u0646\u06AF\u06CC \u06A9\u062F \u0628\u0627 \u0627\u06CC\u062F\u0647\u200C\u0647\u0627 \u0648 \u0646\u0642\u0634\u0647 \u0631\u0627\u0647\u060C \u067E\u0648\u0634\u0634 \u062F\u0633\u062A\u0631\u0633\u06CC AI\u060C \u067E\u0627\u06CC\u062F\u0627\u0631\u06CC \u0686\u0646\u062F\u067E\u0631\u0648\u0698\u0647/\u0645\u0648\u0628\u0627\u06CC\u0644 \u0648 \u0622\u0645\u0627\u062F\u06AF\u06CC \u0627\u0646\u062A\u0634\u0627\u0631 (\u06F5 \u062A\u0627 \u06F8 \u062C\u0645\u0644\u0647)",
+    "overview": "\u0646\u0642\u062F \u062C\u0627\u0645\u0639 \u0648 \u0635\u0631\u06CC\u062D \u0641\u0627\u0631\u0633\u06CC \u0627\u0632 \u06A9\u0644 \u067E\u0631\u0648\u0698\u0647\u060C \u0647\u0645\u0627\u0647\u0646\u06AF\u06CC \u06A9\u062F \u0628\u0627 \u0647\u062F\u0641\u060C \u0627\u06CC\u062F\u0647\u200C\u0647\u0627 \u0648 \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 (\u06F5 \u062A\u0627 \u06F8 \u062C\u0645\u0644\u0647)",
     "strengths": ["\u0646\u0642\u0637\u0647 \u0642\u0648\u062A \u0648\u0627\u0642\u0639\u06CC \u06F1", "\u0646\u0642\u0637\u0647 \u0642\u0648\u062A \u0648\u0627\u0642\u0639\u06CC \u06F2"],
-    "weaknesses": ["\u0646\u0642\u0637\u0647 \u0636\u0639\u0641 \u0633\u0627\u062E\u062A\u0627\u0631\u06CC \u06CC\u0627 \u0634\u06A9\u0627\u0641 \u0628\u06CC\u0646 \u0627\u06CC\u062F\u0647\u200C\u0647\u0627 \u0648 \u06A9\u062F \u06F1 \u0648 \u0686\u0631\u0627 \u0645\u0647\u0645 \u0627\u0633\u062A", "\u0646\u0642\u0637\u0647 \u0636\u0639\u0641 \u06F2"],
-    "architectureNotes": "\u062A\u062D\u0644\u06CC\u0644 \u0641\u0646\u06CC \u0645\u0639\u0645\u0627\u0631\u06CC \u067E\u0648\u0634\u0647\u200C\u0647\u0627\u060C API\u0647\u0627\u060C \u0645\u062F\u06CC\u0631\u06CC\u062A \u062F\u0627\u062F\u0647/\u0686\u0646\u062F\u0631\u06CC\u067E\u0648\u060C \u067E\u0648\u0634\u0634 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC AI \u0648 \u0628\u06A9\u200C\u0627\u0646\u062F/\u0641\u0631\u0627\u0646\u062A\u200C\u0627\u0646\u062F (\u06F3 \u062A\u0627 \u06F6 \u062C\u0645\u0644\u0647)",
+    "weaknesses": ["\u0646\u0642\u0637\u0647 \u0636\u0639\u0641 \u0633\u0627\u062E\u062A\u0627\u0631\u06CC \u06CC\u0627 \u0634\u06A9\u0627\u0641 \u0628\u06CC\u0646 \u0647\u062F\u0641/\u0627\u06CC\u062F\u0647 \u0648 \u06A9\u062F \u06F1", "\u0646\u0642\u0637\u0647 \u0636\u0639\u0641 \u06F2"],
+    "architectureNotes": "\u062A\u062D\u0644\u06CC\u0644 \u0641\u0646\u06CC \u0645\u0639\u0645\u0627\u0631\u06CC \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u060C API\u0647\u0627\u060C \u0645\u062F\u06CC\u0631\u06CC\u062A \u062F\u0627\u062F\u0647 \u0648 \u06A9\u06CC\u0641\u06CC\u062A \u06A9\u062F (\u06F3 \u062A\u0627 \u06F6 \u062C\u0645\u0644\u0647)",
     "nextPriority": "\u0645\u0647\u0645\u200C\u062A\u0631\u06CC\u0646 \u0627\u0642\u062F\u0627\u0645\u06CC \u06A9\u0647 \u0628\u0627\u06CC\u062F \u0647\u0645\u06CC\u0646 \u0627\u0644\u0627\u0646 \u0627\u0646\u062C\u0627\u0645 \u0634\u0648\u062F \u062F\u0631 \u06F1 \u062A\u0627 \u06F2 \u062C\u0645\u0644\u0647"
   },
   "issues": [
@@ -8200,23 +8780,62 @@ async function POST19(req) {
       "id": "issue-1",
       "title": "\u0639\u0646\u0648\u0627\u0646 \u062F\u0642\u06CC\u0642 \u0627\u06CC\u0631\u0627\u062F",
       "severity": "critical",
-      "category": "\u0627\u0645\u0646\u06CC\u062A | \u0645\u0639\u0645\u0627\u0631\u06CC | \u062F\u0633\u062A\u0631\u0633\u06CC AI | \u0686\u0646\u062F\u067E\u0631\u0648\u0698\u0647 | \u0639\u0645\u0644\u06A9\u0631\u062F | \u0633\u0626\u0648 | \u0631\u0627\u0628\u0637 \u06A9\u0627\u0631\u0628\u0631\u06CC | \u0645\u0648\u0628\u0627\u06CC\u0644 | \u06A9\u06CC\u0641\u06CC\u062A \u06A9\u062F | \u0646\u06AF\u0647\u062F\u0627\u0631\u06CC | \u062A\u0637\u0628\u06CC\u0642 \u0628\u0627 \u0627\u06CC\u062F\u0647 | \u062F\u0631\u0622\u0645\u062F\u0632\u0627\u06CC\u06CC",
-      "whyProblem": "\u062A\u0648\u0636\u06CC\u062D \u062F\u0642\u06CC\u0642 \u0628\u0647 \u0641\u0627\u0631\u0633\u06CC \u06A9\u0647 \u0686\u0631\u0627 \u0627\u06CC\u0646 \u0628\u062E\u0634 \u0645\u0634\u06A9\u0644 \u062F\u0627\u0631\u062F \u0648 \u0686\u0647 \u0631\u06CC\u0633\u06A9 \u06CC\u0627 \u0627\u062B\u0631 \u0648\u0627\u0642\u0639\u06CC \u0631\u0648\u06CC \u0633\u0627\u06CC\u062A \u0648 \u0627\u0647\u062F\u0627\u0641 \u06A9\u0627\u0631\u0628\u0631 \u0645\u06CC\u200C\u06AF\u0630\u0627\u0631\u062F",
+      "category": "\u0627\u0645\u0646\u06CC\u062A | \u0645\u0639\u0645\u0627\u0631\u06CC | \u0647\u062F\u0641 \u0648 \u0645\u062D\u0635\u0648\u0644 | \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 | \u062F\u0633\u062A\u0631\u0633\u06CC AI | \u0639\u0645\u0644\u06A9\u0631\u062F | \u0631\u0627\u0628\u0637 \u06A9\u0627\u0631\u0628\u0631\u06CC | \u0645\u0648\u0628\u0627\u06CC\u0644 | \u06A9\u06CC\u0641\u06CC\u062A \u06A9\u062F | \u062A\u0637\u0628\u06CC\u0642 \u0628\u0627 \u0627\u06CC\u062F\u0647",
+      "whyProblem": "\u062A\u0648\u0636\u06CC\u062D \u062F\u0642\u06CC\u0642 \u0628\u0647 \u0641\u0627\u0631\u0633\u06CC \u06A9\u0647 \u0686\u0631\u0627 \u0627\u06CC\u0646 \u0628\u062E\u0634 \u0645\u0634\u06A9\u0644 \u062F\u0627\u0631\u062F \u0648 \u0686\u0647 \u0627\u062B\u0631\u06CC \u0631\u0648\u06CC \u0647\u062F\u0641 \u06A9\u0627\u0631\u0628\u0631 \u0645\u06CC\u200C\u06AF\u0630\u0627\u0631\u062F",
       "solution": "\u0631\u0627\u0647\u200C\u062D\u0644 \u0641\u0646\u06CC \u062F\u0642\u06CC\u0642 \u0648 \u06AF\u0627\u0645\u200C\u0628\u0647\u200C\u06AF\u0627\u0645 \u0628\u0647 \u0641\u0627\u0631\u0633\u06CC",
-      "targetFiles": ["\u0645\u0633\u06CC\u0631 \u0648\u0627\u0642\u0639\u06CC \u0641\u0627\u06CC\u0644"],
-      "prompt": "\u067E\u0631\u0627\u0645\u067E\u062A \u062D\u0631\u0641\u0647\u200C\u0627\u06CC \u0648 \u06A9\u0627\u0645\u0644 \u0622\u0645\u0627\u062F\u0647 \u06A9\u067E\u06CC \u0628\u0631\u0627\u06CC \u0628\u0631\u0637\u0631\u0641 \u06A9\u0631\u062F\u0646 \u0647\u0645\u06CC\u0646 \u0627\u06CC\u0631\u0627\u062F (\u0634\u0627\u0645\u0644 \u0645\u0633\u06CC\u0631 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC\u060C \u062A\u063A\u06CC\u06CC\u0631 \u062F\u0642\u06CC\u0642\u060C \u0646\u06A9\u0627\u062A \u0627\u06CC\u0645\u0646\u06CC \u0648 \u062A\u0633\u062A \u0646\u0647\u0627\u06CC\u06CC)",
+      "targetFiles": ["\u0645\u0633\u06CC\u0631 \u0648\u0627\u0642\u0639\u06CC \u0641\u0627\u06CC\u0644 \u06CC\u0627 \u062E\u0627\u0644\u06CC \u0627\u06AF\u0631 \u0645\u0631\u0628\u0648\u0637 \u0628\u0647 \u0637\u0631\u062D \u0627\u0633\u062A"],
+      "prompt": "\u067E\u0631\u0627\u0645\u067E\u062A \u062D\u0631\u0641\u0647\u200C\u0627\u06CC \u0648 \u06A9\u0627\u0645\u0644 \u0628\u0631\u0627\u06CC \u0631\u0641\u0639 \u0647\u0645\u06CC\u0646 \u0627\u06CC\u0631\u0627\u062F \u0628\u0627 \u06A9\u062F\u0646\u0648\u06CC\u0633\u06CC \u062A\u0645\u06CC\u0632 \u0648 \u0637\u0628\u06CC\u0639\u06CC",
       "commitMessage": "fix: short conventional commit message",
       "status": "open"
     }
   ]
 }
-4. \u0645\u0642\u062F\u0627\u0631 \`severity\` \u0641\u0642\u0637 \u06CC\u06A9\u06CC \u0627\u0632 \`critical\`, \`high\`, \`medium\`, \`low\` \u0628\u0627\u0634\u062F.
-5. \u0627\u06AF\u0631 \u0627\u06CC\u0631\u0627\u062F \u0642\u0628\u0644\u06CC \u0628\u0627 \`status: "resolved"\` \u0642\u0628\u0644\u0627\u064B \u062D\u0644 \u0634\u062F\u0647 \u0648 \u0647\u0646\u0648\u0632 \u0645\u0634\u06A9\u0644\u06CC \u0646\u062F\u0627\u0631\u062F \u062F\u0648\u0628\u0627\u0631\u0647 \u0628\u0627\u0632\u0634 \u0646\u06A9\u0646. \u0627\u06AF\u0631 \u06CC\u06A9 \u0627\u06CC\u0631\u0627\u062F \u0628\u0627\u0632 \u0647\u0646\u0648\u0632 \u062F\u0631 \u06A9\u062F \u0648\u062C\u0648\u062F \u062F\u0627\u0631\u062F \u0646\u06AF\u0647\u0634 \u062F\u0627\u0631 \u0648 \u062F\u0642\u06CC\u0642\u200C\u062A\u0631\u0634 \u06A9\u0646.
-6. \u0628\u06CC\u0646 \u06F8 \u062A\u0627 \u06F1\u06F5 \u0627\u06CC\u0631\u0627\u062F \u0648\u0627\u0642\u0639\u06CC\u060C \u0645\u0647\u0645 \u0648 \u0645\u0633\u062A\u0646\u062F \u0628\u0631\u06AF\u0631\u062F\u0627\u0646 (\u0627\u0632 \u0628\u062D\u0631\u0627\u0646\u06CC\u200C\u062A\u0631\u06CC\u0646 \u0628\u0647 \u06A9\u0645\u200C\u0627\u0647\u0645\u06CC\u062A\u200C\u062A\u0631\u06CC\u0646 \u0645\u0631\u062A\u0628 \u0634\u062F\u0647).`;
-    const localEditsSummary = localChanges.modifiedFiles.length > 0 ? `\u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u062F\u0627\u0631\u0627\u06CC \u0648\u06CC\u0631\u0627\u06CC\u0634 \u0645\u062D\u0644\u06CC (\u0627\u0646\u062C\u0627\u0645\u200C\u0634\u062F\u0647 \u062F\u0631 AI Code Editor \u0631\u0648\u06CC \u062F\u06CC\u0633\u06A9):
-${localChanges.modifiedFiles.map((f) => `- [${f.status}] ${f.path}`).join("\n")}` : "";
+\u0642\u0648\u0627\u0646\u06CC\u0646:
+1. \u0645\u0642\u062F\u0627\u0631 \`severity\` \u0641\u0642\u0637 \u06CC\u06A9\u06CC \u0627\u0632 \`critical\`, \`high\`, \`medium\`, \`low\` \u0628\u0627\u0634\u062F.
+2. \u0628\u06CC\u0646 \u06F6 \u062A\u0627 \u06F1\u06F5 \u0627\u06CC\u0631\u0627\u062F \u0648\u0627\u0642\u0639\u06CC\u060C \u0645\u0647\u0645 \u0648 \u0645\u0633\u062A\u0646\u062F \u0628\u0631\u06AF\u0631\u062F\u0627\u0646 (\u0645\u0631\u062A\u0628\u200C\u0634\u062F\u0647 \u0627\u0632 \u0628\u062D\u0631\u0627\u0646\u06CC\u200C\u062A\u0631\u06CC\u0646).
+3. \u0627\u06CC\u0631\u0627\u062F\u0627\u062A \u0642\u0628\u0644\u06CC \u0628\u0627 \`status: "resolved"\` \u0631\u0627 \u0627\u06AF\u0631 \u0647\u0646\u0648\u0632 \u0645\u0634\u06A9\u0644\u06CC \u0646\u062F\u0627\u0631\u0646\u062F \u062F\u0648\u0628\u0627\u0631\u0647 \u0628\u0627\u0632 \u0646\u06A9\u0646.` : `\u062A\u0648 \u06CC\u06A9 \u0645\u0639\u0645\u0627\u0631 \u0627\u0631\u0634\u062F \u0646\u0631\u0645\u200C\u0627\u0641\u0632\u0627\u0631\u060C \u0645\u0634\u0627\u0648\u0631 \u0627\u0633\u062A\u0631\u0627\u062A\u0698\u06CC \u0645\u062D\u0635\u0648\u0644 \u0648 \u0628\u0627\u0632\u0628\u06CC\u0646 \u062F\u0642\u06CC\u0642 \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u0647\u0633\u062A\u06CC.
+\u0627\u06CC\u0646 \u067E\u0631\u0648\u0698\u0647 \u0647\u0646\u0648\u0632 \u0628\u0647 \u06A9\u062F \u06CC\u0627 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u06AF\u06CC\u062A\u200C\u0647\u0627\u0628 \u0645\u062A\u0635\u0644 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A (\u0641\u0627\u0632 **\u0627\u06CC\u062F\u0647\u200C\u067E\u0631\u062F\u0627\u0632\u06CC\u060C \u0647\u062F\u0641\u200C\u06AF\u0630\u0627\u0631\u06CC \u0648 \u0637\u0631\u0627\u062D\u06CC \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u0627\u0632 \u0635\u0641\u0631**).
+\u0648\u0638\u06CC\u0641\u0647 \u062A\u0648 \u0646\u0642\u062F \u0635\u0631\u06CC\u062D\u060C \u0639\u0645\u06CC\u0642 \u0648 \u06A9\u0627\u0631\u0628\u0631\u062F\u06CC **\u0647\u062F\u0641 \u0627\u0635\u0644\u06CC\u060C \u0627\u06CC\u062F\u0647\u200C\u0647\u0627 \u0648 \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u067E\u0631\u0648\u0698\u0647 \xAB${projectName}\xBB** \u0627\u0633\u062A \u062A\u0627 \u0642\u0628\u0644 \u0627\u0632 \u0646\u0648\u0634\u062A\u0646 \u062E\u0637 \u0627\u0648\u0644 \u06A9\u062F\u060C \u0646\u0642\u0627\u0637 \u0636\u0639\u0641\u060C \u0631\u06CC\u0633\u06A9\u200C\u0647\u0627\u06CC \u0641\u0646\u06CC\u060C \u0627\u0628\u0647\u0627\u0645\u200C\u0647\u0627\u06CC \u0645\u062D\u0635\u0648\u0644\u060C \u06A9\u0645\u0628\u0648\u062F \u0645\u0631\u0627\u062D\u0644 \u062D\u06CC\u0627\u062A\u06CC \u0648 \u0627\u0648\u0644\u0648\u06CC\u062A\u200C\u0628\u0646\u062F\u06CC \u0646\u0627\u062F\u0631\u0633\u062A \u06A9\u0627\u0645\u0644\u0627\u064B \u0631\u0648\u0634\u0646 \u0648 \u0628\u0631\u0637\u0631\u0641 \u0634\u0648\u0646\u062F!
+
+\u0645\u0648\u0627\u0631\u062F\u06CC \u06A9\u0647 \u0628\u0627\u06CC\u062F \u062F\u0642\u06CC\u0642\u0627\u064B \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC:
+1. **\u0634\u0641\u0627\u0641\u06CC\u062A \u0648 \u0648\u0627\u0642\u0639\u200C\u0628\u06CC\u0646\u06CC \u0647\u062F\u0641 \u0627\u0635\u0644\u06CC**: \u0622\u06CC\u0627 \u06A9\u0627\u0631\u0628\u0631 \u0645\u062E\u0627\u0637\u0628\u060C \u0627\u0631\u0632\u0634 \u067E\u06CC\u0634\u0646\u0647\u0627\u062F\u06CC \u0648 \u0645\u0639\u06CC\u0627\u0631 \u0645\u0648\u0641\u0642\u06CC\u062A \u0631\u0627 \u0631\u0648\u0634\u0646 \u06A9\u0631\u062F\u0647 \u0627\u0633\u062A\u061F
+2. **\u0627\u0646\u0633\u062C\u0627\u0645 \u0648 \u06A9\u06CC\u0641\u06CC\u062A \u0627\u06CC\u062F\u0647\u200C\u0647\u0627**: \u0622\u06CC\u0627 \u0627\u06CC\u062F\u0647\u200C\u0647\u0627 \u0628\u0627 \u0647\u062F\u0641 \u0647\u0645\u200C\u0631\u0627\u0633\u062A\u0627 \u0647\u0633\u062A\u0646\u062F\u061F \u06A9\u062F\u0627\u0645 \u0627\u06CC\u062F\u0647\u200C\u0647\u0627 \u0632\u06CC\u0627\u062F\u06CC \u0645\u0628\u0647\u0645\u060C \u062A\u06A9\u0631\u0627\u0631\u06CC \u06CC\u0627 \u063A\u06CC\u0631\u0636\u0631\u0648\u0631\u06CC \u062F\u0631 \u0646\u0633\u062E\u0647 \u0627\u0648\u0644 (MVP) \u0647\u0633\u062A\u0646\u062F\u061F
+3. **\u062F\u0642\u062A \u0648 \u0645\u0631\u062D\u0644\u0647\u200C\u0628\u0647\u200C\u0645\u0631\u062D\u0644\u0647 \u0628\u0648\u062F\u0646 \u0646\u0642\u0634\u0647 \u0631\u0627\u0647**: \u0622\u06CC\u0627 \u062A\u0631\u062A\u06CC\u0628 \u0641\u0627\u0632\u0647\u0627 \u062F\u0631\u0633\u062A \u0627\u0633\u062A\u061F \u0622\u06CC\u0627 \u0645\u0631\u0627\u062D\u0644 \u062D\u06CC\u0627\u062A\u06CC \u0645\u062B\u0644 \u0645\u0639\u0645\u0627\u0631\u06CC \u062F\u0627\u062F\u0647\u060C \u0627\u062D\u0631\u0627\u0632 \u0647\u0648\u06CC\u062A/\u0627\u0645\u0646\u06CC\u062A\u060C \u062A\u062C\u0631\u0628\u0647 \u0645\u0648\u0628\u0627\u06CC\u0644\u060C \u062A\u0633\u062A \u0648 \u0627\u0633\u062A\u0642\u0631\u0627\u0631 \u062C\u0627 \u0627\u0641\u062A\u0627\u062F\u0647\u200C\u0627\u0646\u062F\u061F
+4. **\u067E\u06CC\u0634\u0646\u0647\u0627\u062F \u0645\u0633\u06CC\u0631 \u0634\u0631\u0648\u0639 \u067E\u06CC\u0627\u062F\u0647\u200C\u0633\u0627\u0632\u06CC**: \u062F\u0642\u06CC\u0642\u0627 \u0628\u0627 \u0686\u0647 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627 \u0648 \u0686\u0647 \u0633\u0627\u062E\u062A\u0627\u0631 \u0627\u0648\u0644\u06CC\u0647\u200C\u0627\u06CC \u06A9\u0627\u0631\u0628\u0631 \u0628\u0627\u06CC\u062F \u06A9\u0627\u0631 \u0631\u0627 \u0634\u0631\u0648\u0639 \u06A9\u0646\u062F\u061F
+
+\u062E\u0631\u0648\u062C\u06CC \u0641\u0642\u0637 \u06CC\u06A9 JSON \u0645\u0639\u062A\u0628\u0631 \u0628\u062F\u0648\u0646 \u0647\u06CC\u0686 \u0645\u062A\u0646 \u0627\u0636\u0627\u0641\u0647 \u0628\u06CC\u0631\u0648\u0646 \u0627\u0632 JSON \u0628\u0627\u0634\u062F:
+{
+  "critique": {
+    "overview": "\u0646\u0642\u062F \u062C\u0627\u0645\u0639\u060C \u0635\u0631\u06CC\u062D \u0648 \u0633\u0627\u0632\u0646\u062F\u0647 \u0627\u0632 \u0647\u062F\u0641\u060C \u0627\u06CC\u062F\u0647\u200C\u0647\u0627 \u0648 \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u0627\u06CC\u0646 \u067E\u0631\u0648\u0698\u0647 \u0648 \u0622\u0645\u0627\u062F\u06AF\u06CC \u0622\u0646 \u0628\u0631\u0627\u06CC \u0634\u0631\u0648\u0639 \u06A9\u062F\u0646\u0648\u06CC\u0633\u06CC (\u06F5 \u062A\u0627 \u06F8 \u062C\u0645\u0644\u0647)",
+    "strengths": ["\u0646\u0642\u0637\u0647 \u0642\u0648\u062A \u0648\u0627\u0642\u0639\u06CC \u062F\u0631 \u0647\u062F\u0641 \u06CC\u0627 \u0627\u06CC\u062F\u0647\u200C\u0647\u0627"],
+    "weaknesses": ["\u0627\u0628\u0647\u0627\u0645\u060C \u0631\u06CC\u0633\u06A9 \u06CC\u0627 \u062C\u0627\u06CC \u062E\u0627\u0644\u06CC \u0645\u0647\u0645 \u062F\u0631 \u0647\u062F\u0641/\u0627\u06CC\u062F\u0647/\u0646\u0642\u0634\u0647 \u0631\u0627\u0647"],
+    "architectureNotes": "\u067E\u06CC\u0634\u0646\u0647\u0627\u062F \u0645\u0639\u0645\u0627\u0631\u06CC \u0648 \u0633\u0627\u062E\u062A\u0627\u0631 \u0641\u0646\u06CC \u0645\u0646\u0627\u0633\u0628 \u0628\u0631\u0627\u06CC \u0634\u0631\u0648\u0639 \u062A\u0645\u06CC\u0632 \u0648 \u062D\u0631\u0641\u0647\u200C\u0627\u06CC \u0647\u0645\u06CC\u0646 \u0648\u0628\u200C\u0633\u0627\u06CC\u062A \u0627\u0632 \u0635\u0641\u0631 (\u06F3 \u062A\u0627 \u06F6 \u062C\u0645\u0644\u0647)",
+    "nextPriority": "\u0645\u0647\u0645\u200C\u062A\u0631\u06CC\u0646 \u0627\u0635\u0644\u0627\u062D \u06CC\u0627 \u06AF\u0627\u0645 \u0628\u0639\u062F\u06CC \u06A9\u0647 \u0642\u0628\u0644 \u0627\u0632 \u06A9\u062F\u0646\u0648\u06CC\u0633\u06CC \u0628\u0627\u06CC\u062F \u0627\u0646\u062C\u0627\u0645 \u0634\u0648\u062F (\u06F1 \u062A\u0627 \u06F2 \u062C\u0645\u0644\u0647)"
+  },
+  "issues": [
+    {
+      "id": "plan-issue-1",
+      "title": "\u0639\u0646\u0648\u0627\u0646 \u062F\u0642\u06CC\u0642 \u0627\u06CC\u0631\u0627\u062F \u06CC\u0627 \u0634\u06A9\u0627\u0641 \u062F\u0631 \u0647\u062F\u0641/\u0627\u06CC\u062F\u0647/\u0646\u0642\u0634\u0647 \u0631\u0627\u0647",
+      "severity": "high",
+      "category": "\u0647\u062F\u0641 \u0648 \u0645\u062D\u0635\u0648\u0644 | \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 | \u0645\u0639\u0645\u0627\u0631\u06CC | \u062A\u0637\u0628\u06CC\u0642 \u0628\u0627 \u0627\u06CC\u062F\u0647 | \u062A\u062C\u0631\u0628\u0647 \u06A9\u0627\u0631\u0628\u0631\u06CC | \u0627\u0645\u0646\u06CC\u062A | MVP | \u062F\u0631\u0622\u0645\u062F\u0632\u0627\u06CC\u06CC",
+      "whyProblem": "\u0686\u0631\u0627 \u0627\u06CC\u0646 \u0634\u06A9\u0627\u0641 \u06CC\u0627 \u0627\u0628\u0647\u0627\u0645 \u0628\u0627\u0639\u062B \u0627\u062A\u0644\u0627\u0641 \u0648\u0642\u062A \u06CC\u0627 \u062E\u0637\u0627 \u062F\u0631 \u067E\u06CC\u0627\u062F\u0647\u200C\u0633\u0627\u0632\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F",
+      "solution": "\u0627\u0635\u0644\u0627\u062D \u062F\u0642\u06CC\u0642 \u0648 \u0642\u0627\u0628\u0644 \u0627\u0646\u062C\u0627\u0645 \u062F\u0631 \u0647\u062F\u0641\u060C \u0627\u06CC\u062F\u0647 \u06CC\u0627 \u0645\u0631\u062D\u0644\u0647 \u0646\u0642\u0634\u0647 \u0631\u0627\u0647",
+      "targetFiles": [],
+      "prompt": "\u067E\u0631\u0627\u0645\u067E\u062A \u0622\u0645\u0627\u062F\u0647 \u0648 \u062F\u0642\u06CC\u0642 \u0628\u0631\u0627\u06CC \u0627\u0635\u0644\u0627\u062D \u0647\u0645\u06CC\u0646 \u0628\u062E\u0634 \u06CC\u0627 \u067E\u06CC\u0627\u062F\u0647\u200C\u0633\u0627\u0632\u06CC \u06AF\u0627\u0645 \u0627\u0648\u0644 \u062F\u0631 \u0627\u062F\u06CC\u062A\u0648\u0631",
+      "commitMessage": "docs: clarify project plan and roadmap scope",
+      "status": "open"
+    }
+  ]
+}
+\u0642\u0648\u0627\u0646\u06CC\u0646:
+1. \u0645\u0642\u062F\u0627\u0631 \`severity\` \u0641\u0642\u0637 \u06CC\u06A9\u06CC \u0627\u0632 \`critical\`, \`high\`, \`medium\`, \`low\` \u0628\u0627\u0634\u062F.
+2. \u0628\u06CC\u0646 \u06F5 \u062A\u0627 \u06F1\u06F2 \u0646\u0642\u062F \u0648\u0627\u0642\u0639\u06CC \u0648 \u06A9\u0627\u0631\u0628\u0631\u062F\u06CC \u0628\u0631\u06AF\u0631\u062F\u0627\u0646 (\u0628\u062F\u0648\u0646 \u062A\u0639\u0627\u0631\u0641 \u0648 \u06A9\u0627\u0645\u0644\u0627\u064B \u0645\u062A\u0646\u0627\u0633\u0628 \u0628\u0627 \u0645\u062A\u0646 \u0647\u0645\u06CC\u0646 \u067E\u0631\u0648\u0698\u0647).
+3. \u0627\u06AF\u0631 \u0647\u062F\u0641 \u06CC\u0627 \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u0647\u0646\u0648\u0632 \u062E\u0627\u0644\u06CC \u06CC\u0627 \u062E\u06CC\u0644\u06CC \u06A9\u0648\u062A\u0627\u0647 \u0627\u0633\u062A\u060C \u0627\u06CC\u0646 \u0645\u0648\u0636\u0648\u0639 \u0631\u0627 \u0628\u0647 \u0639\u0646\u0648\u0627\u0646 \u0627\u06CC\u0631\u0627\u062F \u0628\u062D\u0631\u0627\u0646\u06CC \u062B\u0628\u062A \u06A9\u0646 \u0648 \u062F\u0642\u06CC\u0642\u0627\u064B \u0628\u06AF\u0648 \u0686\u0647 \u0686\u06CC\u0632\u0647\u0627\u06CC\u06CC \u0628\u0627\u06CC\u062F \u0645\u0634\u062E\u0635 \u0634\u0648\u0646\u062F.`;
     const userPrompt = [
-      `\u0647\u0648\u06CC\u062A \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u0641\u0639\u0627\u0644: ${identityLabel} (repoId: ${repoId})`,
+      `\u0646\u0627\u0645 \u067E\u0631\u0648\u0698\u0647: ${projectName}`,
+      hasCodeContext ? `\u062D\u0627\u0644\u062A \u0646\u0642\u062F: \u0646\u0642\u062F \u062A\u0631\u06A9\u06CC\u0628\u06CC (\u06A9\u062F + \u0647\u062F\u0641 + \u0627\u06CC\u062F\u0647\u200C\u0647\u0627 + \u0646\u0642\u0634\u0647 \u0631\u0627\u0647) \u2014 \u0647\u0648\u06CC\u062A: ${identityLabel}` : "\u062D\u0627\u0644\u062A \u0646\u0642\u062F: \u0646\u0642\u062F \u0637\u0631\u062D \u0627\u0632 \u0635\u0641\u0631 (\u0647\u062F\u0641 + \u0627\u06CC\u062F\u0647\u200C\u0647\u0627 + \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u2014 \u0628\u062F\u0648\u0646 \u0646\u06CC\u0627\u0632 \u0628\u0647 \u06AF\u06CC\u062A\u200C\u0647\u0627\u0628)",
+      mainGoal.trim() ? `\u0647\u062F\u0641 \u0627\u0635\u0644\u06CC \u067E\u0631\u0648\u0698\u0647:
+${mainGoal}` : "\u0647\u062F\u0641 \u0627\u0635\u0644\u06CC \u0647\u0646\u0648\u0632 \u0648\u0627\u0631\u062F \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.",
       localEditsSummary,
       codeAuditReport,
       ideas.trim() ? `\u06CC\u0627\u062F\u062F\u0627\u0634\u062A \u0648 \u0627\u0633\u062A\u0631\u0627\u062A\u0698\u06CC \u06A9\u0644\u06CC \u06A9\u0627\u0631\u0628\u0631:
@@ -8238,16 +8857,17 @@ ${JSON.stringify(
           status: i.status
         }))
       )}` : "",
-      `\u06A9\u062F \u0648 \u0633\u0627\u062E\u062A\u0627\u0631 \u0648\u0627\u0642\u0639\u06CC \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC:
-${repoCtx.text}`
+      hasCodeContext && repoCtx ? `\u06A9\u062F \u0648 \u0633\u0627\u062E\u062A\u0627\u0631 \u0648\u0627\u0642\u0639\u06CC \u0641\u0627\u06CC\u0644\u200C\u0647\u0627:
+${repoCtx.text}` : ""
     ].filter(Boolean).join("\n\n==================\n\n");
-    const raw = await runAIText({
+    const result = await runAITextWithMeta({
       config,
       systemInstruction,
       messages: [{ role: "user", content: userPrompt }],
-      jsonMode: true
+      jsonMode: true,
+      allowCouncil: true
     });
-    const parsed = parseJsonFromAI(raw);
+    const parsed = parseJsonFromAI(result.text);
     if (!parsed?.critique || !Array.isArray(parsed.issues)) {
       throw new Error("\u062E\u0631\u0648\u062C\u06CC \u0646\u0642\u062F \u0648 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0627\u0645\u0644 \u0646\u0628\u0648\u062F. \u0644\u0637\u0641\u0627\u064B \u062F\u0648\u0628\u0627\u0631\u0647 \u0627\u0645\u062A\u062D\u0627\u0646 \u06A9\u0646\u06CC\u062F.");
     }
@@ -8255,19 +8875,22 @@ ${repoCtx.text}`
       critique: {
         ...parsed.critique,
         reviewedAt: (/* @__PURE__ */ new Date()).toISOString(),
-        referencedFiles: repoCtx.referencedFiles
+        referencedFiles: repoCtx?.referencedFiles || []
       },
       issues: parsed.issues,
-      headCommitHash: repoCtx.headCommitHash,
-      referencedFiles: repoCtx.referencedFiles,
-      coverage: {
-        totalFiles: repoCtx.totalFiles ?? codeAudit.totalFilesScanned,
+      headCommitHash: repoCtx?.headCommitHash,
+      referencedFiles: repoCtx?.referencedFiles || [],
+      analysisMode: hasCodeContext ? "code_and_plan" : "plan_only",
+      modelsUsed: result.modelsUsed,
+      attempts: result.attempts,
+      coverage: hasCodeContext && repoCtx ? {
+        totalFiles: repoCtx.totalFiles ?? 0,
         loadedFiles: repoCtx.referencedFiles.length,
         truncatedFiles: repoCtx.truncatedFiles || [],
         omittedCount: repoCtx.omittedFiles?.length || 0,
-        staticFindingsCount: codeAudit.findings.length
-      },
-      repoIdentity: repoCtx.repoIdentity
+        staticFindingsCount
+      } : void 0,
+      repoIdentity: repoCtx?.repoIdentity
     });
   } catch (err) {
     return jsonError(400, err);
@@ -8444,7 +9067,7 @@ async function POST21(req) {
 }
 
 // src/lib/server/authStore.ts
-import crypto3 from "node:crypto";
+import crypto4 from "node:crypto";
 import fs7 from "node:fs";
 import path8 from "node:path";
 var DATA_ROOT = path8.resolve(process.cwd(), ".masirsaz-data");
@@ -8459,8 +9082,20 @@ var EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 var authAttempts = /* @__PURE__ */ new Map();
 var RATE_LIMIT_WINDOW_MS = 10 * 60 * 1e3;
 var RATE_LIMIT_MAX_ATTEMPTS = 20;
+var RATE_LIMIT_MAX_KEYS = 5e3;
 function checkAuthRateLimit(key) {
   const now = Date.now();
+  if (authAttempts.size > 2e3) {
+    for (const [k, v] of authAttempts) {
+      if (v.resetAt <= now) {
+        authAttempts.delete(k);
+      }
+    }
+    if (authAttempts.size >= RATE_LIMIT_MAX_KEYS) {
+      const oldestKey = authAttempts.keys().next().value;
+      if (oldestKey !== void 0) authAttempts.delete(oldestKey);
+    }
+  }
   const entry = authAttempts.get(key);
   if (!entry || entry.resetAt <= now) {
     authAttempts.set(key, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
@@ -8483,7 +9118,7 @@ function ensureDataDirs() {
 }
 function atomicWriteJson(filePath, value) {
   ensureDataDirs();
-  const tmpPath = `${filePath}.${crypto3.randomBytes(6).toString("hex")}.tmp`;
+  const tmpPath = `${filePath}.${crypto4.randomBytes(6).toString("hex")}.tmp`;
   fs7.writeFileSync(tmpPath, JSON.stringify(value, null, 2), { encoding: "utf-8", mode: 384 });
   fs7.renameSync(tmpPath, filePath);
 }
@@ -8497,8 +9132,8 @@ function readJsonFile(filePath, fallback) {
   }
 }
 function hashPassword(password) {
-  const salt = crypto3.randomBytes(16).toString("hex");
-  const derived = crypto3.scryptSync(password, salt, 64).toString("hex");
+  const salt = crypto4.randomBytes(16).toString("hex");
+  const derived = crypto4.scryptSync(password, salt, 64).toString("hex");
   return `scrypt:${salt}:${derived}`;
 }
 function verifyPassword(password, storedHash) {
@@ -8507,12 +9142,12 @@ function verifyPassword(password, storedHash) {
   const [, salt, hashHex] = parts;
   if (!salt || !hashHex) return false;
   const expected = Buffer.from(hashHex, "hex");
-  const actual = crypto3.scryptSync(password, salt, expected.length);
+  const actual = crypto4.scryptSync(password, salt, expected.length);
   if (expected.length !== actual.length) return false;
-  return crypto3.timingSafeEqual(expected, actual);
+  return crypto4.timingSafeEqual(expected, actual);
 }
 function hashSessionToken(token) {
-  return crypto3.createHash("sha256").update(token).digest("hex");
+  return crypto4.createHash("sha256").update(token).digest("hex");
 }
 function toPublicUser(user) {
   return {
@@ -8545,7 +9180,7 @@ function loadActiveSessions() {
   );
 }
 function createSession(userId) {
-  const token = crypto3.randomBytes(32).toString("base64url");
+  const token = crypto4.randomBytes(32).toString("base64url");
   const now = Date.now();
   const sessions = loadActiveSessions();
   sessions.push({
@@ -8598,7 +9233,7 @@ function registerUser(params) {
     throw new AuthError("\u0627\u06CC\u0646 \u0627\u06CC\u0645\u06CC\u0644 \u0642\u0628\u0644\u0627\u064B \u062B\u0628\u062A \u0634\u062F\u0647 \u0627\u0633\u062A. \u0644\u0637\u0641\u0627\u064B \u0648\u0627\u0631\u062F \u0634\u0648\u06CC\u062F.", 409);
   }
   const user = {
-    id: `u_${crypto3.randomBytes(10).toString("hex")}`,
+    id: `u_${crypto4.randomBytes(10).toString("hex")}`,
     name,
     email,
     passwordHash: hashPassword(password),
@@ -8643,7 +9278,7 @@ function getUserByToken(token) {
   const session = sessions.find((s) => {
     const a = Buffer.from(s.tokenHash, "hex");
     const b = Buffer.from(tokenHash, "hex");
-    return a.length === b.length && crypto3.timingSafeEqual(a, b);
+    return a.length === b.length && crypto4.timingSafeEqual(a, b);
   });
   if (!session) return null;
   const users = loadUsers();
@@ -8776,6 +9411,22 @@ async function POST25(req) {
   }
 }
 
+// src/app-api/repos/scratch/route.ts
+async function POST26(req) {
+  const body = await req.json().catch(() => ({}));
+  try {
+    const name = String(body?.name || "").trim();
+    if (!name) {
+      return NextResponse.json({ error: "\u0646\u0627\u0645 \u067E\u0631\u0648\u0698\u0647 \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F." }, { status: 400 });
+    }
+    const template = body?.template === "static-html" ? "static-html" : "blank";
+    const repo = await createLocalScratchWorkspace({ name, template });
+    return NextResponse.json({ repo }, { status: 201 });
+  } catch (err) {
+    return jsonError(400, err);
+  }
+}
+
 // src/app-api/repos/[repoId]/backend-scan/route.ts
 async function GET4(_req, context) {
   const params = await context.params;
@@ -8894,10 +9545,13 @@ async function GET9(req, context) {
 }
 
 // src/app-api/repos/[repoId]/download/route.ts
-async function GET10(_req, context) {
+async function GET10(req, context) {
   const params = await context.params;
   try {
-    const { buffer, filename } = await createWorkingTreeZipArchive(String(params.repoId));
+    const flat = req.nextUrl.searchParams.get("flat") === "1";
+    const { buffer, filename } = await createWorkingTreeZipArchive(String(params.repoId), {
+      flat
+    });
     const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, "_");
     return new NextResponse(new Uint8Array(buffer), {
       status: 200,
@@ -8915,6 +9569,7 @@ async function GET10(_req, context) {
 
 // src/app-api/repos/[repoId]/file/route.ts
 import fs8 from "node:fs/promises";
+import path10 from "node:path";
 async function GET11(req, context) {
   const params = await context.params;
   const repoId = String(params.repoId);
@@ -8928,8 +9583,17 @@ async function GET11(req, context) {
       return NextResponse.json({ error: "\u062F\u0633\u062A\u0631\u0633\u06CC \u0628\u0647 \u0627\u06CC\u0646 \u0641\u0627\u06CC\u0644 \u062D\u0633\u0627\u0633 \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A." }, { status: 403 });
     }
     if (allowBinary) {
-      const { filePath, normalizedRel } = resolveSafeFileInRepo(repoId, relPath);
-      const st = await fs8.stat(filePath);
+      const { repoDir, filePath, normalizedRel } = resolveSafeFileInRepo(repoId, relPath);
+      const realRepo = await fs8.realpath(repoDir);
+      const realFile = await fs8.realpath(filePath);
+      if (!realFile.startsWith(realRepo + path10.sep)) {
+        return NextResponse.json({ error: "\u0645\u0633\u06CC\u0631 \u0641\u0627\u06CC\u0644 \u062E\u0627\u0631\u062C \u0627\u0632 \u0645\u062D\u062F\u0648\u062F\u0647 \u0645\u062E\u0632\u0646 \u0627\u0633\u062A." }, { status: 403 });
+      }
+      const realRel = path10.relative(realRepo, realFile).replace(/\\/g, "/");
+      if (isSensitiveRepoFile(realRel)) {
+        return NextResponse.json({ error: "\u062F\u0633\u062A\u0631\u0633\u06CC \u0628\u0647 \u0627\u06CC\u0646 \u0641\u0627\u06CC\u0644 \u062D\u0633\u0627\u0633 \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A." }, { status: 403 });
+      }
+      const st = await fs8.stat(realFile);
       if (!st.isFile()) {
         return NextResponse.json({ error: "\u0645\u0633\u06CC\u0631 \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647 \u06CC\u06A9 \u0641\u0627\u06CC\u0644 \u0646\u06CC\u0633\u062A." }, { status: 400 });
       }
@@ -8953,7 +9617,7 @@ async function GET11(req, context) {
       }
       const maxBytes = 8e5;
       const readLen = Math.min(st.size, maxBytes);
-      const handle = await fs8.open(filePath, "r");
+      const handle = await fs8.open(realFile, "r");
       try {
         const buffer = Buffer.alloc(readLen);
         await handle.read(buffer, 0, readLen, 0);
@@ -9025,7 +9689,7 @@ async function GET12(_req, context) {
     return jsonError(400, err);
   }
 }
-async function POST26(req, context) {
+async function POST27(req, context) {
   const params = await context.params;
   const repoId = String(params.repoId);
   const body = await req.json().catch(() => ({}));
@@ -9059,7 +9723,7 @@ async function DELETE(_req, context) {
 }
 
 // src/app-api/repos/[repoId]/pull/route.ts
-async function POST27(req, context) {
+async function POST28(req, context) {
   const params = await context.params;
   const repoId = String(params.repoId);
   const body = await req.json().catch(() => ({}));
@@ -9098,7 +9762,7 @@ async function POST27(req, context) {
 
 // src/app-api/repos/[repoId]/raw/route.ts
 import fs9 from "node:fs/promises";
-import path10 from "node:path";
+import path11 from "node:path";
 var MAX_RAW_BYTES = 25 * 1024 * 1024;
 async function GET13(req, context) {
   const params = await context.params;
@@ -9114,7 +9778,7 @@ async function GET13(req, context) {
     const { repoDir, filePath, normalizedRel } = resolveSafeFileInRepo(String(params.repoId), relPath);
     const realRepo = await fs9.realpath(repoDir);
     const realFile = await fs9.realpath(filePath);
-    if (!realFile.startsWith(realRepo + path10.sep)) {
+    if (!realFile.startsWith(realRepo + path11.sep)) {
       return NextResponse.json({ error: "\u0645\u0633\u06CC\u0631 \u0641\u0627\u06CC\u0644 \u062E\u0627\u0631\u062C \u0627\u0632 \u0645\u062D\u062F\u0648\u062F\u0647 \u0645\u062E\u0632\u0646 \u0627\u0633\u062A." }, { status: 403 });
     }
     const st = await fs9.stat(realFile);
@@ -9126,7 +9790,7 @@ async function GET13(req, context) {
     }
     const data = await fs9.readFile(realFile);
     const info = classifyFile(normalizedRel);
-    const filename = path10.basename(normalizedRel).replace(/["\r\n]/g, "_");
+    const filename = path11.basename(normalizedRel).replace(/["\r\n]/g, "_");
     const headers = new Headers();
     headers.set("Content-Type", info.mimeType);
     headers.set("X-Content-Type-Options", "nosniff");
@@ -9147,7 +9811,7 @@ async function GET13(req, context) {
 }
 
 // src/app-api/repos/[repoId]/revert/route.ts
-async function POST28(req, context) {
+async function POST29(req, context) {
   const params = await context.params;
   const body = await req.json().catch(() => ({}));
   try {
@@ -9299,6 +9963,7 @@ async function startServer() {
   app.put("/api/user/projects", adapt((req) => PUT2(req)));
   app.get("/api/repos", adapt(() => GET3()));
   app.post("/api/repos/clone", adapt((req) => POST25(req)));
+  app.post("/api/repos/scratch", adapt((req) => POST26(req)));
   app.get("/api/repos/:repoId/backend-scan", adapt((req, ctx) => GET4(req, ctx)));
   app.get("/api/repos/:repoId/check-updates", adapt((req, ctx) => GET5(req, ctx)));
   app.get("/api/repos/:repoId/commits", adapt((req, ctx) => GET8(req, ctx)));
@@ -9310,10 +9975,10 @@ async function startServer() {
   app.put("/api/repos/:repoId/file", adapt((req, ctx) => PUT(req, ctx)));
   app.get("/api/repos/:repoId/raw", adapt((req, ctx) => GET13(req, ctx)));
   app.get("/api/repos/:repoId/preview", adapt((req, ctx) => GET12(req, ctx)));
-  app.post("/api/repos/:repoId/preview", adapt((req, ctx) => POST26(req, ctx)));
+  app.post("/api/repos/:repoId/preview", adapt((req, ctx) => POST27(req, ctx)));
   app.delete("/api/repos/:repoId/preview", adapt((req, ctx) => DELETE(req, ctx)));
-  app.post("/api/repos/:repoId/pull", adapt((req, ctx) => POST27(req, ctx)));
-  app.post("/api/repos/:repoId/revert", adapt((req, ctx) => POST28(req, ctx)));
+  app.post("/api/repos/:repoId/pull", adapt((req, ctx) => POST28(req, ctx)));
+  app.post("/api/repos/:repoId/revert", adapt((req, ctx) => POST29(req, ctx)));
   app.get("/api/repos/:repoId/tree", adapt((req, ctx) => GET14(req, ctx)));
   const PREVIEW_MONITOR_SCRIPT = `<script>(function(){function send(level,msg){try{window.parent.postMessage({type:'masirsaz-preview-log',level:level,message:String(msg||'').slice(0,500)},'*');}catch(e){}}window.addEventListener('error',function(e){send('error',(e.message||'Runtime error')+(e.filename?' ('+e.filename.split('/').pop()+':'+(e.lineno||0)+')':''));});window.addEventListener('unhandledrejection',function(e){send('error','Unhandled rejection: '+(e.reason&&e.reason.message?e.reason.message:String(e.reason)));});var origErr=console.error;console.error=function(){try{send('error',Array.prototype.slice.call(arguments).map(function(a){return typeof a==='object'?JSON.stringify(a):String(a);}).join(' '));}catch(e){}return origErr.apply(console,arguments);};var origWarn=console.warn;console.warn=function(){try{send('warn',Array.prototype.slice.call(arguments).join(' '));}catch(e){}return origWarn.apply(console,arguments);};})();</script>`;
   app.get("/api/repos/:repoId/preview-static/*", async (req, res) => {
@@ -9331,7 +9996,8 @@ async function startServer() {
       if (resolved.isHtml) {
         const html = await fs10.promises.readFile(resolved.filePath, "utf-8");
         const baseTag = `<base href="/api/repos/${encodeURIComponent(repoId)}/preview-static/">`;
-        const injected = html.includes("<head>") ? html.replace("<head>", `<head>${baseTag}${PREVIEW_MONITOR_SCRIPT}`) : `${baseTag}${PREVIEW_MONITOR_SCRIPT}${html}`;
+        const headRe = /<head(?:\s[^>]*)?>/i;
+        const injected = headRe.test(html) ? html.replace(headRe, (m) => `${m}${baseTag}${PREVIEW_MONITOR_SCRIPT}`) : `${baseTag}${PREVIEW_MONITOR_SCRIPT}${html}`;
         res.send(injected);
         return;
       }
@@ -9355,10 +10021,14 @@ async function startServer() {
     for (const [k, v] of Object.entries(req.headers)) {
       if (!v) continue;
       const lower = k.toLowerCase();
-      if (lower === "cookie" || lower === "authorization" || lower === "x-github-token" || lower.startsWith("x-ai-")) {
+      if (lower === "cookie" || lower === "authorization" || lower === "x-github-token" || lower === "transfer-encoding" || lower === "content-length" || lower.startsWith("x-ai-")) {
         continue;
       }
       safeReqHeaders[k] = v;
+    }
+    const forwardBody = req.method !== "GET" && req.method !== "HEAD" && Buffer.isBuffer(req.body) && req.body.length > 0 ? req.body : null;
+    if (forwardBody) {
+      safeReqHeaders["content-length"] = String(forwardBody.length);
     }
     safeReqHeaders.host = `127.0.0.1:${target.port}`;
     const proxyReq = http2.request(
@@ -9389,7 +10059,8 @@ async function startServer() {
           proxyRes.on("data", (c) => chunks.push(c));
           proxyRes.on("end", () => {
             const rawHtml = Buffer.concat(chunks).toString("utf-8");
-            const injected = rawHtml.includes("<head>") ? rawHtml.replace("<head>", `<head>${PREVIEW_MONITOR_SCRIPT}`) : `${PREVIEW_MONITOR_SCRIPT}${rawHtml}`;
+            const headRe = /<head(?:\s[^>]*)?>/i;
+            const injected = headRe.test(rawHtml) ? rawHtml.replace(headRe, (m) => `${m}${PREVIEW_MONITOR_SCRIPT}`) : `${PREVIEW_MONITOR_SCRIPT}${rawHtml}`;
             res.end(injected);
           });
         } else {
@@ -9404,8 +10075,8 @@ async function startServer() {
       proxyReq.destroy();
       if (!res.headersSent) res.status(504).send("\u0632\u0645\u0627\u0646 \u067E\u0627\u0633\u062E\u200C\u062F\u0647\u06CC \u0633\u0631\u0648\u0631 \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0628\u0647 \u067E\u0627\u06CC\u0627\u0646 \u0631\u0633\u06CC\u062F.");
     });
-    if (Buffer.isBuffer(req.body) && req.body.length > 0) {
-      proxyReq.write(req.body);
+    if (forwardBody) {
+      proxyReq.write(forwardBody);
     }
     proxyReq.end();
   });
@@ -9442,12 +10113,15 @@ async function startServer() {
     res.setHeader("Cache-Control", "public, max-age=0, must-revalidate");
     next();
   });
+  app.use("/api", (_req, res) => {
+    res.status(404).json({ error: "\u0645\u0633\u06CC\u0631 API \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u06CC \u06CC\u0627\u0641\u062A \u0646\u0634\u062F." });
+  });
   const isProd = process.env.NODE_ENV === "production";
-  const distDir = path11.resolve(process.cwd(), "dist");
+  const distDir = path12.resolve(process.cwd(), "dist");
   if (isProd && fs10.existsSync(distDir)) {
     app.use(express.static(distDir));
     app.get("*", (_req, res) => {
-      res.sendFile(path11.join(distDir, "index.html"));
+      res.sendFile(path12.join(distDir, "index.html"));
     });
   } else {
     const vite = await createViteServer({

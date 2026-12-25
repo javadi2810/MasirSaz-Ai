@@ -35,6 +35,7 @@ import { POST as authRegister } from '@/app-api/auth/register/route';
 import { GET as healthGet } from '@/app-api/health/route';
 import { GET as reposGet } from '@/app-api/repos/route';
 import { POST as reposClone } from '@/app-api/repos/clone/route';
+import { POST as reposScratch } from '@/app-api/repos/scratch/route';
 import { GET as repoBackendScan } from '@/app-api/repos/[repoId]/backend-scan/route';
 import { GET as repoCheckUpdates } from '@/app-api/repos/[repoId]/check-updates/route';
 import { GET as repoCommitArchive } from '@/app-api/repos/[repoId]/commit-archive/route';
@@ -121,6 +122,7 @@ async function startServer() {
 
   app.get('/api/repos', adapt(() => reposGet()));
   app.post('/api/repos/clone', adapt((req) => reposClone(req)));
+  app.post('/api/repos/scratch', adapt((req) => reposScratch(req)));
   app.get('/api/repos/:repoId/backend-scan', adapt((req, ctx) => repoBackendScan(req, ctx as unknown as { params: Promise<{ repoId: string }> })));
   app.get('/api/repos/:repoId/check-updates', adapt((req, ctx) => repoCheckUpdates(req, ctx as unknown as { params: Promise<{ repoId: string }> })));
   app.get('/api/repos/:repoId/commits', adapt((req, ctx) => repoCommits(req, ctx as unknown as { params: Promise<{ repoId: string }> })));
@@ -156,8 +158,9 @@ async function startServer() {
       if (resolved.isHtml) {
         const html = await fs.promises.readFile(resolved.filePath, 'utf-8');
         const baseTag = `<base href="/api/repos/${encodeURIComponent(repoId)}/preview-static/">`;
-        const injected = html.includes('<head>')
-          ? html.replace('<head>', `<head>${baseTag}${PREVIEW_MONITOR_SCRIPT}`)
+        const headRe = /<head(?:\s[^>]*)?>/i;
+        const injected = headRe.test(html)
+          ? html.replace(headRe, (m) => `${m}${baseTag}${PREVIEW_MONITOR_SCRIPT}`)
           : `${baseTag}${PREVIEW_MONITOR_SCRIPT}${html}`;
         res.send(injected);
         return;
@@ -189,11 +192,20 @@ async function startServer() {
         lower === 'cookie' ||
         lower === 'authorization' ||
         lower === 'x-github-token' ||
+        lower === 'transfer-encoding' ||
+        lower === 'content-length' ||
         lower.startsWith('x-ai-')
       ) {
         continue;
       }
       safeReqHeaders[k] = v;
+    }
+    const forwardBody =
+      req.method !== 'GET' && req.method !== 'HEAD' && Buffer.isBuffer(req.body) && req.body.length > 0
+        ? req.body
+        : null;
+    if (forwardBody) {
+      safeReqHeaders['content-length'] = String(forwardBody.length);
     }
     safeReqHeaders.host = `127.0.0.1:${target.port}`;
     const proxyReq = http.request(
@@ -224,8 +236,9 @@ async function startServer() {
           proxyRes.on('data', (c: Buffer) => chunks.push(c));
           proxyRes.on('end', () => {
             const rawHtml = Buffer.concat(chunks).toString('utf-8');
-            const injected = rawHtml.includes('<head>')
-              ? rawHtml.replace('<head>', `<head>${PREVIEW_MONITOR_SCRIPT}`)
+            const headRe = /<head(?:\s[^>]*)?>/i;
+            const injected = headRe.test(rawHtml)
+              ? rawHtml.replace(headRe, (m) => `${m}${PREVIEW_MONITOR_SCRIPT}`)
               : `${PREVIEW_MONITOR_SCRIPT}${rawHtml}`;
             res.end(injected);
           });
@@ -241,8 +254,8 @@ async function startServer() {
       proxyReq.destroy();
       if (!res.headersSent) res.status(504).send('زمان پاسخ‌دهی سرور پیش‌نمایش به پایان رسید.');
     });
-    if (Buffer.isBuffer(req.body) && req.body.length > 0) {
-      proxyReq.write(req.body);
+    if (forwardBody) {
+      proxyReq.write(forwardBody);
     }
     proxyReq.end();
   });
@@ -283,6 +296,11 @@ async function startServer() {
     res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
     next();
+  });
+
+  // Return JSON 404 for unknown /api routes instead of falling through to SPA index.html
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'مسیر API درخواستی یافت نشد.' });
   });
 
   const isProd = process.env.NODE_ENV === 'production';

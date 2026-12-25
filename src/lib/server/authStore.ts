@@ -34,8 +34,21 @@ const authAttempts = new Map<string, { count: number; resetAt: number }>();
 const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
 const RATE_LIMIT_MAX_ATTEMPTS = 20;
 
+const RATE_LIMIT_MAX_KEYS = 5000;
+
 export function checkAuthRateLimit(key: string): void {
   const now = Date.now();
+  if (authAttempts.size > 2000) {
+    for (const [k, v] of authAttempts) {
+      if (v.resetAt <= now) {
+        authAttempts.delete(k);
+      }
+    }
+    if (authAttempts.size >= RATE_LIMIT_MAX_KEYS) {
+      const oldestKey = authAttempts.keys().next().value;
+      if (oldestKey !== undefined) authAttempts.delete(oldestKey);
+    }
+  }
   const entry = authAttempts.get(key);
   if (!entry || entry.resetAt <= now) {
     authAttempts.set(key, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });

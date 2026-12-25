@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -56,6 +56,7 @@ export function ProjectPreviewModal({
   const [diagTab, setDiagTab] = useState<DiagTab>('checks');
   const [consoleLogs, setConsoleLogs] = useState<ConsoleEntry[]>([]);
   const [errorMsg, setErrorMsg] = useState('');
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
   const loadSnapshot = useCallback(async () => {
     if (!repoId) return;
@@ -95,6 +96,7 @@ export function ProjectPreviewModal({
   useEffect(() => {
     if (!open) return;
     const onMessage = (e: MessageEvent) => {
+      if (!iframeRef.current || e.source !== iframeRef.current.contentWindow) return;
       const data = e.data;
       if (!data || data.type !== 'masirsaz-preview-log') return;
       const level: 'error' | 'warn' = data.level === 'warn' ? 'warn' : 'error';
@@ -342,9 +344,10 @@ export function ProjectPreviewModal({
               className={`${iframeWidthClass} h-full min-h-[360px] rounded-xl border border-white/[0.12] overflow-hidden bg-white shadow-2xl transition-all`}
             >
               <iframe
+                ref={iframeRef}
                 key={iframeKey}
                 title={`پیش‌نمایش ${projectName}`}
-                src={`${snapshot.previewUrl}?t=${iframeKey}`}
+                src={`${snapshot.previewUrl}${snapshot.previewUrl.includes('?') ? '&' : '?'}t=${iframeKey}`}
                 sandbox="allow-scripts allow-forms allow-modals allow-popups"
                 className="w-full h-full border-0 bg-white"
               />

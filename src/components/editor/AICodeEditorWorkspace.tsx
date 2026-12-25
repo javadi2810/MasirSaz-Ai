@@ -22,11 +22,13 @@ import {
   Search,
   ShieldAlert,
   Sparkles,
+  SquareSplitHorizontal,
   Undo2,
+  Upload,
   WrapText,
   X,
 } from 'lucide-react';
-import type { AISettings, CommitChangedFile, ProjectData, TreeEntry } from '@/types';
+import type { AISettings, CommitChangedFile, ProjectData, RepoSummary, TreeEntry } from '@/types';
 import {
   fetchRepoChangesApi,
   fetchRepoDiffApi,
@@ -40,14 +42,21 @@ import {
 } from '@/lib/api';
 import { NestedFileTree } from '@/components/NestedFileTree';
 import { PullRiskModal } from '@/components/repo/PullRiskModal';
+import { ScratchToGitHubCard } from '@/components/repo/ScratchToGitHubCard';
 import { CodeMirrorEditor, getLanguageLabel, type CursorPosition } from './CodeMirrorEditor';
 import { SafeMarkdownPreview, UniversalFileViewer } from './UniversalFileViewer';
 import { QuickOpenModal } from './QuickOpenModal';
 import { EditorRoadmapPanel } from './EditorRoadmapPanel';
 import { EditorReviewPanel } from './EditorReviewPanel';
 import { ProjectPreviewModal } from './ProjectPreviewModal';
+import { InlineSplitPreviewPane } from './InlineSplitPreviewPane';
 import { DiffViewer } from './DiffViewer';
 import { CodeEditorChatPanel, type EditorChatMessage } from './CodeEditorChatPanel';
+import {
+  computeLineHighlights,
+  getFirstHighlightedLine,
+  type LineHighlightDiff,
+} from './inlineDiff';
 
 interface OpenTab {
   path: string;
@@ -61,6 +70,9 @@ interface OpenTab {
   hexPreview?: string;
   truncated?: boolean;
   previewMode?: boolean;
+  highlightedLines?: LineHighlightDiff;
+  scrollToLine?: number;
+  scrollRequestId?: number;
 }
 
 interface ActiveDiffState {
@@ -86,6 +98,9 @@ interface AICodeEditorWorkspaceProps {
   onExitEditor: () => void;
   onGoToRepo: () => void;
   onGoToRoadmap?: () => void;
+  onAttachLocalWorkspace?: (template: 'blank' | 'static-html') => Promise<void>;
+  onAttachGitHubRepo?: (repo: RepoSummary, url: string) => void;
+  onChangeSettings?: (next: AISettings) => void;
   onToggleStageDone: (phaseId: string, stageId: string) => void;
   onToggleIssueResolved: (issueId: string) => void;
   onSyncAfterPull?: () => void;
@@ -134,6 +149,9 @@ export function AICodeEditorWorkspace({
   onExitEditor,
   onGoToRepo,
   onGoToRoadmap,
+  onAttachLocalWorkspace,
+  onAttachGitHubRepo,
+  onChangeSettings,
   onToggleStageDone,
   onToggleIssueResolved,
   onSyncAfterPull,
@@ -143,16 +161,19 @@ export function AICodeEditorWorkspace({
   onPendingPromptConsumed,
 }: AICodeEditorWorkspaceProps) {
   const repoId = project.repoId;
+  const isLocalScratch = Boolean(project.repoMeta?.isLocalScratch);
   const [tree, setTree] = useState<TreeEntry[]>([]);
   const [treeLoading, setTreeLoading] = useState(false);
   const [treeFilter, setTreeFilter] = useState('');
   const [creatingFile, setCreatingFile] = useState(false);
+  const [creatingWorkspace, setCreatingWorkspace] = useState<null | 'blank' | 'static-html'>(null);
   const [newFilePath, setNewFilePath] = useState('');
   const [modifiedFiles, setModifiedFiles] = useState<CommitChangedFile[]>([]);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sideTab, setSideTab] = useState<SideTab>('files');
   const [openTabs, setOpenTabs] = useState<OpenTab[]>([]);
   const [activePath, setActivePath] = useState('');
+  const [selectedFolderPath, setSelectedFolderPath] = useState('');
   const [fileLoading, setFileLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [reverting, setReverting] = useState(false);
@@ -166,6 +187,9 @@ export function AICodeEditorWorkspace({
   const [unsavedPullWarningOpen, setUnsavedPullWarningOpen] = useState(false);
   const [quickOpenVisible, setQuickOpenVisible] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [splitPreviewOpen, setSplitPreviewOpen] = useState(false);
+  const [githubBridgeOpen, setGithubBridgeOpen] = useState(false);
+  const [previewRefreshNonce, setPreviewRefreshNonce] = useState(0);
   const [localPendingPrompt, setLocalPendingPrompt] = useState<{ title: string; prompt: string } | null>(null);
 
   const [panelWidth, setPanelWidth] = useState<number>(() => {
@@ -223,9 +247,12 @@ export function AICodeEditorWorkspace({
   useEffect(() => {
     setOpenTabs([]);
     setActivePath('');
+    setSelectedFolderPath('');
     setDiffView(null);
     setChatMessages([]);
     setPreviewOpen(false);
+    setSplitPreviewOpen(false);
+    setPreviewRefreshNonce(0);
   }, [repoId]);
 
   useEffect(() => {
@@ -414,6 +441,7 @@ export function AICodeEditorWorkspace({
           t.path === activeTab.path ? { ...t, savedContent: t.content } : t
         )
       );
+      setPreviewRefreshNonce((n) => n + 1);
       await refreshRepoState();
       onNotifyRef.current(`فایل ${activeTab.path} ذخیره شد.`);
     } catch (err) {
@@ -446,11 +474,18 @@ export function AICodeEditorWorkspace({
       setOpenTabs((prev) =>
         prev.map((t) =>
           t.path === activeTab.path
-            ? { ...t, content: res.content, savedContent: res.content }
+            ? {
+                ...t,
+                content: res.content,
+                savedContent: res.content,
+                highlightedLines: undefined,
+                scrollToLine: undefined,
+              }
             : t
         )
       );
       setDiffView(null);
+      setPreviewRefreshNonce((n) => n + 1);
       await refreshRepoState();
       onNotifyRef.current(`فایل ${activeTab.path} به آخرین کامیت بازگردانده شد.`);
     } catch (err) {
@@ -508,21 +543,62 @@ export function AICodeEditorWorkspace({
   };
 
   const applyEditToDisk = async (edit: CodeEditorProposedEdit, messageId?: string) => {
-    if (!repoId) throw new Error('ابتدا یک ریپازیتوری را کلون کنید.');
+    if (!repoId) throw new Error('ابتدا فضای کاری محلی بسازید یا ریپازیتوری را کلون کنید.');
+
+    let previousContent = '';
+    const existingOpen = openTabs.find((t) => t.path === edit.path);
+    if (existingOpen && (existingOpen.kind === 'text' || existingOpen.kind === 'svg')) {
+      previousContent = existingOpen.content;
+    } else {
+      try {
+        const res = await fetchRepoFileUniversalApi(repoId, edit.path);
+        previousContent = res.file.content || '';
+      } catch {
+        previousContent = '';
+      }
+    }
+
+    const highlightedLines = computeLineHighlights(previousContent, edit.content);
+    const scrollToLine = getFirstHighlightedLine(highlightedLines);
+    const scrollRequestId = Date.now();
+
     await saveRepoFileApi(repoId, edit.path, edit.content);
     setOpenTabs((prev) => {
       const exists = prev.some((t) => t.path === edit.path);
       if (exists) {
         return prev.map((t) =>
           t.path === edit.path
-            ? { ...t, content: edit.content, savedContent: edit.content, kind: t.kind === 'binary' ? 'text' : t.kind }
+            ? {
+                ...t,
+                content: edit.content,
+                savedContent: edit.content,
+                kind: t.kind === 'binary' ? 'text' : t.kind,
+                previewMode: false,
+                highlightedLines,
+                scrollToLine,
+                scrollRequestId,
+              }
             : t
         );
       }
-      return [...prev, { path: edit.path, content: edit.content, savedContent: edit.content, kind: 'text' }];
+      return [
+        ...prev,
+        {
+          path: edit.path,
+          content: edit.content,
+          savedContent: edit.content,
+          kind: 'text',
+          previewMode: false,
+          highlightedLines,
+          scrollToLine,
+          scrollRequestId,
+        },
+      ];
     });
     setActivePath(edit.path);
     setDiffView(null);
+    setMobilePane('code');
+    setPreviewRefreshNonce((n) => n + 1);
     if (messageId) {
       setChatMessages((prev) =>
         prev.map((m) =>
@@ -533,7 +609,13 @@ export function AICodeEditorWorkspace({
       );
     }
     await refreshRepoState();
-    onNotifyRef.current(`تغییر فایل ${edit.path} اعمال و ذخیره شد.`);
+    const addedCount = highlightedLines.added.length;
+    const modCount = highlightedLines.modified.length;
+    onNotifyRef.current(
+      addedCount || modCount
+        ? `فایل ${edit.path} باز شد و ذخیره گردید (+${addedCount} / ~${modCount} خط هایلایت شد).`
+        : `تغییر فایل ${edit.path} اعمال و ذخیره شد.`
+    );
   };
 
   const handleApplyAllEdits = async (messageId: string, edits: CodeEditorProposedEdit[]) => {
@@ -615,12 +697,29 @@ export function AICodeEditorWorkspace({
             <>
               <button
                 type="button"
+                onClick={() => {
+                  setSplitPreviewOpen((v) => !v);
+                  setMobilePane('code');
+                }}
+                title="نمایش یا بستن پیش‌نمایش زنده کنار کد"
+                className={`hidden md:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer whitespace-nowrap ${
+                  splitPreviewOpen
+                    ? 'bg-[#00d294] border-[#00d294] text-[#09090b]'
+                    : 'bg-[#00d294]/12 border-[#00d294]/40 hover:bg-[#00d294]/22 text-[#00d294]'
+                }`}
+              >
+                <SquareSplitHorizontal className="w-3.5 h-3.5" />
+                <span>پیش‌نمایش دوتکه</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setPreviewOpen(true)}
-                title="بالا آوردن پروژه و تست زنده داخل سایت"
+                title="بالا آوردن پروژه و تست زنده تمام‌صفحه"
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#00d294]/15 border border-[#00d294]/45 hover:bg-[#00d294]/25 text-[11px] font-bold text-[#00d294] cursor-pointer whitespace-nowrap"
               >
                 <Play className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">پیش‌نمایش و تست</span>
+                <span className="hidden sm:inline">اجرا و تست</span>
               </button>
 
               <button
@@ -647,38 +746,54 @@ export function AICodeEditorWorkspace({
               </button>
 
               <a
-                href={getRepoDownloadZipUrl(repoId)}
+                href={getRepoDownloadZipUrl(repoId, isLocalScratch ? { flat: true } : undefined)}
                 download
-                title="دانلود کل ریپازیتوری ویرایش‌شده به صورت ZIP برای جایگزینی محلی و git push"
+                title={
+                  isLocalScratch
+                    ? 'دانلود پروژه به‌صورت ZIP آماده آپلود مستقیم در ریشه ریپازیتوری گیت‌هاب'
+                    : 'دانلود کل ریپازیتوری ویرایش‌شده به صورت ZIP برای جایگزینی محلی و git push'
+                }
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-white/[0.1] hover:border-[#00d294]/50 text-[11px] font-medium text-zinc-200 whitespace-nowrap"
               >
                 <Download className="w-3.5 h-3.5 text-[#00d294]" />
                 <span className="hidden xl:inline">دانلود ZIP</span>
               </a>
 
-              <button
-                type="button"
-                disabled={pulling}
-                onClick={() => {
-                  const hasUnsaved = openTabs.some(
-                    (t) => (t.kind === 'text' || t.kind === 'svg') && t.content !== t.savedContent
-                  );
-                  if (hasUnsaved || modifiedFiles.length > 0) {
-                    setUnsavedPullWarningOpen(true);
-                  } else {
-                    onPull();
-                  }
-                }}
-                title="دریافت آخرین تغییرات از گیت‌هاب (git pull)"
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-white/[0.1] hover:border-[#00d294]/50 disabled:opacity-50 text-[11px] font-medium text-zinc-200 cursor-pointer whitespace-nowrap"
-              >
-                {pulling ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00d294]" />
-                ) : (
-                  <RefreshCw className="w-3.5 h-3.5 text-[#00d294]" />
-                )}
-                <span className="hidden sm:inline">Pull</span>
-              </button>
+              {isLocalScratch ? (
+                <button
+                  type="button"
+                  onClick={() => setGithubBridgeOpen(true)}
+                  title="دانلود ZIP، آپلود در گیت‌هاب و کلون دوباره روی همین پروژه"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#00d294]/40 bg-[#00d294]/10 hover:bg-[#00d294]/20 text-[11px] font-semibold text-[#00d294] cursor-pointer whitespace-nowrap"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">انتقال به گیت‌هاب</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={pulling}
+                  onClick={() => {
+                    const hasUnsaved = openTabs.some(
+                      (t) => (t.kind === 'text' || t.kind === 'svg') && t.content !== t.savedContent
+                    );
+                    if (hasUnsaved || modifiedFiles.length > 0) {
+                      setUnsavedPullWarningOpen(true);
+                    } else {
+                      onPull();
+                    }
+                  }}
+                  title="دریافت آخرین تغییرات از گیت‌هاب (git pull)"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-white/[0.1] hover:border-[#00d294]/50 disabled:opacity-50 text-[11px] font-medium text-zinc-200 cursor-pointer whitespace-nowrap"
+                >
+                  {pulling ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00d294]" />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5 text-[#00d294]" />
+                  )}
+                  <span className="hidden sm:inline">Pull</span>
+                </button>
+              )}
             </>
           )}
         </div>
@@ -713,19 +828,73 @@ export function AICodeEditorWorkspace({
 
       {/* Main Split Workspace */}
       {!repoId ? (
-        <div className="flex-1 flex flex-col items-center justify-center p-6 text-center gap-3">
-          <Code2 className="w-10 h-10 text-[#00d294]" />
-          <h2 className="text-base font-bold text-zinc-100">هنوز ریپازیتوری کلون نشده است</h2>
-          <p className="text-xs text-zinc-400 max-w-md leading-6">
-            برای باز کردن هر نوع فایل، پیش‌نمایش زنده، پیروی مرحله‌به‌مرحله از نقشه راه و ویرایش مستقیم با AI Code Editor، ابتدا از تب ریپازیتوری مخزن گیت‌هاب خود را کلون کنید.
-          </p>
-          <button
-            type="button"
-            onClick={onGoToRepo}
-            className="px-4 py-2 rounded-xl bg-[#00d294] text-[#09090b] text-xs font-bold cursor-pointer"
-          >
-            رفتن به بخش ریپازیتوری
-          </button>
+        <div className="flex-1 flex flex-col items-center justify-center p-6 text-center gap-4">
+          <div className="w-12 h-12 rounded-2xl bg-[#00d294]/12 border border-[#00d294]/30 flex items-center justify-center">
+            <Code2 className="w-6 h-6 text-[#00d294]" />
+          </div>
+          <div className="space-y-1.5 max-w-lg">
+            <h2 className="text-base font-bold text-zinc-100">
+              شروع کدنویسی از صفر یا اتصال به گیت‌هاب
+            </h2>
+            <p className="text-xs text-zinc-400 leading-6">
+              برای شروع نیازی به ریپازیتوری گیت‌هاب نیست؛ می‌توانید همین‌جا یک فضای کاری محلی بسازید، با هوش مصنوعی کد بزنید، تغییرات رنگی خطوط را ببینید و خروجی را زنده اجرا کنید.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            {onAttachLocalWorkspace && (
+              <>
+                <button
+                  type="button"
+                  disabled={creatingWorkspace !== null}
+                  onClick={async () => {
+                    setCreatingWorkspace('static-html');
+                    try {
+                      await onAttachLocalWorkspace('static-html');
+                      setSplitPreviewOpen(true);
+                    } finally {
+                      setCreatingWorkspace(null);
+                    }
+                  }}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#00d294] hover:opacity-90 disabled:opacity-50 text-[#09090b] text-xs font-bold cursor-pointer"
+                >
+                  {creatingWorkspace === 'static-html' ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Play className="w-4 h-4" />
+                  )}
+                  <span>ساخت پروژه آماده وب (HTML/CSS/JS)</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={creatingWorkspace !== null}
+                  onClick={async () => {
+                    setCreatingWorkspace('blank');
+                    try {
+                      await onAttachLocalWorkspace('blank');
+                    } finally {
+                      setCreatingWorkspace(null);
+                    }
+                  }}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-white/[0.15] bg-[#18181b] hover:border-[#00d294]/50 disabled:opacity-50 text-zinc-100 text-xs font-semibold cursor-pointer"
+                >
+                  {creatingWorkspace === 'blank' ? (
+                    <Loader2 className="w-4 h-4 animate-spin text-[#00d294]" />
+                  ) : (
+                    <FilePlus2 className="w-4 h-4 text-[#00d294]" />
+                  )}
+                  <span>ساخت فضای کاری کاملاً خالی</span>
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={onGoToRepo}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-white/[0.1] hover:bg-white/[0.06] text-zinc-300 text-xs font-medium cursor-pointer"
+            >
+              <GitBranch className="w-4 h-4" />
+              <span>اتصال به گیت‌هاب</span>
+            </button>
+          </div>
         </div>
       ) : (
         <div className="flex-1 min-h-0 flex overflow-hidden">
@@ -739,8 +908,18 @@ export function AICodeEditorWorkspace({
             <CodeEditorChatPanel
               project={project}
               settings={settings}
+              onChangeSettings={onChangeSettings}
               activeFilePath={activeTab?.path || ''}
               activeFileContent={isTextEditable ? activeTab?.content || '' : ''}
+              activeFolderPath={selectedFolderPath}
+              activeFolderFiles={
+                selectedFolderPath
+                  ? allFileItems
+                      .map((f) => f.path)
+                      .filter((p) => p.startsWith(`${selectedFolderPath}/`))
+                  : []
+              }
+              onClearFolder={() => setSelectedFolderPath('')}
               openFiles={openTabs.map((t) => t.path)}
               existingPaths={allFileItems.map((f) => f.path)}
               messages={chatMessages}
@@ -860,6 +1039,30 @@ export function AICodeEditorWorkspace({
 
                     {isTextEditable && !activeTab.previewMode && (
                       <>
+                        {activeTab.highlightedLines &&
+                          (activeTab.highlightedLines.added.length > 0 ||
+                            activeTab.highlightedLines.modified.length > 0) && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setOpenTabs((prev) =>
+                                  prev.map((t) =>
+                                    t.path === activeTab.path
+                                      ? { ...t, highlightedLines: undefined, scrollToLine: undefined }
+                                      : t
+                                  )
+                                )
+                              }
+                              title="پاک کردن رنگ‌بندی خطوط ویرایش‌شده توسط AI"
+                              className="inline-flex items-center gap-1.5 px-2 py-1 rounded border border-[#00d294]/35 bg-[#00d294]/10 hover:bg-[#00d294]/20 text-[10px] font-mono text-[#00d294] cursor-pointer whitespace-nowrap"
+                            >
+                              <span className="tabular-nums">
+                                +{activeTab.highlightedLines.added.length} · ~{activeTab.highlightedLines.modified.length}
+                              </span>
+                              <span className="font-sans hidden xl:inline">پاک کردن هایلایت</span>
+                              <X className="w-3 h-3" />
+                            </button>
+                          )}
                         <button
                           type="button"
                           onClick={() => setWordWrap((w) => !w)}
@@ -1005,6 +1208,9 @@ export function AICodeEditorWorkspace({
                       value={activeTab.content}
                       wordWrap={wordWrap}
                       fontSize={fontSize}
+                      highlightedLines={activeTab.highlightedLines}
+                      scrollToLine={activeTab.scrollToLine}
+                      scrollRequestId={activeTab.scrollRequestId}
                       onSave={() => void handleSaveActive()}
                       onCursorChange={setCursorPos}
                       onChange={(val) => {
@@ -1087,6 +1293,22 @@ export function AICodeEditorWorkspace({
               </footer>
             </section>
 
+            {/* Optional Inline Live Split Preview Pane beside Code Editor */}
+            {splitPreviewOpen && repoId && (
+              <div className="hidden md:flex w-[38%] min-w-[300px] max-w-[540px] shrink-0 h-full min-h-0 overflow-hidden">
+                <InlineSplitPreviewPane
+                  repoId={repoId}
+                  projectName={project.name}
+                  refreshNonce={previewRefreshNonce}
+                  onClose={() => setSplitPreviewOpen(false)}
+                  onExpandModal={() => setPreviewOpen(true)}
+                  onSendErrorsToAI={(report) =>
+                    sendPromptToAI('رفع خطاهای اجرای زنده', report)
+                  }
+                />
+              </div>
+            )}
+
             {/* Tabbed Side Pane: Files | Roadmap | Review */}
             <aside
               className={`${
@@ -1095,7 +1317,7 @@ export function AICodeEditorWorkspace({
                   : sidebarOpen
                   ? 'hidden lg:flex w-[272px]'
                   : 'hidden'
-              } flex-col shrink-0 bg-[#18181b] border-r border-white/[0.08] h-full min-h-0`}
+              } flex-col shrink-0 bg-[#18181b] border-r border-white/[0.08] h-full min-h-0 overflow-hidden`}
             >
               {/* Side Pane Switcher */}
               <div className="grid grid-cols-3 border-b border-white/[0.08] bg-[#121215] text-[10.5px] shrink-0">
@@ -1212,7 +1434,14 @@ export function AICodeEditorWorkspace({
                         key={repoId}
                         files={treeFiles}
                         selectedPath={activePath}
-                        onSelectFile={(p) => void handleOpenFile(p)}
+                        selectedFolderPath={selectedFolderPath}
+                        onSelectFile={(p) => {
+                          setSelectedFolderPath('');
+                          void handleOpenFile(p);
+                        }}
+                        onSelectFolder={(folder) => {
+                          setSelectedFolderPath(folder);
+                        }}
                         forceExpandAll={Boolean(treeFilter.trim())}
                         maxHeightClass="h-full"
                         darkSurface
@@ -1308,6 +1537,40 @@ export function AICodeEditorWorkspace({
             onForcePull();
           }}
         />
+      )}
+      {/* Guided Scratch → GitHub Bridge Modal */}
+      {githubBridgeOpen && repoId && isLocalScratch && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5">
+          <div
+            className="fixed inset-0 bg-black/70 backdrop-blur-[2px]"
+            onClick={() => setGithubBridgeOpen(false)}
+            aria-hidden="true"
+          />
+          <div className="relative z-10 w-full max-w-4xl max-h-[92vh] overflow-y-auto">
+            <button
+              type="button"
+              onClick={() => setGithubBridgeOpen(false)}
+              aria-label="بستن پنجره انتقال به گیت‌هاب"
+              className="absolute left-3 top-3 z-20 p-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] text-zinc-300 hover:text-white cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+            <ScratchToGitHubCard
+              repoId={repoId}
+              projectName={project.name}
+              settings={settings}
+              darkSurface
+              onConnected={(repo, url) => {
+                setGithubBridgeOpen(false);
+                if (onAttachGitHubRepo) {
+                  onAttachGitHubRepo(repo, url);
+                } else {
+                  onGoToRepo();
+                }
+              }}
+            />
+          </div>
+        </div>
       )}
     </div>
   );

@@ -4,7 +4,6 @@ import { useState } from 'react';
 import {
   Check,
   Loader2,
-  Send,
   Sparkles,
   Target,
   Trash2,
@@ -13,6 +12,7 @@ import type { AISettings, ChatMessage, ProjectData } from '@/types';
 import { goalAdvisorApi } from '@/lib/api';
 import { makeId } from '@/lib/storage';
 import { SafeMessageText } from '@/components/SafeMessageText';
+import { UnifiedAIComposer } from '@/components/UnifiedAIComposer';
 
 interface RoadmapGoalCardProps {
   project: ProjectData;
@@ -273,28 +273,16 @@ export function RoadmapGoalCard({
             </div>
           )}
 
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void askAdvisor();
-            }}
-            className="p-2.5 border-t border-zinc-200 dark:border-white/[0.08] flex items-center gap-2 bg-white dark:bg-[#18181b]"
-          >
-            <input
+          <div className="p-2.5 border-t border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#141416]">
+            <UnifiedAIComposer
               value={input}
-              onChange={(e) => setInput(e.target.value)}
+              onChange={setInput}
+              onSubmit={() => void askAdvisor()}
+              loading={loading}
+              submitLabel="ارسال به مشاور هدف"
               placeholder="از مشاور AI بپرس یا ایده هدفت را بگو..."
-              className="flex-1 min-w-0 h-9 rounded-lg border border-zinc-200 dark:border-white/[0.1] bg-zinc-50 dark:bg-[#09090b] px-3 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-[#00d294]"
             />
-            <button
-              type="submit"
-              disabled={loading || !input.trim()}
-              aria-label="ارسال به مشاور هدف"
-              className="h-9 w-9 rounded-lg bg-emerald-600 dark:bg-[#00d294] disabled:opacity-45 text-white dark:text-[#09090b] inline-flex items-center justify-center shrink-0 cursor-pointer"
-            >
-              <Send className="w-4 h-4" />
-            </button>
-          </form>
+          </div>
         </div>
       </div>
     </section>

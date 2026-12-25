@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { extractSdkErrorDetails, formatProviderError, normalizeCustomBaseUrl, parseJsonFromAI } from './aiService';
+import {
+  clearCandidateCooldown,
+  extractSdkErrorDetails,
+  formatProviderError,
+  markCandidateCooldown,
+  normalizeCustomBaseUrl,
+  orderCandidatesByHealth,
+  parseJsonFromAI,
+  resetAllCandidateCooldowns,
+} from './aiService';
 import { stripReviewForMonetizationContext } from '../api';
 
 function makeGeminiSdkError(statusCode: number, bodyObj: unknown) {
@@ -213,3 +222,39 @@ test('normalizeCustomBaseUrl appends required API path suffixes for known provid
   assert.throws(() => normalizeCustomBaseUrl('http://api.groq.com/openai/v1'), /https:\/\//);
   assert.throws(() => normalizeCustomBaseUrl('https://localhost:3000/v1'), /لوکال/);
 });
+
+test('orderCandidatesByHealth skips cooled-down keys while preserving priority order', () => {
+  resetAllCandidateCooldowns();
+  const c1 = { label: 'Key 1', cfg: { provider: 'gemini' as const, apiKey: 'AIza_key_one_111111' } };
+  const c2 = { label: 'Key 2', cfg: { provider: 'gemini' as const, apiKey: 'AIza_key_two_222222' } };
+  const c3 = { label: 'Key 3', cfg: { provider: 'gemini' as const, apiKey: 'AIza_key_three_333333' } };
+
+  assert.deepEqual(
+    orderCandidatesByHealth([c1, c2, c3]).map((x) => x.label),
+    ['Key 1', 'Key 2', 'Key 3']
+  );
+
+  // Mark Key 1 as rate-limited (429) — Key 2 and Key 3 move ahead in exact priority order
+  markCandidateCooldown(c1.cfg, Object.assign(new Error('429 rate limit'), { statusCode: 429 }), 60_000);
+  assert.deepEqual(
+    orderCandidatesByHealth([c1, c2, c3]).map((x) => x.label),
+    ['Key 2', 'Key 3', 'Key 1']
+  );
+
+  // When all keys are cooled down, preserve original priority order as last resort
+  markCandidateCooldown(c2.cfg, new Error('timeout'), 60_000);
+  markCandidateCooldown(c3.cfg, new Error('timeout'), 60_000);
+  assert.deepEqual(
+    orderCandidatesByHealth([c1, c2, c3]).map((x) => x.label),
+    ['Key 1', 'Key 2', 'Key 3']
+  );
+
+  // Clearing Key 1 restores it immediately to #1
+  clearCandidateCooldown(c1.cfg);
+  assert.deepEqual(
+    orderCandidatesByHealth([c1, c2, c3]).map((x) => x.label),
+    ['Key 1', 'Key 2', 'Key 3']
+  );
+  resetAllCandidateCooldowns();
+});
+

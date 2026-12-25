@@ -707,6 +707,9 @@ export async function startRepoPreview(
         return;
       }
       if (!ready) {
+        stopChild(child);
+        state.child = null;
+        state.port = null;
         state.status = 'error';
         state.error = 'سرور پروژه در زمان مجاز روی پورت پاسخ نداد. ممکن است به فایل .env یا دیتابیس نیاز داشته باشد.';
         state.checks = await runRepoHealthChecks(repoId, null);
@@ -737,7 +740,13 @@ export async function resolveStaticPreviewFile(
   const staticDir =
     detection.staticRoot === '.' ? repoDir : path.resolve(repoDir, detection.staticRoot);
 
-  const cleaned = decodeURIComponent(String(subPath || ''))
+  let decoded = '';
+  try {
+    decoded = decodeURIComponent(String(subPath || ''));
+  } catch {
+    return null;
+  }
+  const cleaned = decoded
     .replace(/\\/g, '/')
     .replace(/^\/+/, '');
   const rel = cleaned || 'index.html';
@@ -766,6 +775,10 @@ export async function resolveStaticPreviewFile(
   const realStatic = await fs.realpath(staticDir);
   const realCandidate = await fs.realpath(candidate);
   if (realCandidate !== realStatic && !realCandidate.startsWith(realStatic + path.sep)) {
+    return null;
+  }
+  const realRel = path.relative(realStatic, realCandidate).replace(/\\/g, '/');
+  if (isSensitiveRepoFile(realRel)) {
     return null;
   }
 

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Loader2, MessageSquare, Send, Trash2, X } from 'lucide-react';
+import { Loader2, MessageSquare, Trash2, X } from 'lucide-react';
 import type {
   AISettings,
   ChatAttachment,
@@ -13,10 +13,10 @@ import { extractFilesFromClipboard, readFilesAsAttachments } from '@/lib/attachm
 import { makeId } from '@/lib/storage';
 import { SafeMessageText } from '@/components/SafeMessageText';
 import {
-  AttachmentButton,
   AttachmentPreviewStrip,
   MessageAttachments,
 } from '@/components/ChatAttachmentBar';
+import { UnifiedAIComposer } from '@/components/UnifiedAIComposer';
 
 interface MonetizationChatSectionProps {
   project: ProjectData;
@@ -216,64 +216,50 @@ export function MonetizationChatSection({
           </div>
         )}
 
-        <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-white/[0.08]">
-          {focusTopic && (
-            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-emerald-500/12 border border-emerald-500/30 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 max-w-full">
-              <span className="truncate">تمرکز گفتگو: {focusTopic}</span>
-              <button
-                type="button"
-                onClick={onClearFocusTopic}
-                aria-label="حذف تمرکز گفتگو"
-                className="p-0.5 hover:text-red-500 cursor-pointer shrink-0"
-              >
-                <X className="w-3 h-3" />
-              </button>
-            </div>
-          )}
-
-          {attachments.length > 0 && (
-            <AttachmentPreviewStrip
-              attachments={attachments}
-              onRemove={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
-            />
-          )}
-
-          <div className="flex items-end gap-2">
-            <AttachmentButton
-              existingCount={attachments.length}
-              disabled={loading}
-              onAdd={(added) => setAttachments((prev) => [...prev, ...added])}
-              onError={setError}
-            />
-            <textarea
-              ref={textareaRef}
-              rows={2}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onPaste={handlePaste}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  void sendMessage();
-                }
-              }}
-              placeholder={
-                focusTopic
-                  ? `سؤالت درباره «${focusTopic}» را بنویس...`
-                  : 'سؤالت درباره درآمدزایی، قیمت‌گذاری، ریسک ایده‌ها یا مشتری اولیه را بنویس...'
-              }
-              className="flex-1 rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-[#09090b] px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 resize-none leading-6"
-            />
-            <button
-              type="button"
-              disabled={loading || (!input.trim() && attachments.length === 0)}
-              onClick={() => void sendMessage()}
-              className="inline-flex items-center justify-center gap-1.5 h-[46px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-medium cursor-pointer shrink-0"
-            >
-              <Send className="w-4 h-4" />
-              <span className="hidden sm:inline">ارسال</span>
-            </button>
-          </div>
+        <div className="pt-2 border-t border-slate-200 dark:border-white/[0.08]">
+          <UnifiedAIComposer
+            value={input}
+            onChange={setInput}
+            onSubmit={() => void sendMessage()}
+            loading={loading}
+            allowEmptySubmit={attachments.length > 0}
+            submitLabel="ارسال"
+            textareaRef={textareaRef}
+            placeholder={
+              focusTopic
+                ? `سؤالت درباره «${focusTopic}» را بنویس...`
+                : 'سؤالت درباره درآمدزایی، قیمت‌گذاری، ریسک ایده‌ها یا مشتری اولیه را بنویس...'
+            }
+            onPaste={handlePaste}
+            attachmentCount={attachments.length}
+            onAddAttachments={(added) => setAttachments((prev) => [...prev, ...added])}
+            onAttachmentError={setError}
+            topSlot={
+              focusTopic || attachments.length > 0 ? (
+                <div className="space-y-1.5">
+                  {focusTopic && (
+                    <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-emerald-500/12 border border-emerald-500/30 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 max-w-full">
+                      <span className="truncate">تمرکز گفتگو: {focusTopic}</span>
+                      <button
+                        type="button"
+                        onClick={onClearFocusTopic}
+                        aria-label="حذف تمرکز گفتگو"
+                        className="p-0.5 hover:text-red-500 cursor-pointer shrink-0"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  )}
+                  {attachments.length > 0 && (
+                    <AttachmentPreviewStrip
+                      attachments={attachments}
+                      onRemove={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
+                    />
+                  )}
+                </div>
+              ) : undefined
+            }
+          />
         </div>
       </div>
     </section>

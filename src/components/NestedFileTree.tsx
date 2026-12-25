@@ -48,7 +48,9 @@ interface NestedFileTreeProps {
   files: NestedFileItem[];
   emptyDirs?: string[];
   selectedPath?: string;
+  selectedFolderPath?: string;
   onSelectFile: (path: string) => void;
+  onSelectFolder?: (folderPath: string) => void;
   forceExpandAll?: boolean;
   maxHeightClass?: string;
   darkSurface?: boolean;
@@ -210,7 +212,9 @@ export function NestedFileTree({
   files,
   emptyDirs,
   selectedPath,
+  selectedFolderPath,
   onSelectFile,
+  onSelectFolder,
   forceExpandAll = false,
   maxHeightClass = 'max-h-[560px]',
   showBadges = false,
@@ -285,14 +289,26 @@ export function NestedFileTree({
   const renderNode = (node: TreeNode, depth: number): React.ReactNode => {
     if (node.kind === 'folder') {
       const isOpen = forceExpandAll || Boolean(expanded[node.path]);
+      const isFolderSelected = selectedFolderPath === node.path;
       return (
         <div key={`dir:${node.path}`}>
           <button
             type="button"
-            onClick={() => toggleFolder(node.path)}
+            onClick={() => {
+              toggleFolder(node.path);
+              onSelectFolder?.(node.path);
+            }}
             style={{ paddingLeft: `${depth * 14 + 6}px` }}
-            title={node.path}
-            className="w-full flex items-center gap-1.5 pr-2 py-1.5 rounded-md text-left text-[11px] font-mono text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]/80 transition-colors cursor-pointer group"
+            title={
+              onSelectFolder
+                ? `${node.path} — کلیک برای باز/بسته کردن و گفتگو درباره این پوشه`
+                : node.path
+            }
+            className={`w-full min-w-max flex items-center gap-1.5 pr-2 py-1.5 rounded-md text-left text-[11px] font-mono transition-colors cursor-pointer group ${
+              isFolderSelected
+                ? 'bg-[#00d294]/14 text-slate-900 dark:text-zinc-100 ring-1 ring-inset ring-[#00d294]/40'
+                : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]/80'
+            }`}
           >
             <span className="text-slate-400 shrink-0">
               {isOpen ? (
@@ -365,7 +381,7 @@ export function NestedFileTree({
         onClick={() => onSelectFile(node.path)}
         style={{ paddingLeft: `${depth * 14 + 22}px` }}
         title={statusBadge ? `${node.path} — ${statusBadge.title}` : node.path}
-        className={`w-full flex items-center gap-1.5 pr-2 py-1.5 rounded-md text-left text-[11px] font-mono transition-colors cursor-pointer ${
+        className={`w-full min-w-max flex items-center gap-1.5 pr-2 py-1.5 rounded-md text-left text-[11px] font-mono transition-colors cursor-pointer ${
           isSelected ? 'bg-emerald-600 dark:bg-[#00d294] text-white dark:text-[#09090b] font-semibold shadow-xs' : statusRowClass
         }`}
       >
@@ -407,8 +423,13 @@ export function NestedFileTree({
     );
   }
 
+  const fillParent = maxHeightClass === 'h-full';
+
   return (
-    <div className="flex flex-col min-h-0" dir="ltr">
+    <div
+      className={`flex flex-col min-h-0 ${fillParent ? 'h-full' : ''}`}
+      dir="ltr"
+    >
       {showToolbar && allFolderPaths.length > 0 && (
         <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 border-b border-slate-100 dark:border-white/[0.08] text-[10px] font-mono text-slate-500 dark:text-slate-400 shrink-0">
           <span className="tabular-nums">
@@ -437,8 +458,14 @@ export function NestedFileTree({
         </div>
       )}
 
-      <div className={`overflow-y-auto p-1.5 space-y-0.5 ${maxHeightClass}`}>
-        {roots.map((node) => renderNode(node, 0))}
+      <div
+        className={`flex-1 min-h-0 overflow-y-auto overflow-x-auto overscroll-contain p-1.5 pb-6 space-y-0.5 ${
+          fillParent ? '' : maxHeightClass
+        }`}
+      >
+        <div className="min-w-full w-max space-y-0.5">
+          {roots.map((node) => renderNode(node, 0))}
+        </div>
       </div>
     </div>
   );

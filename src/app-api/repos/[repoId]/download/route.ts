@@ -5,13 +5,16 @@ import { jsonError } from '@/lib/server/http';
 export const runtime = 'nodejs';
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ repoId: string }> }
 ) {
   const params = await context.params;
 
   try {
-    const { buffer, filename } = await createWorkingTreeZipArchive(String(params.repoId));
+    const flat = req.nextUrl.searchParams.get('flat') === '1';
+    const { buffer, filename } = await createWorkingTreeZipArchive(String(params.repoId), {
+      flat,
+    });
     const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, '_');
     return new NextResponse(new Uint8Array(buffer), {
       status: 200,

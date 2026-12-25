@@ -136,7 +136,7 @@ function parsePaxPath(data: Buffer): string | null {
  * with zero external dependencies, strict path traversal protection, and size caps.
  */
 export async function extractTarGzSafe(gzBuffer: Buffer, targetDir: string): Promise<void> {
-  const tar = zlib.gunzipSync(gzBuffer);
+  const tar = zlib.gunzipSync(gzBuffer, { maxOutputLength: MAX_TOTAL_BYTES * 2 });
   const resolvedRoot = path.resolve(targetDir);
   await fs.mkdir(resolvedRoot, { recursive: true });
 
@@ -203,7 +203,7 @@ export async function extractTarGzSafe(gzBuffer: Buffer, targetDir: string): Pro
 
     const parts = relPath.split('/').filter(Boolean);
     if (parts.length === 0) continue;
-    if (parts.some((p) => p === '..' || p === '.')) continue;
+    if (parts.some((p) => p === '..' || p === '.' || p.toLowerCase() === '.git')) continue;
     if (parts.some((p) => IGNORED_DIRS.has(p))) continue;
 
     if (size > MAX_FILE_BYTES) continue;

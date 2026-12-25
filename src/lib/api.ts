@@ -1,6 +1,7 @@
 import type {
   AISettings,
   AISuggestedIdea,
+  AITaskProfile,
   ChatArtifact,
   ChatAttachment,
   ChatMessage,
@@ -17,7 +18,12 @@ import type {
   SyncReport,
   TreeEntry,
 } from '../types';
-import { sanitizeApiKey, validateHeaderSafeToken } from './aiKeyConfig';
+import {
+  getPoolEntriesForProfile,
+  resolveEffectiveMultiMode,
+  sanitizeApiKey,
+  validateHeaderSafeToken,
+} from './aiKeyConfig';
 import { normalizeGitHubRepoUrl } from './githubUrl';
 
 function serializeHistoryForApi(
@@ -45,32 +51,17 @@ function serializeHistoryForApi(
   });
 }
 
-function encodeKeyPoolHeader(settings: AISettings): string | null {
-  const enabled = (settings.keyPool || []).filter(
-    (entry) => entry.enabled !== false && sanitizeApiKey(entry.apiKey)
-  );
-  if (enabled.length === 0) return null;
-  const payload = enabled.slice(0, 10).map((entry) => ({
-    id: entry.id,
-    label: entry.label,
-    provider: entry.provider,
-    apiKey: sanitizeApiKey(entry.apiKey),
-    model: entry.model.trim() || undefined,
-    baseUrl: entry.baseUrl.trim() || undefined,
-  }));
-  const json = JSON.stringify(payload);
-  // Safe base64 encoding for UTF-8 labels
-  const bytes = new TextEncoder().encode(json);
-  let binary = '';
-  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
-  return btoa(binary);
-}
-
-function buildAIHeaders(settings: AISettings): Record<string, string> {
+function buildAIHeaders(
+  settings: AISettings,
+  defaultProfile: AITaskProfile = 'simple'
+): Record<string, string> {
+  const effectiveProfile = settings.activeTaskProfile || defaultProfile;
+  const effectiveMode = resolveEffectiveMultiMode(settings, effectiveProfile);
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     'x-ai-provider': settings.provider,
-    'x-ai-multi-mode': settings.multiModelMode === 'synthesize' ? 'synthesize' : 'failover',
+    'x-ai-multi-mode': effectiveMode,
+    'x-ai-task-profile': effectiveProfile,
   };
   if (settings.provider !== 'server_gemini') {
     const keyErr = validateHeaderSafeToken(settings.apiKey, 'کلید API');
@@ -79,10 +70,6 @@ function buildAIHeaders(settings: AISettings): Record<string, string> {
     if (cleanedKey) {
       headers['x-ai-api-key'] = cleanedKey;
     }
-  }
-  const encodedPool = encodeKeyPoolHeader(settings);
-  if (encodedPool) {
-    headers['x-ai-key-pool'] = encodedPool;
   }
   const cleanedGh = sanitizeApiKey(settings.githubToken);
   if (cleanedGh && !validateHeaderSafeToken(cleanedGh, 'توکن گیت‌هاب')) {
@@ -111,12 +98,30 @@ function buildRepoHeaders(settings: AISettings): {
   return { headers, skippedInvalidToken: false };
 }
 
-function buildAIConfigBody(settings: AISettings) {
+function buildAIConfigBody(
+  settings: AISettings,
+  defaultProfile: AITaskProfile = 'simple'
+) {
+  const effectiveProfile = settings.activeTaskProfile || defaultProfile;
+  const effectiveMode = resolveEffectiveMultiMode(settings, effectiveProfile);
+  const keyPool = getPoolEntriesForProfile(settings, effectiveProfile).map((entry) => ({
+    id: entry.id,
+    label: entry.label,
+    provider: entry.provider,
+    apiKey: sanitizeApiKey(entry.apiKey),
+    model: entry.model.trim() || undefined,
+    baseUrl: entry.baseUrl.trim() || undefined,
+    useForSimple: entry.useForSimple !== false,
+    useForCoding: entry.useForCoding !== false,
+  }));
+
   return {
     provider: settings.provider,
     model: settings.model.trim() || undefined,
     baseUrl: settings.baseUrl.trim() || undefined,
-    multiModelMode: settings.multiModelMode === 'synthesize' ? 'synthesize' : 'failover',
+    multiModelMode: effectiveMode,
+    taskProfile: effectiveProfile,
+    keyPool,
   };
 }
 
@@ -175,6 +180,19 @@ export async function fetchHealth(): Promise<{ ok: boolean; hasServerGeminiKey: 
 
 export async function fetchClonedRepos(): Promise<{ repos: RepoSummary[] }> {
   const res = await fetch('/api/repos');
+  return parseResponse(res);
+}
+
+export async function createScratchWorkspaceApi(params: {
+  name: string;
+  template?: 'blank' | 'static-html';
+}): Promise<{ repo: RepoSummary }> {
+  const res = await fetch('/api/repos/scratch', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+    cache: 'no-store',
+  });
   return parseResponse(res);
 }
 
@@ -449,8 +467,12 @@ export function getCommitArchiveDownloadUrl(repoId: string, hash: string): strin
   return `/api/repos/${encodeURIComponent(repoId)}/commit-archive?hash=${encodeURIComponent(hash)}`;
 }
 
-export function getRepoDownloadZipUrl(repoId: string): string {
-  return `/api/repos/${encodeURIComponent(repoId)}/download`;
+export function getRepoDownloadZipUrl(
+  repoId: string,
+  opts?: { flat?: boolean }
+): string {
+  const base = `/api/repos/${encodeURIComponent(repoId)}/download`;
+  return opts?.flat ? `${base}?flat=1` : base;
 }
 
 export interface CodeEditorProposedEdit {
@@ -459,6 +481,19 @@ export interface CodeEditorProposedEdit {
   content: string;
 }
 
+export interface AIAttemptTrace {
+  label: string;
+  ok: boolean;
+  reason?: string;
+}
+
+export type CodeEditorPipelineMode =
+  | 'multi_ai_council'
+  | 'single_ai_refined'
+  | 'single_ai_direct';
+
+export type CodeEditorSpeedMode = 'fast' | 'deep' | 'council';
+
 export async function runCodeEditorApi(params: {
   settings: AISettings;
   projectName: string;
@@ -466,7 +501,11 @@ export async function runCodeEditorApi(params: {
   repoId?: string;
   activeFilePath?: string;
   activeFileContent?: string;
+  activeFolderPath?: string;
+  activeFolderFiles?: string[];
   includeActiveFile?: boolean;
+  deepReview?: boolean;
+  speedMode?: CodeEditorSpeedMode;
   openFiles?: string[];
   roadmap?: ProjectRoadmap;
   ideaItems?: IdeaItem[];
@@ -478,20 +517,30 @@ export async function runCodeEditorApi(params: {
   edits: CodeEditorProposedEdit[];
   referencedFiles: string[];
   modelsUsed?: string[];
+  attempts?: AIAttemptTrace[];
+  pipelineMode?: CodeEditorPipelineMode;
+  draftCount?: number;
 }> {
+  const clientTimeoutMs = params.speedMode === 'fast' ? 75_000 : 135_000;
   const res = await fetchWithTimeout(
     '/api/ai/code-editor',
     {
       method: 'POST',
-      headers: buildAIHeaders(params.settings),
+      headers: buildAIHeaders(params.settings, 'coding'),
       body: JSON.stringify({
-        aiConfig: buildAIConfigBody(params.settings),
+        aiConfig: buildAIConfigBody(params.settings, 'coding'),
         projectName: params.projectName,
         mainGoal: params.mainGoal || '',
         repoId: params.repoId,
         activeFilePath: params.activeFilePath || '',
         activeFileContent: params.activeFileContent || '',
+        activeFolderPath: params.activeFolderPath || '',
+        activeFolderFiles: Array.isArray(params.activeFolderFiles)
+          ? params.activeFolderFiles.slice(0, 60)
+          : [],
         includeActiveFile: params.includeActiveFile !== false,
+        deepReview: params.deepReview !== false,
+        speedMode: params.speedMode,
         openFiles: params.openFiles || [],
         roadmap: params.roadmap || null,
         ideaItems: params.ideaItems || [],
@@ -503,7 +552,7 @@ export async function runCodeEditorApi(params: {
         })),
       }),
     },
-    105_000
+    clientTimeoutMs
   );
   return parseResponse(res);
 }
@@ -536,9 +585,9 @@ export async function generateRoadmapApi(params: {
 }> {
   const res = await fetch('/api/ai/generate-roadmap', {
     method: 'POST',
-    headers: buildAIHeaders(params.settings),
+    headers: buildAIHeaders(params.settings, 'coding'),
     body: JSON.stringify({
-      aiConfig: buildAIConfigBody(params.settings),
+      aiConfig: buildAIConfigBody(params.settings, 'coding'),
       projectName: params.projectName,
       mainGoal: params.mainGoal || '',
       ideas: params.ideas,
@@ -678,6 +727,7 @@ export async function refineIdeaApi(params: {
 export async function reviewProjectApi(params: {
   settings: AISettings;
   projectName: string;
+  mainGoal?: string;
   ideas: string;
   ideaItems?: IdeaItem[];
   roadmap?: ProjectRoadmap;
@@ -691,13 +741,17 @@ export async function reviewProjectApi(params: {
   issues: Array<Partial<IssueItem> & { title: string }>;
   headCommitHash?: string;
   referencedFiles: string[];
+  analysisMode?: 'plan_only' | 'code_and_plan';
+  modelsUsed?: string[];
+  attempts?: AIAttemptTrace[];
 }> {
   const res = await fetch('/api/ai/review-project', {
     method: 'POST',
-    headers: buildAIHeaders(params.settings),
+    headers: buildAIHeaders(params.settings, 'coding'),
     body: JSON.stringify({
-      aiConfig: buildAIConfigBody(params.settings),
+      aiConfig: buildAIConfigBody(params.settings, 'coding'),
       projectName: params.projectName,
+      mainGoal: params.mainGoal || '',
       ideas: params.ideas,
       ideaItems: params.ideaItems || [],
       roadmap: params.roadmap || null,
@@ -736,9 +790,9 @@ export async function runFinalAuditApi(params: {
 }): Promise<{ audit: ProjectAudit }> {
   const res = await fetch('/api/ai/final-audit', {
     method: 'POST',
-    headers: buildAIHeaders(params.settings),
+    headers: buildAIHeaders(params.settings, 'coding'),
     body: JSON.stringify({
-      aiConfig: buildAIConfigBody(params.settings),
+      aiConfig: buildAIConfigBody(params.settings, 'coding'),
       projectName: params.projectName,
       ideas: params.ideas,
       ideaItems: params.ideaItems || [],
@@ -806,9 +860,9 @@ export async function syncAfterPullApi(params: {
 }): Promise<{ report: SyncReport }> {
   const res = await fetch('/api/ai/sync-after-pull', {
     method: 'POST',
-    headers: buildAIHeaders(params.settings),
+    headers: buildAIHeaders(params.settings, 'coding'),
     body: JSON.stringify({
-      aiConfig: buildAIConfigBody(params.settings),
+      aiConfig: buildAIConfigBody(params.settings, 'coding'),
       projectName: params.projectName,
       repoId: params.repoId,
       roadmap: params.roadmap,
@@ -960,9 +1014,9 @@ export async function reviewComponentApi(params: {
 }> {
   const res = await fetch('/api/ai/review-component', {
     method: 'POST',
-    headers: buildAIHeaders(params.settings),
+    headers: buildAIHeaders(params.settings, 'coding'),
     body: JSON.stringify({
-      aiConfig: buildAIConfigBody(params.settings),
+      aiConfig: buildAIConfigBody(params.settings, 'coding'),
       projectName: params.projectName,
       repoId: params.repoId,
       filePath: params.filePath,
@@ -1099,9 +1153,9 @@ export async function analyzeBackendApi(params: {
 }> {
   const res = await fetch('/api/ai/analyze-backend', {
     method: 'POST',
-    headers: buildAIHeaders(params.settings),
+    headers: buildAIHeaders(params.settings, 'coding'),
     body: JSON.stringify({
-      aiConfig: buildAIConfigBody(params.settings),
+      aiConfig: buildAIConfigBody(params.settings, 'coding'),
       projectName: params.projectName,
       ideas: params.ideas,
       ideaItems: params.ideaItems || [],

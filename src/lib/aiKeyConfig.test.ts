@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import {
   applyGuidePreset,
   detectKeyMismatch,
+  getPoolEntriesForProfile,
   hasSavedKeyForCard,
   hasSavedKeyForProvider,
   maskApiKey,
   normalizeAISettings,
+  resolveEffectiveMultiMode,
   sanitizeApiKey,
   switchProviderSettings,
   switchToSettingsCard,
@@ -231,3 +233,35 @@ test('switchToSettingsCard isolates Vercel, Cerebras, and SambaNova slots', () =
   });
   assert.equal(settings.apiKey, 'vck_vercel_key');
 });
+
+test('normalizeAISettings keeps more than 12 API keys without truncating', () => {
+  const keys = Array.from({ length: 18 }, (_, i) => ({
+    id: `k_${i}`,
+    label: `Key ${i + 1}`,
+    provider: 'gemini' as const,
+    apiKey: `AIzaTestKey_${i + 1}`,
+    model: 'gemini-3.5-flash-lite',
+    baseUrl: '',
+    enabled: true,
+    useForSimple: i < 5,
+    useForCoding: i >= 5,
+  }));
+
+  const normalized = normalizeAISettings({
+    provider: 'server_gemini',
+    keyPool: keys,
+    simpleMultiMode: 'failover',
+    codingMultiMode: 'synthesize',
+  });
+
+  assert.equal(normalized.keyPool?.length, 18);
+  const simple = getPoolEntriesForProfile(normalized, 'simple');
+  const coding = getPoolEntriesForProfile(normalized, 'coding');
+  assert.equal(simple.length, 18);
+  assert.equal(simple[0].id, 'k_0');
+  assert.equal(simple[4].id, 'k_4');
+  assert.equal(coding[0].id, 'k_5');
+  assert.equal(resolveEffectiveMultiMode(normalized, 'simple'), 'failover');
+  assert.equal(resolveEffectiveMultiMode(normalized, 'coding'), 'synthesize');
+});
+

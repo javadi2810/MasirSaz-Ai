@@ -7,11 +7,18 @@ import { normalizeGitHubRepoUrl } from '@/lib/githubUrl';
 interface NewProjectModalProps {
   open: boolean;
   onClose: () => void;
-  onCreate: (name: string, repoUrl: string, ideas: string, mainGoal?: string) => void;
+  onCreate: (
+    name: string,
+    repoUrl: string,
+    ideas: string,
+    mainGoal?: string,
+    scratchTemplate?: 'blank' | 'static-html'
+  ) => void;
 }
 
 export function NewProjectModal({ open, onClose, onCreate }: NewProjectModalProps) {
   const [mode, setMode] = useState<'blank' | 'github'>('blank');
+  const [scratchTemplate, setScratchTemplate] = useState<'blank' | 'static-html'>('static-html');
   const [name, setName] = useState('');
   const [repoUrl, setRepoUrl] = useState('');
   const [mainGoal, setMainGoal] = useState('');
@@ -23,12 +30,19 @@ export function NewProjectModal({ open, onClose, onCreate }: NewProjectModalProp
     e.preventDefault();
     if (!name.trim()) return;
     const normalizedUrl = mode === 'github' ? normalizeGitHubRepoUrl(repoUrl) : '';
-    onCreate(name.trim(), normalizedUrl, ideas.trim(), mainGoal.trim());
+    onCreate(
+      name.trim(),
+      normalizedUrl,
+      ideas.trim(),
+      mainGoal.trim(),
+      mode === 'blank' ? scratchTemplate : undefined
+    );
     setName('');
     setRepoUrl('');
     setMainGoal('');
     setIdeas('');
     setMode('blank');
+    setScratchTemplate('static-html');
     onClose();
   };
 
@@ -91,6 +105,38 @@ export function NewProjectModal({ open, onClose, onCreate }: NewProjectModalProp
               className="w-full rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-[#09090b] px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#00d294]"
             />
           </div>
+
+          {mode === 'blank' && (
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                فایل‌های اولیه فضای کاری محلی
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setScratchTemplate('static-html')}
+                  className={`rounded-lg border px-3 py-2 text-right text-[11px] cursor-pointer transition-colors ${
+                    scratchTemplate === 'static-html'
+                      ? 'border-emerald-500 dark:border-[#00d294] bg-emerald-50 dark:bg-[#00d294]/10 text-emerald-800 dark:text-[#00d294] font-semibold'
+                      : 'border-slate-200 dark:border-white/[0.1] text-slate-600 dark:text-zinc-400'
+                  }`}
+                >
+                  قالب آماده وب (HTML/CSS/JS)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScratchTemplate('blank')}
+                  className={`rounded-lg border px-3 py-2 text-right text-[11px] cursor-pointer transition-colors ${
+                    scratchTemplate === 'blank'
+                      ? 'border-emerald-500 dark:border-[#00d294] bg-emerald-50 dark:bg-[#00d294]/10 text-emerald-800 dark:text-[#00d294] font-semibold'
+                      : 'border-slate-200 dark:border-white/[0.1] text-slate-600 dark:text-zinc-400'
+                  }`}
+                >
+                  فایل کاملاً خالی از صفر
+                </button>
+              </div>
+            </div>
+          )}
 
           {mode === 'github' && (
             <div className="space-y-1">

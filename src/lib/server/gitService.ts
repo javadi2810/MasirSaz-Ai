@@ -11,6 +11,7 @@ import {
   fetchGitHubRemoteHeadSha,
   type StoredCommitEntry,
 } from './githubArchive';
+import { isSensitiveRepoFile } from './fileTypes';
 
 const execFileAsync = promisify(execFile);
 
@@ -63,7 +64,8 @@ interface StoredRepoMeta {
   owner: string;
   repo: string;
   lastSyncedAt?: string;
-  mode?: 'git' | 'github_api';
+  mode?: 'git' | 'github_api' | 'local_scratch';
+  isLocalScratch?: boolean;
   branch?: string;
   headSha?: string;
   commits?: StoredCommitEntry[];
@@ -147,6 +149,7 @@ export interface RepoSummary {
   lastCommit: string;
   commits: Array<{ hash: string; date: string; message: string }>;
   latestCommitFiles?: CommitChangedFile[];
+  isLocalScratch?: boolean;
 }
 
 export interface TreeEntry {
@@ -207,7 +210,7 @@ export function resolveSafeFileInRepo(repoId: string, relPath: string): {
     throw new Error('مسیر فایل نامعتبر است.');
   }
   const parts = cleaned.split('/');
-  if (parts.some((p) => p === '..' || p === '.git')) {
+  if (parts.some((p) => p === '..' || p.toLowerCase() === '.git')) {
     throw new Error('دسترسی به این مسیر مجاز نیست.');
   }
   const filePath = path.resolve(repoDir, cleaned);
@@ -666,6 +669,9 @@ export async function pullExistingRepoDetailed(
     if (!meta) {
       throw new Error('این ریپازیتوری روی سرور یافت نشد. لطفاً دوباره کلون کنید.');
     }
+    if (meta.mode === 'local_scratch' || meta.isLocalScratch) {
+      throw new Error('این پروژه به‌صورت محلی ساخته شده و هنوز به گیت‌هاب متصل نیست.');
+    }
 
     // Validate stored URL before calling pull
     const parsed = parseAndValidateGitHubUrl(meta.url);
@@ -740,6 +746,17 @@ export async function checkRepoRemoteUpdates(
   const meta = await readStoredRepoMeta(repoDir);
   if (!meta) {
     throw new Error('این ریپازیتوری روی سرور یافت نشد. لطفاً دوباره کلون کنید.');
+  }
+  if (meta.mode === 'local_scratch' || meta.isLocalScratch) {
+    return {
+      repoId: meta.id,
+      url: '',
+      branch: 'local',
+      localHash: '',
+      remoteHash: null,
+      hasUpdates: false,
+      checkedAt: new Date().toISOString(),
+    };
   }
   const parsed = parseAndValidateGitHubUrl(meta.url);
   const hasGitDir = await hasGitDirectory(repoDir);
@@ -901,14 +918,26 @@ export async function readRepoFile(
   relPath: string,
   maxBytes = 90_000
 ): Promise<{ path: string; content: string; truncated: boolean; size: number }> {
-  const { filePath, normalizedRel } = resolveSafeFileInRepo(repoId, relPath);
-  const st = await fs.stat(/*turbopackIgnore: true*/ filePath);
+  const { repoDir, filePath, normalizedRel } = resolveSafeFileInRepo(repoId, relPath);
+  if (isSensitiveRepoFile(normalizedRel)) {
+    throw new Error('دسترسی به این فایل حساس مجاز نیست.');
+  }
+  const realRepo = await fs.realpath(/*turbopackIgnore: true*/ repoDir);
+  const realFile = await fs.realpath(/*turbopackIgnore: true*/ filePath);
+  if (!realFile.startsWith(realRepo + path.sep)) {
+    throw new Error('مسیر فایل خارج از محدوده مخزن است.');
+  }
+  const realRel = path.relative(realRepo, realFile).replace(/\\/g, '/');
+  if (isSensitiveRepoFile(realRel)) {
+    throw new Error('دسترسی به این فایل حساس مجاز نیست.');
+  }
+  const st = await fs.stat(/*turbopackIgnore: true*/ realFile);
   if (!st.isFile()) {
     throw new Error('مسیر انتخاب‌شده یک فایل نیست.');
   }
 
   const readLen = Math.min(st.size, maxBytes);
-  const handle = await fs.open(/*turbopackIgnore: true*/ filePath, 'r');
+  const handle = await fs.open(/*turbopackIgnore: true*/ realFile, 'r');
   try {
     const buffer = Buffer.alloc(readLen);
     await handle.read(buffer, 0, readLen, 0);
@@ -1055,9 +1084,15 @@ async function buildRepoSummary(
     branch,
     lastSyncedAt: fallbackSyncedAt || new Date().toISOString(),
     fileCount,
-    lastCommit: commits[0] ? `${commits[0].hash} — ${commits[0].message}` : 'بدون کامیت',
+    lastCommit:
+      meta?.mode === 'local_scratch' || meta?.isLocalScratch
+        ? 'فضای کاری محلی (شروع از صفر)'
+        : commits[0]
+        ? `${commits[0].hash} — ${commits[0].message}`
+        : 'بدون کامیت',
     commits,
     latestCommitFiles: latestCommitFiles.slice(0, 120),
+    isLocalScratch: Boolean(meta?.mode === 'local_scratch' || meta?.isLocalScratch),
   };
 }
 
@@ -1767,3 +1802,165 @@ export async function buildCompactRepoContext(
     },
   };
 }
+
+function escapeHtmlBasic(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+export async function createLocalScratchWorkspace(params: {
+  name: string;
+  template?: 'blank' | 'static-html';
+}): Promise<RepoSummary> {
+  const rawName = String(params.name || 'my-site').trim().slice(0, 80);
+  const slug =
+    rawName
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 40) || 'site';
+  const suffix = crypto.randomBytes(4).toString('hex');
+  const id = `local_${slug}_${suffix}`.replace(/[^a-z0-9_-]/g, '_');
+
+  await ensureWritableReposBaseDir();
+  const repoDir = resolveSafeRepoDir(id);
+  await fs.mkdir(repoDir, { recursive: true });
+
+  const template = params.template === 'static-html' ? 'static-html' : 'blank';
+  const safeTitle = escapeHtmlBasic(rawName);
+
+  if (template === 'static-html') {
+    await fs.writeFile(
+      path.join(repoDir, 'index.html'),
+      `<!doctype html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>${safeTitle}</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main class="container">
+      <h1>${safeTitle}</h1>
+      <p>پروژه محلی آماده است. می‌توانید از همین‌جا کد را ویرایش کنید یا از هوش مصنوعی بخواهید صفحات و قابلیت‌ها را پیاده‌سازی کند.</p>
+      <button id="demo-btn" type="button">تست تعامل</button>
+      <p id="status" class="status"></p>
+    </main>
+    <script src="app.js"></script>
+  </body>
+</html>
+`,
+      'utf-8'
+    );
+    await fs.writeFile(
+      path.join(repoDir, 'styles.css'),
+      `:root {
+  color-scheme: dark;
+  --bg: #0f172a;
+  --card: #1e293b;
+  --text: #f1f5f9;
+  --muted: #94a3b8;
+  --accent: #00d294;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  font-family: Vazirmatn, system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.container {
+  max-width: 560px;
+  width: 100%;
+  padding: 28px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--card);
+}
+
+h1 {
+  margin: 0 0 12px;
+  font-size: 24px;
+}
+
+p {
+  margin: 0 0 18px;
+  line-height: 1.8;
+  color: var(--muted);
+}
+
+button {
+  border: 0;
+  border-radius: 10px;
+  padding: 10px 18px;
+  font: inherit;
+  font-weight: 700;
+  background: var(--accent);
+  color: #09090b;
+  cursor: pointer;
+}
+
+.status {
+  margin-top: 14px;
+  margin-bottom: 0;
+  color: var(--accent);
+  font-size: 14px;
+}
+`,
+      'utf-8'
+    );
+    await fs.writeFile(
+      path.join(repoDir, 'app.js'),
+      `const btn = document.getElementById('demo-btn');
+const status = document.getElementById('status');
+
+let clicks = 0;
+if (btn && status) {
+  btn.addEventListener('click', () => {
+    clicks += 1;
+    status.textContent = \`تعداد کلیک‌ها: \${clicks} — اسکریپت با موفقیت اجرا شد.\`;
+  });
+}
+`,
+      'utf-8'
+    );
+  } else {
+    // Blank scratch workspace: single empty index.html ready to write or let AI build from scratch
+    await fs.writeFile(path.join(repoDir, 'index.html'), '', 'utf-8');
+  }
+
+  const now = new Date().toISOString();
+  const meta: StoredRepoMeta = {
+    id,
+    url: '',
+    owner: 'local',
+    repo: slug,
+    branch: 'local',
+    mode: 'local_scratch',
+    isLocalScratch: true,
+    lastSyncedAt: now,
+    commits: [],
+    latestCommitFiles: [],
+  };
+  await fs.writeFile(
+    path.join(repoDir, '.masirsaz-meta.json'),
+    JSON.stringify(meta, null, 2),
+    'utf-8'
+  );
+
+  return buildRepoSummary(id, '', 'local', slug, now);
+}
+

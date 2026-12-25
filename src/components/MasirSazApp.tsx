@@ -50,6 +50,7 @@ import type {
 import {
   checkRepoUpdatesApi,
   cloneRepoApi,
+  createScratchWorkspaceApi,
   fetchClonedRepos,
   fetchHealth,
   generateRoadmapApi,
@@ -97,6 +98,7 @@ import { PWAInstallButton } from '@/components/PWAInstallButton';
 import { AuthModal } from '@/components/AuthModal';
 import { AICodeEditorWorkspace } from '@/components/editor/AICodeEditorWorkspace';
 import { PullRiskModal } from '@/components/repo/PullRiskModal';
+import { AIModeProvider } from '@/components/settings/AIModeContext';
 import { logoutAccountApi, saveUserProjectsApi } from '@/lib/authApi';
 
 const NAV_ITEMS: Array<{
@@ -729,7 +731,7 @@ export function MasirSazApp() {
 
   const handleReviewCompleted = (
     targetProjectId: string,
-    repoId: string,
+    repoId: string | undefined,
     critique: ProjectCritique,
     issues: IssueItem[],
     commitHash?: string
@@ -742,7 +744,7 @@ export function MasirSazApp() {
       prev.map((p) => {
         if (p.id !== targetProjectId) return p;
         // Ignore stale response if user switched repository while review was running
-        if (p.repoId && p.repoId !== repoId) return p;
+        if (repoId && p.repoId && p.repoId !== repoId) return p;
         return {
           ...p,
           review: {
@@ -752,13 +754,13 @@ export function MasirSazApp() {
             audit: p.review?.audit || null,
             lastCheckedCommit: commitHash || p.review?.lastCheckedCommit,
             lastReviewedCommit: commitHash || p.review?.lastReviewedCommit,
-            lastReviewedRepoId: repoId,
+            lastReviewedRepoId: repoId || p.review?.lastReviewedRepoId,
           },
           updatedAt: new Date().toISOString(),
         };
       })
     );
-    showToast('نقد و بررسی پروژه با آخرین کلون همگام شد.');
+    showToast(repoId ? 'نقد و بررسی کامل پروژه انجام شد.' : 'نقد هدف، ایده‌ها و نقشه راه انجام شد.');
   };
 
   const runProjectReview = async (
@@ -766,18 +768,20 @@ export function MasirSazApp() {
     opts: { silent?: boolean } = {}
   ) => {
     const repoId = targetProject.repoId;
-    if (!repoId) return;
-    const inFlightKey = `${targetProject.id}:${repoId}`;
+    const inFlightKey = `${targetProject.id}:${repoId || 'plan'}`;
     if (reviewInFlightSetRef.current.has(inFlightKey)) return;
 
     const latestCommit = targetProject.repoMeta?.commits?.[0]?.hash || '';
-    autoReviewAttemptSetRef.current.add(`${targetProject.id}:${repoId}:${latestCommit}`);
+    if (repoId) {
+      autoReviewAttemptSetRef.current.add(`${targetProject.id}:${repoId}:${latestCommit}`);
+    }
     reviewInFlightSetRef.current.add(inFlightKey);
     setReviewLoadingIds((prev) => ({ ...prev, [targetProject.id]: true }));
     setReviewErrorsById((prev) => ({ ...prev, [targetProject.id]: '' }));
 
     try {
       const sameRepo =
+        !repoId ||
         !targetProject.review?.lastReviewedRepoId ||
         targetProject.review.lastReviewedRepoId === repoId;
       const existingIssues = sameRepo ? targetProject.review?.issues || [] : [];
@@ -785,6 +789,7 @@ export function MasirSazApp() {
       const res = await reviewProjectApi({
         settings: aiSettingsRef.current,
         projectName: targetProject.name,
+        mainGoal: targetProject.mainGoal || '',
         ideas: targetProject.ideas,
         ideaItems: targetProject.ideaItems || [],
         roadmap: targetProject.roadmap,
@@ -828,9 +833,11 @@ export function MasirSazApp() {
       });
 
       const resolvedCommitHash = res.headCommitHash || latestCommit || undefined;
-      autoReviewAttemptSetRef.current.add(
-        `${targetProject.id}:${repoId}:${resolvedCommitHash || latestCommit}`
-      );
+      if (repoId) {
+        autoReviewAttemptSetRef.current.add(
+          `${targetProject.id}:${repoId}:${resolvedCommitHash || latestCommit}`
+        );
+      }
       handleReviewCompleted(
         targetProject.id,
         repoId,
@@ -1489,7 +1496,8 @@ export function MasirSazApp() {
     name: string,
     repoUrl: string,
     ideas: string,
-    mainGoal?: string
+    mainGoal?: string,
+    scratchTemplate?: 'blank' | 'static-html'
   ) => {
     const now = new Date().toISOString();
     const next: ProjectData = {
@@ -1522,10 +1530,44 @@ export function MasirSazApp() {
     if (repoUrl) {
       setPendingAutoClone({ projectId: next.id, url: repoUrl });
       setActiveTab('repo');
+    } else if (scratchTemplate) {
+      setActiveTab('roadmap');
+      void createScratchWorkspaceApi({ name, template: scratchTemplate })
+        .then(({ repo }) => {
+          setProjects((prev) =>
+            prev.map((p) =>
+              p.id === next.id
+                ? { ...p, repoId: repo.id, repoMeta: repo, updatedAt: new Date().toISOString() }
+                : p
+            )
+          );
+          showToast(`فضای کاری محلی «${name}» ساخته شد.`);
+        })
+        .catch((err) => {
+          showToast(err instanceof Error ? err.message : 'خطا در ساخت فضای کاری محلی.', 'err');
+        });
     } else {
       setActiveTab('roadmap');
     }
     showToast(`پروژه «${name}» ساخته شد.`);
+  };
+
+  const handleAttachLocalWorkspace = async (template: 'blank' | 'static-html') => {
+    const target = activeProject;
+    if (!target) return;
+    const { repo } = await createScratchWorkspaceApi({ name: target.name, template });
+    setProjects((prev) =>
+      prev.map((p) =>
+        p.id === target.id
+          ? { ...p, repoId: repo.id, repoMeta: repo, updatedAt: new Date().toISOString() }
+          : p
+      )
+    );
+    showToast(
+      template === 'static-html'
+        ? 'پروژه محلی با فایل‌های اولیه ساخته شد.'
+        : 'فضای کاری خالی ساخته شد — می‌توانید فایل جدید ایجاد کنید.'
+    );
   };
 
   const handleDeleteProject = (id: string) => {
@@ -1605,8 +1647,10 @@ export function MasirSazApp() {
     const samePendingUrl =
       Boolean(originProject.repoUrl) &&
       originProject.repoUrl.toLowerCase() === url.toLowerCase();
+    const isUpgradingScratch =
+      Boolean(originProject.repoMeta?.isLocalScratch) && Boolean(options?.allowAttachToOrigin);
     const shouldCreateSeparateProject =
-      Boolean(originProject.repoId && originProject.repoId !== repo.id) ||
+      (!isUpgradingScratch && Boolean(originProject.repoId && originProject.repoId !== repo.id)) ||
       (!originProject.repoId && !options?.allowAttachToOrigin && !samePendingUrl);
 
     if (shouldCreateSeparateProject) {
@@ -1672,7 +1716,12 @@ export function MasirSazApp() {
     );
     markSynced();
 
-    if (needsFreshReview) {
+    if (isUpgradingScratch) {
+      showToast(
+        `«${prevProject.name}» به مخزن گیت‌هاب متصل شد؛ همه هدف‌ها، ایده‌ها و نقشه راه حفظ شدند.`
+      );
+      void runProjectReview(updatedSnapshot, { silent: true });
+    } else if (needsFreshReview) {
       showToast('در حال همگام‌سازی نقد و بررسی با آخرین کلون...');
       void runProjectReview(updatedSnapshot, { silent: true });
     }
@@ -2279,6 +2328,7 @@ export function MasirSazApp() {
   );
 
   return (
+    <AIModeProvider settings={aiSettings} onChangeSettings={handleChangeAISettings}>
     <div className="min-h-[100dvh] flex bg-zinc-50 dark:bg-[#09090b] text-zinc-950 dark:text-[#f4f4f5] overflow-x-clip">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:block w-[300px] shrink-0 h-[100dvh] sticky top-0">
@@ -2961,6 +3011,13 @@ export function MasirSazApp() {
           onToggleIssueResolved={handleToggleIssueResolved}
           onSyncAfterPull={() => void handleSyncAfterPull(activeProject)}
           onRunReview={() => void runProjectReview(activeProject)}
+          onAttachLocalWorkspace={handleAttachLocalWorkspace}
+          onAttachGitHubRepo={(repo, url) => {
+            handleRepoSynced(repo, url, activeProject.id, { allowAttachToOrigin: true });
+          }}
+          onChangeSettings={(next) => {
+            setAISettings(next);
+          }}
           onNotify={showToast}
           pendingPrompt={pendingEditorPrompt}
           onPendingPromptConsumed={() => setPendingEditorPrompt(null)}
@@ -3460,5 +3517,6 @@ export function MasirSazApp() {
         </div>
       )}
     </div>
+    </AIModeProvider>
   );
 }

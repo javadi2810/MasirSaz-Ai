@@ -1,4 +1,4 @@
-import type { AIProvider, AISettings, CustomPresetSlot, ProviderKeyConfig } from '../types';
+import type { AIKeyEntry, AIProvider, AISettings, AITaskProfile, CustomPresetSlot, MultiModelMode, ProviderKeyConfig } from '../types';
 
 export type PersonalAIProvider = Exclude<AIProvider, 'server_gemini'>;
 export type SettingsCardId =
@@ -392,13 +392,12 @@ export function normalizeAISettings(raw: Partial<AISettings> | null | undefined)
     activeConfig = providerConfigs[provider] || emptyProviderConfig();
   }
 
-  const keyPool = Array.isArray(raw?.keyPool)
+  const keyPool: AIKeyEntry[] = Array.isArray(raw?.keyPool)
     ? raw.keyPool
         .filter((e): e is NonNullable<AISettings['keyPool']>[number] => Boolean(e && typeof e === 'object'))
-        .slice(0, 12)
         .map((e, idx) => ({
           id: String(e.id || `key_${idx + 1}`),
-          label: String(e.label || `کلید ${idx + 1}`).slice(0, 60),
+          label: String(e.label || `کلید ${idx + 1}`).slice(0, 80),
           provider: (e.provider === 'gemini' ||
           e.provider === 'openai' ||
           e.provider === 'anthropic' ||
@@ -406,13 +405,26 @@ export function normalizeAISettings(raw: Partial<AISettings> | null | undefined)
             ? e.provider
             : 'gemini') as Exclude<AIProvider, 'server_gemini'>,
           apiKey: String(e.apiKey || ''),
-          model: String(e.model || '').slice(0, 100),
-          baseUrl: String(e.baseUrl || '').slice(0, 200),
+          model: String(e.model || '').slice(0, 120),
+          baseUrl: String(e.baseUrl || '').slice(0, 240),
           enabled: e.enabled !== false,
+          useForSimple: e.useForSimple !== false,
+          useForCoding: e.useForCoding !== false,
         }))
     : [];
 
-  const multiModelMode = raw?.multiModelMode === 'synthesize' ? 'synthesize' : 'failover';
+  const multiModelMode: MultiModelMode = raw?.multiModelMode === 'synthesize' ? 'synthesize' : 'failover';
+  const simpleMultiMode: MultiModelMode = raw?.simpleMultiMode === 'synthesize' ? 'synthesize' : 'failover';
+  const codingMultiMode: MultiModelMode =
+    raw?.codingMultiMode === 'synthesize'
+      ? 'synthesize'
+      : raw?.codingMultiMode === 'failover'
+      ? 'failover'
+      : multiModelMode;
+  const activeTaskProfile: AITaskProfile | undefined =
+    raw?.activeTaskProfile === 'simple' || raw?.activeTaskProfile === 'coding'
+      ? raw.activeTaskProfile
+      : undefined;
 
   return {
     provider,
@@ -437,7 +449,46 @@ export function normalizeAISettings(raw: Partial<AISettings> | null | undefined)
     customPresetConfigs,
     keyPool,
     multiModelMode,
+    activeTaskProfile,
+    simpleMultiMode,
+    codingMultiMode,
   };
+}
+
+/**
+ * Returns enabled pool keys ordered for the requested task profile.
+ * - For 'simple': puts simple-checked keys first, followed by remaining enabled keys as failover backups.
+ * - For 'coding': returns all coding-checked keys in exact user priority order (falls back to all enabled if none explicitly checked).
+ */
+export function getPoolEntriesForProfile(
+  settings: AISettings,
+  profile: AITaskProfile
+): AIKeyEntry[] {
+  const enabled = (settings.keyPool || []).filter(
+    (entry) => entry.enabled !== false && sanitizeApiKey(entry.apiKey)
+  );
+  if (enabled.length === 0) return [];
+
+  if (profile === 'coding') {
+    const checked = enabled.filter((e) => e.useForCoding !== false);
+    return checked.length > 0 ? checked : enabled;
+  }
+
+  const simpleChecked = enabled.filter((e) => e.useForSimple !== false);
+  const backups = enabled.filter((e) => e.useForSimple === false);
+  return [...simpleChecked, ...backups];
+}
+
+export function resolveEffectiveMultiMode(
+  settings: AISettings,
+  profile: AITaskProfile
+): MultiModelMode {
+  if (profile === 'simple') {
+    return settings.simpleMultiMode === 'synthesize' ? 'synthesize' : 'failover';
+  }
+  if (settings.codingMultiMode === 'synthesize') return 'synthesize';
+  if (settings.codingMultiMode === 'failover') return 'failover';
+  return settings.multiModelMode === 'synthesize' ? 'synthesize' : 'failover';
 }
 
 /**

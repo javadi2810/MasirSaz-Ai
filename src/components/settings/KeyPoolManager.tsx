@@ -1,8 +1,10 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Activity,
+  ArrowDown,
+  ArrowUp,
   BookOpen,
   CheckCircle2,
   ChevronDown,
@@ -11,6 +13,7 @@ import {
   Layers,
   Loader2,
   Plus,
+  Search,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -159,16 +162,26 @@ export function KeyPoolManager({
   onOpenProviderGuide,
 }: KeyPoolManagerProps) {
   const pool = settings.keyPool || [];
-  const mode: MultiModelMode = settings.multiModelMode === 'synthesize' ? 'synthesize' : 'failover';
+  const codingMode: MultiModelMode =
+    settings.codingMultiMode === 'synthesize'
+      ? 'synthesize'
+      : settings.codingMultiMode === 'failover'
+      ? 'failover'
+      : settings.multiModelMode === 'synthesize'
+      ? 'synthesize'
+      : 'failover';
 
   const [label, setLabel] = useState('');
   const [optionId, setOptionId] = useState<PoolOptionId>('gemini');
   const [apiKey, setApiKey] = useState('');
   const [model, setModel] = useState('');
   const [baseUrl, setBaseUrl] = useState('');
+  const [newUseForSimple, setNewUseForSimple] = useState(true);
+  const [newUseForCoding, setNewUseForCoding] = useState(true);
   const [showNewKey, setShowNewKey] = useState(false);
   const [showGuide, setShowGuide] = useState(pool.length === 0);
   const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
+  const [filterText, setFilterText] = useState('');
   const [testingId, setTestingId] = useState<string | null>(null);
   const [testingAll, setTestingAll] = useState(false);
   const [testStatuses, setTestStatuses] = useState<Record<string, { ok: boolean; text: string }>>({});
@@ -176,8 +189,13 @@ export function KeyPoolManager({
 
   const selectedMeta = POOL_PROVIDERS.find((p) => p.id === optionId) || POOL_PROVIDERS[0];
 
-  const handleModeChange = (nextMode: MultiModelMode) => {
-    onChangeSettings({ ...settings, multiModelMode: nextMode });
+  const handleCodingModeChange = (nextMode: MultiModelMode) => {
+    onChangeSettings({
+      ...settings,
+      multiModelMode: nextMode,
+      codingMultiMode: nextMode,
+      simpleMultiMode: 'failover',
+    });
   };
 
   const handleKeyInput = (raw: string) => {
@@ -229,10 +247,6 @@ export function KeyPoolManager({
         return;
       }
     }
-    if (pool.length >= 12) {
-      setError('حداکثر ۱۲ کلید همزمان قابل ذخیره است.');
-      return;
-    }
 
     const entry: AIKeyEntry = {
       id: makeId('key'),
@@ -242,6 +256,8 @@ export function KeyPoolManager({
       model: model.trim() || effectiveMeta.defaultModel,
       baseUrl: cleanedBase,
       enabled: true,
+      useForSimple: newUseForSimple,
+      useForCoding: newUseForCoding,
     };
 
     onChangeSettings({
@@ -329,11 +345,25 @@ export function KeyPoolManager({
     }
   };
 
-  const handleToggleEnabled = (id: string) => {
+  const handleToggleField = (id: string, field: 'enabled' | 'useForSimple' | 'useForCoding') => {
     onChangeSettings({
       ...settings,
-      keyPool: pool.map((k) => (k.id === id ? { ...k, enabled: !k.enabled } : k)),
+      keyPool: pool.map((k) => {
+        if (k.id !== id) return k;
+        const curr = field === 'enabled' ? k.enabled !== false : k[field] !== false;
+        return { ...k, [field]: !curr };
+      }),
     });
+  };
+
+  const handleMove = (id: string, delta: -1 | 1) => {
+    const idx = pool.findIndex((k) => k.id === id);
+    const targetIdx = idx + delta;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= pool.length) return;
+    const next = [...pool];
+    const [item] = next.splice(idx, 1);
+    next.splice(targetIdx, 0, item);
+    onChangeSettings({ ...settings, keyPool: next });
   };
 
   const handleDelete = (id: string) => {
@@ -343,7 +373,26 @@ export function KeyPoolManager({
     });
   };
 
-  const activeCount = pool.filter((k) => k.enabled !== false && sanitizeApiKey(k.apiKey)).length;
+  const counts = useMemo(() => {
+    const active = pool.filter((k) => k.enabled !== false && sanitizeApiKey(k.apiKey));
+    return {
+      total: pool.length,
+      active: active.length,
+      simple: active.filter((k) => k.useForSimple !== false).length,
+      coding: active.filter((k) => k.useForCoding !== false).length,
+    };
+  }, [pool]);
+
+  const filteredPool = useMemo(() => {
+    const q = filterText.trim().toLowerCase();
+    if (!q) return pool;
+    return pool.filter(
+      (k) =>
+        k.label.toLowerCase().includes(q) ||
+        k.model.toLowerCase().includes(q) ||
+        getPoolBadgeLabel(k).toLowerCase().includes(q)
+    );
+  }, [pool, filterText]);
 
   return (
     <section className="rounded-xl border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#18181b] p-3.5 sm:p-5 space-y-4">
@@ -352,11 +401,11 @@ export function KeyPoolManager({
           <div className="flex items-center gap-2">
             <Layers className="w-4 h-4 text-emerald-600 dark:text-[#00d294] shrink-0" />
             <h2 className="text-[13px] sm:text-sm font-semibold text-slate-900 dark:text-slate-100">
-              استخر چندکلیدی و اجرای همزمان چند هوش مصنوعی
+              استخر نامحدود کلیدها و اولویت‌بندی چند هوش مصنوعی
             </h2>
           </div>
           <p className="text-[11.5px] sm:text-xs text-slate-500 dark:text-slate-400 leading-5">
-            چند کلید API اضافه کن تا کل سایت (نقشه راه، ایده‌ها، مشاور هدف و چت) بدون خطا و با کیفیت بالاتر کار کند.
+            هر تعداد کلید API اضافه کن و ترتیب اولویت (۱، ۲، ۳...) را مشخص کن؛ کلیدهای کند یا خطادار موقتاً به‌صورت خودکار رد می‌شوند تا پاسخ‌ها همیشه سریع و یکدست بمانند.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-center shrink-0">
@@ -366,15 +415,12 @@ export function KeyPoolManager({
             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-zinc-200 dark:border-white/[0.1] bg-zinc-50 dark:bg-[#09090b] hover:border-[#00d294]/40 text-[11px] font-medium text-zinc-700 dark:text-zinc-200 cursor-pointer whitespace-nowrap"
           >
             <BookOpen className="w-3.5 h-3.5 text-emerald-600 dark:text-[#00d294] shrink-0" />
-            <span>آموزش چند کلید</span>
+            <span>راهنمای چند کلید</span>
             <ChevronDown
               className={`w-3.5 h-3.5 transition-transform shrink-0 ${showGuide ? 'rotate-180' : ''}`}
             />
           </button>
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-[#00d294]/10 border border-emerald-500/25 text-[11px] font-semibold text-emerald-700 dark:text-[#00d294] tabular-nums shrink-0">
-            {activeCount} کلید فعال
-          </span>
-          {activeCount >= 2 && (
+          {counts.active >= 2 && (
             <button
               type="button"
               disabled={testingAll || Boolean(testingId)}
@@ -392,37 +438,60 @@ export function KeyPoolManager({
         </div>
       </div>
 
+      {/* Summary counters (tabular-nums, flat divider layout) */}
+      <div className="grid grid-cols-3 divide-x divide-x-reverse divide-slate-200 dark:divide-white/[0.08] rounded-xl border border-slate-200 dark:border-white/[0.08] bg-slate-50/50 dark:bg-[#09090b]/45 text-center">
+        <div className="py-2 px-2">
+          <div className="text-[10.5px] text-slate-500 dark:text-slate-400">کل کلیدهای فعال</div>
+          <div className="text-sm font-bold font-mono tabular-nums text-slate-900 dark:text-zinc-100">
+            {counts.active}
+            <span className="text-[11px] font-normal text-slate-400"> / {counts.total}</span>
+          </div>
+        </div>
+        <div className="py-2 px-2">
+          <div className="text-[10.5px] text-slate-500 dark:text-slate-400">انتخاب‌شده برای ساده</div>
+          <div className="text-sm font-bold font-mono tabular-nums text-sky-600 dark:text-sky-400">
+            {counts.simple}
+          </div>
+        </div>
+        <div className="py-2 px-2">
+          <div className="text-[10.5px] text-slate-500 dark:text-slate-400">تیک‌خورده کدنویسی/حساس</div>
+          <div className="text-sm font-bold font-mono tabular-nums text-emerald-700 dark:text-[#00d294]">
+            {counts.coding}
+          </div>
+        </div>
+      </div>
+
       {showGuide && <MultiKeyGuideCard onOpenProviderGuide={onOpenProviderGuide} />}
 
-      {/* Execution mode toggle */}
+      {/* Routing behavior */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
         <button
           type="button"
-          onClick={() => handleModeChange('failover')}
+          onClick={() => handleCodingModeChange('failover')}
           className={`rounded-xl border p-3 text-right transition-colors cursor-pointer space-y-1 ${
-            mode === 'failover'
+            codingMode === 'failover'
               ? 'border-emerald-500 dark:border-[#00d294]/50 bg-emerald-50/70 dark:bg-[#00d294]/10'
               : 'border-slate-200 dark:border-white/[0.08] bg-slate-50/40 dark:bg-[#09090b]/40 hover:bg-slate-100/70 dark:hover:bg-white/[0.04]'
           }`}
         >
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-              پشتیبان خودکار (Failover)
+              اولویت‌بندی با جایگزینی خودکار
             </span>
-            {mode === 'failover' && (
+            {codingMode === 'failover' && (
               <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-[#00d294] shrink-0" />
             )}
           </div>
           <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-5">
-            کم‌مصرف در توکن؛ اگر یک کلید خطا داد یا محدود شد، خودکار به کلید بعدی می‌رود.
+            در گفتگوی ساده از یک کلید شروع می‌کند؛ در کدنویسی و کارهای حساس، کلیدهای تیک‌خورده را به ترتیب اولویت اجرا و در صورت محدودیت، فوری جایگزین می‌کند.
           </p>
         </button>
 
         <button
           type="button"
-          onClick={() => handleModeChange('synthesize')}
+          onClick={() => handleCodingModeChange('synthesize')}
           className={`rounded-xl border p-3 text-right transition-colors cursor-pointer space-y-1 ${
-            mode === 'synthesize'
+            codingMode === 'synthesize'
               ? 'border-emerald-500 dark:border-[#00d294]/50 bg-emerald-50/70 dark:bg-[#00d294]/10'
               : 'border-slate-200 dark:border-white/[0.08] bg-slate-50/40 dark:bg-[#09090b]/40 hover:bg-slate-100/70 dark:hover:bg-white/[0.04]'
           }`}
@@ -430,25 +499,42 @@ export function KeyPoolManager({
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100">
               <Sparkles className="w-3.5 h-3.5 text-emerald-600 dark:text-[#00d294]" />
-              <span>مشاوره ترکیبی همزمان (چند مدل)</span>
+              <span>همکاری همزمان چند AI برای کدنویسی و تحلیل‌های حساس</span>
             </span>
-            {mode === 'synthesize' && (
+            {codingMode === 'synthesize' && (
               <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-[#00d294] shrink-0" />
             )}
           </div>
           <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-5">
-            در ساخت نقشه راه، هدف و ایده‌ها، همزمان از ۲–۳ کلید نظر می‌گیرد و بهترین خروجی ترکیبی را می‌سازد.
+            در کد ادیتور، نقد و نقشه راه همزمان از چند کلید تیک‌خورده خروجی می‌گیرد و بهترین نسخه را ادغام می‌کند (در صورت خطا، کلید بعدی جایگزین می‌شود)؛ حتی با یک کلید هم بازبینی خودکار کد انجام می‌گیرد.
           </p>
         </button>
       </div>
 
+      {/* Filter when many keys exist */}
+      {pool.length >= 4 && (
+        <div className="relative">
+          <Search className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            value={filterText}
+            onChange={(e) => setFilterText(e.target.value)}
+            placeholder="جست‌وجو بین کلیدها (نام، مدل یا سرویس)..."
+            className="w-full rounded-lg border border-slate-200 dark:border-white/[0.1] bg-slate-50/60 dark:bg-[#09090b] pr-8 pl-3 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#00d294]"
+          />
+        </div>
+      )}
+
       {/* Existing pool list */}
-      {pool.length > 0 && (
-        <div className="space-y-2">
-          {pool.map((entry) => {
+      {filteredPool.length > 0 && (
+        <div className="space-y-2 max-h-[420px] overflow-y-auto pl-0.5">
+          {filteredPool.map((entry) => {
+            const realIndex = pool.findIndex((k) => k.id === entry.id);
             const revealed = Boolean(revealedIds[entry.id]);
             const status = testStatuses[entry.id];
             const isTesting = testingId === entry.id;
+            const useSimple = entry.useForSimple !== false;
+            const useCoding = entry.useForCoding !== false;
+
             return (
               <div
                 key={entry.id}
@@ -458,8 +544,33 @@ export function KeyPoolManager({
                     : 'border-dashed border-slate-200 dark:border-white/[0.08] opacity-60'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2.5">
-                  <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="flex items-start sm:items-center justify-between gap-2.5">
+                  {/* Priority order controls */}
+                  <div className="flex flex-col items-center justify-center shrink-0 border-l border-slate-200 dark:border-white/[0.08] pl-2 gap-0.5">
+                    <button
+                      type="button"
+                      disabled={realIndex <= 0}
+                      onClick={() => handleMove(entry.id, -1)}
+                      title="افزایش اولویت"
+                      className="p-0.5 rounded text-slate-400 hover:text-emerald-600 dark:hover:text-[#00d294] disabled:opacity-25 cursor-pointer"
+                    >
+                      <ArrowUp className="w-3 h-3" />
+                    </button>
+                    <span className="text-[10px] font-mono tabular-nums text-slate-500 dark:text-zinc-400">
+                      {realIndex + 1}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={realIndex >= pool.length - 1}
+                      onClick={() => handleMove(entry.id, 1)}
+                      title="کاهش اولویت"
+                      className="p-0.5 rounded text-slate-400 hover:text-emerald-600 dark:hover:text-[#00d294] disabled:opacity-25 cursor-pointer"
+                    >
+                      <ArrowDown className="w-3 h-3" />
+                    </button>
+                  </div>
+
+                  <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                       <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
                         {entry.label}
@@ -468,13 +579,37 @@ export function KeyPoolManager({
                         {getPoolBadgeLabel(entry)}
                       </span>
                       {entry.model && (
-                        <span dir="ltr" className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400 truncate max-w-[180px]">
+                        <span dir="ltr" className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400 truncate max-w-[200px]">
                           {entry.model}
                         </span>
                       )}
                     </div>
-                    <div dir="ltr" className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400 truncate text-right">
-                      {revealed ? entry.apiKey : maskApiKey(entry.apiKey)}
+
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                      <div dir="ltr" className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                        {revealed ? entry.apiKey : maskApiKey(entry.apiKey)}
+                      </div>
+
+                      <div className="flex items-center gap-3 text-[11px]">
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-slate-600 dark:text-zinc-300">
+                          <input
+                            type="checkbox"
+                            checked={useSimple}
+                            onChange={() => handleToggleField(entry.id, 'useForSimple')}
+                            className="w-3.5 h-3.5 accent-sky-500 rounded cursor-pointer"
+                          />
+                          <span>گفتگوی ساده</span>
+                        </label>
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-slate-600 dark:text-zinc-300">
+                          <input
+                            type="checkbox"
+                            checked={useCoding}
+                            onChange={() => handleToggleField(entry.id, 'useForCoding')}
+                            className="w-3.5 h-3.5 accent-[#00d294] rounded cursor-pointer"
+                          />
+                          <span>کدنویسی / حساس</span>
+                        </label>
+                      </div>
                     </div>
                   </div>
 
@@ -490,7 +625,7 @@ export function KeyPoolManager({
                       ) : (
                         <Activity className="w-3 h-3 text-emerald-600 dark:text-[#00d294]" />
                       )}
-                      <span>تست</span>
+                      <span className="hidden sm:inline">تست</span>
                     </button>
                     <button
                       type="button"
@@ -504,7 +639,7 @@ export function KeyPoolManager({
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleToggleEnabled(entry.id)}
+                      onClick={() => handleToggleField(entry.id, 'enabled')}
                       className={`px-2 py-1 rounded-md text-[10.5px] font-medium cursor-pointer border transition-colors ${
                         entry.enabled !== false
                           ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-[#00d294]'
@@ -616,16 +751,37 @@ export function KeyPoolManager({
           />
         )}
 
+        <div className="flex flex-wrap items-center gap-4 text-[11px] pt-0.5">
+          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-slate-700 dark:text-zinc-300">
+            <input
+              type="checkbox"
+              checked={newUseForSimple}
+              onChange={(e) => setNewUseForSimple(e.target.checked)}
+              className="w-3.5 h-3.5 accent-sky-500 rounded cursor-pointer"
+            />
+            <span>مناسب گفتگوی ساده</span>
+          </label>
+          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-slate-700 dark:text-zinc-300">
+            <input
+              type="checkbox"
+              checked={newUseForCoding}
+              onChange={(e) => setNewUseForCoding(e.target.checked)}
+              className="w-3.5 h-3.5 accent-[#00d294] rounded cursor-pointer"
+            />
+            <span>تیک‌خورده برای کدنویسی و کارهای حساس</span>
+          </label>
+        </div>
+
         {error && <p className="text-[11px] text-red-600 dark:text-red-400">{error}</p>}
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
           <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-[#00d294] shrink-0" />
-            <span>سرویس از روی پیشوند کلید (AIza / gsk_ / sk-or- / vck_ / sk-ant-) خودکار تشخیص داده می‌شود.</span>
+            <span>بدون محدودیت تعداد کلید · تشخیص خودکار سرویس از پیشوند کلید.</span>
           </span>
           <button
             type="submit"
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 dark:bg-[#00d294] hover:opacity-90 text-white dark:text-[#09090b] text-xs font-semibold cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 dark:bg-[#00d294] hover:opacity-90 text-white dark:text-[#09090b] text-xs font-semibold cursor-pointer whitespace-nowrap"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>افزودن به استخر</span>
@@ -635,3 +791,4 @@ export function KeyPoolManager({
     </section>
   );
 }
+
