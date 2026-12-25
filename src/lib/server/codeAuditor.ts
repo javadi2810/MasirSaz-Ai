@@ -65,6 +65,116 @@ function findLineNumber(content: string, index: number): number {
   return lines;
 }
 
+function getLineAtIndex(content: string, index: number): string {
+  const start = content.lastIndexOf('\n', index - 1) + 1;
+  const end = content.indexOf('\n', index);
+  return content.slice(start, end === -1 ? content.length : end);
+}
+
+/**
+ * Replaces comments and quoted/template string bodies with spaces while
+ * preserving newlines so regex line numbers stay accurate.
+ */
+function stripCommentsAndStrings(source: string): string {
+  const out: string[] = [];
+  let i = 0;
+  const len = source.length;
+  let lastNonSpace = '';
+  while (i < len) {
+    const ch = source[i];
+    const next = source[i + 1];
+    // Line comment
+    if (ch === '/' && next === '/') {
+      while (i < len && source[i] !== '\n') {
+        out.push(' ');
+        i += 1;
+      }
+      continue;
+    }
+    // Block comment
+    if (ch === '/' && next === '*') {
+      out.push(' ', ' ');
+      i += 2;
+      while (i < len && !(source[i] === '*' && source[i + 1] === '/')) {
+        out.push(source[i] === '\n' ? '\n' : ' ');
+        i += 1;
+      }
+      if (i < len) {
+        out.push(' ', ' ');
+        i += 2;
+      }
+      continue;
+    }
+    // Regex literal heuristic (single-line only)
+    if (
+      ch === '/' &&
+      next !== '/' &&
+      next !== '*' &&
+      (lastNonSpace === '' || '=([,;:!&|?{}~^+-*%'.includes(lastNonSpace))
+    ) {
+      let j = i + 1;
+      let inClass = false;
+      let closed = false;
+      while (j < len && source[j] !== '\n') {
+        const c = source[j];
+        if (c === '\\' && j + 1 < len && source[j + 1] !== '\n') {
+          j += 2;
+          continue;
+        }
+        if (c === '[') inClass = true;
+        else if (c === ']') inClass = false;
+        else if (c === '/' && !inClass) {
+          closed = true;
+          j += 1;
+          break;
+        }
+        j += 1;
+      }
+      if (closed) {
+        while (i < j) {
+          out.push(source[i]);
+          i += 1;
+        }
+        lastNonSpace = '/';
+        continue;
+      }
+    }
+    // String or template literal
+    if (ch === "'" || ch === '"' || ch === '`') {
+      const quote = ch;
+      out.push(' ');
+      i += 1;
+      while (i < len && source[i] !== quote) {
+        if (source[i] === '\\' && i + 1 < len) {
+          out.push(source[i] === '\n' ? '\n' : ' ');
+          i += 1;
+          out.push(source[i] === '\n' ? '\n' : ' ');
+          i += 1;
+          continue;
+        }
+        // Unclosed single/double-quoted string should not eat past newline
+        if (quote !== '`' && source[i] === '\n') {
+          break;
+        }
+        out.push(source[i] === '\n' ? '\n' : ' ');
+        i += 1;
+      }
+      if (i < len && source[i] === quote) {
+        out.push(' ');
+        i += 1;
+      }
+      lastNonSpace = quote;
+      continue;
+    }
+    out.push(ch);
+    if (ch !== ' ' && ch !== '\t' && ch !== '\r' && ch !== '\n') {
+      lastNonSpace = ch;
+    }
+    i += 1;
+  }
+  return out.join('');
+}
+
 function isAuditCandidate(relPath: string): boolean {
   const lower = relPath.toLowerCase();
   if (
@@ -282,40 +392,49 @@ export async function auditRepoCode(repoId: string): Promise<RepoCodeAudit> {
     }
 
     // 4. Security checks
+    const codeOnly = stripCommentsAndStrings(content);
     const secRules: Array<{
       re: RegExp;
       severity: StaticAuditFinding['severity'];
       title: string;
       impact: string;
+      scanRaw?: boolean;
     }> = [
       {
-        re: /dangerouslySetInnerHTML/,
+        re: /dangerouslySetInnerHTML/g,
         severity: 'high',
         title: 'استفاده از dangerouslySetInnerHTML (ریسک XSS)',
         impact: 'در صورت نبود sanitize دقیق، امکان تزریق اسکریپت مخرب وجود دارد.',
       },
       {
-        re: /\beval\s*\(|new\s+Function\s*\(/,
+        re: /\beval\s*\(|new\s+Function\s*\(/g,
         severity: 'critical',
         title: 'اجرای کد پویا با eval / new Function',
         impact: 'ریسک بحرانی امنیتی (Code Injection).',
       },
       {
-        re: /shell\s*:\s*true/,
+        re: /shell\s*:\s*true/g,
         severity: 'critical',
         title: 'اجرای دستور سیستم با shell: true (ریسک Command Injection)',
         impact: 'ورودی کاربر می‌تواند دستور دلخواه روی سرور اجرا کند.',
       },
       {
-        re: /(?:AIza[0-9A-Za-z_-]{30,}|sk-[a-zA-Z0-9]{24,}|ghp_[A-Za-z0-9]{30,})/,
+        re: /(?:AIza[0-9A-Za-z_-]{30,}|sk-[a-zA-Z0-9]{24,}|ghp_[A-Za-z0-9]{30,})/g,
         severity: 'critical',
         title: 'احتمال وجود کلید API یا توکن hardcoded در کد',
         impact: 'افشای اعتبارنامه در سورس‌کد و ریسک سوءاستفاده.',
+        scanRaw: true,
       },
     ];
     for (const rule of secRules) {
-      const sm = rule.re.exec(content);
-      if (sm) {
+      const target = rule.scanRaw ? content : codeOnly;
+      rule.re.lastIndex = 0;
+      let sm: RegExpExecArray | null;
+      while ((sm = rule.re.exec(target)) !== null) {
+        if (!rule.scanRaw) {
+          const rawLine = getLineAtIndex(content, sm.index);
+          if (/^\s*re\s*:\s*\//.test(rawLine)) continue;
+        }
         pushFinding({
           severity: rule.severity,
           category: 'Security',
@@ -325,6 +444,7 @@ export async function auditRepoCode(repoId: string): Promise<RepoCodeAudit> {
           evidence: sm[0].slice(0, 60),
           impact: rule.impact,
         });
+        break;
       }
     }
 

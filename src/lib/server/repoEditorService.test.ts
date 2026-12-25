@@ -71,6 +71,7 @@ test('repoEditorService supports saving, diffing, reverting, 3-commit downloads,
     execFileSync('git', args, {
       cwd: repoDir,
       encoding: 'utf-8',
+      shell: false,
       env: {
         ...process.env,
         GIT_AUTHOR_NAME: 'Tester',

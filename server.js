@@ -5333,6 +5333,100 @@ function findLineNumber(content, index) {
   }
   return lines;
 }
+function getLineAtIndex(content, index) {
+  const start = content.lastIndexOf("\n", index - 1) + 1;
+  const end = content.indexOf("\n", index);
+  return content.slice(start, end === -1 ? content.length : end);
+}
+function stripCommentsAndStrings(source) {
+  const out = [];
+  let i = 0;
+  const len = source.length;
+  let lastNonSpace = "";
+  while (i < len) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (ch === "/" && next === "/") {
+      while (i < len && source[i] !== "\n") {
+        out.push(" ");
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      out.push(" ", " ");
+      i += 2;
+      while (i < len && !(source[i] === "*" && source[i + 1] === "/")) {
+        out.push(source[i] === "\n" ? "\n" : " ");
+        i += 1;
+      }
+      if (i < len) {
+        out.push(" ", " ");
+        i += 2;
+      }
+      continue;
+    }
+    if (ch === "/" && next !== "/" && next !== "*" && (lastNonSpace === "" || "=([,;:!&|?{}~^+-*%".includes(lastNonSpace))) {
+      let j = i + 1;
+      let inClass = false;
+      let closed = false;
+      while (j < len && source[j] !== "\n") {
+        const c = source[j];
+        if (c === "\\" && j + 1 < len && source[j + 1] !== "\n") {
+          j += 2;
+          continue;
+        }
+        if (c === "[") inClass = true;
+        else if (c === "]") inClass = false;
+        else if (c === "/" && !inClass) {
+          closed = true;
+          j += 1;
+          break;
+        }
+        j += 1;
+      }
+      if (closed) {
+        while (i < j) {
+          out.push(source[i]);
+          i += 1;
+        }
+        lastNonSpace = "/";
+        continue;
+      }
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      const quote = ch;
+      out.push(" ");
+      i += 1;
+      while (i < len && source[i] !== quote) {
+        if (source[i] === "\\" && i + 1 < len) {
+          out.push(source[i] === "\n" ? "\n" : " ");
+          i += 1;
+          out.push(source[i] === "\n" ? "\n" : " ");
+          i += 1;
+          continue;
+        }
+        if (quote !== "`" && source[i] === "\n") {
+          break;
+        }
+        out.push(source[i] === "\n" ? "\n" : " ");
+        i += 1;
+      }
+      if (i < len && source[i] === quote) {
+        out.push(" ");
+        i += 1;
+      }
+      lastNonSpace = quote;
+      continue;
+    }
+    out.push(ch);
+    if (ch !== " " && ch !== "	" && ch !== "\r" && ch !== "\n") {
+      lastNonSpace = ch;
+    }
+    i += 1;
+  }
+  return out.join("");
+}
 function isAuditCandidate(relPath) {
   const lower = relPath.toLowerCase();
   if (lower.endsWith(".min.js") || lower.endsWith(".min.css") || lower.endsWith(".map") || lower.endsWith(".d.ts") || lower.includes("node_modules/") || lower.includes("/dist/") || lower.includes("/.next/")) {
@@ -5500,35 +5594,43 @@ async function auditRepoCode(repoId) {
         }
       }
     }
+    const codeOnly = stripCommentsAndStrings(content);
     const secRules = [
       {
-        re: /dangerouslySetInnerHTML/,
+        re: /dangerouslySetInnerHTML/g,
         severity: "high",
         title: "\u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u0627\u0632 dangerouslySetInnerHTML (\u0631\u06CC\u0633\u06A9 XSS)",
         impact: "\u062F\u0631 \u0635\u0648\u0631\u062A \u0646\u0628\u0648\u062F sanitize \u062F\u0642\u06CC\u0642\u060C \u0627\u0645\u06A9\u0627\u0646 \u062A\u0632\u0631\u06CC\u0642 \u0627\u0633\u06A9\u0631\u06CC\u067E\u062A \u0645\u062E\u0631\u0628 \u0648\u062C\u0648\u062F \u062F\u0627\u0631\u062F."
       },
       {
-        re: /\beval\s*\(|new\s+Function\s*\(/,
+        re: /\beval\s*\(|new\s+Function\s*\(/g,
         severity: "critical",
         title: "\u0627\u062C\u0631\u0627\u06CC \u06A9\u062F \u067E\u0648\u06CC\u0627 \u0628\u0627 eval / new Function",
         impact: "\u0631\u06CC\u0633\u06A9 \u0628\u062D\u0631\u0627\u0646\u06CC \u0627\u0645\u0646\u06CC\u062A\u06CC (Code Injection)."
       },
       {
-        re: /shell\s*:\s*true/,
+        re: /shell\s*:\s*true/g,
         severity: "critical",
         title: "\u0627\u062C\u0631\u0627\u06CC \u062F\u0633\u062A\u0648\u0631 \u0633\u06CC\u0633\u062A\u0645 \u0628\u0627 shell: true (\u0631\u06CC\u0633\u06A9 Command Injection)",
         impact: "\u0648\u0631\u0648\u062F\u06CC \u06A9\u0627\u0631\u0628\u0631 \u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u062F \u062F\u0633\u062A\u0648\u0631 \u062F\u0644\u062E\u0648\u0627\u0647 \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0627\u062C\u0631\u0627 \u06A9\u0646\u062F."
       },
       {
-        re: /(?:AIza[0-9A-Za-z_-]{30,}|sk-[a-zA-Z0-9]{24,}|ghp_[A-Za-z0-9]{30,})/,
+        re: /(?:AIza[0-9A-Za-z_-]{30,}|sk-[a-zA-Z0-9]{24,}|ghp_[A-Za-z0-9]{30,})/g,
         severity: "critical",
         title: "\u0627\u062D\u062A\u0645\u0627\u0644 \u0648\u062C\u0648\u062F \u06A9\u0644\u06CC\u062F API \u06CC\u0627 \u062A\u0648\u06A9\u0646 hardcoded \u062F\u0631 \u06A9\u062F",
-        impact: "\u0627\u0641\u0634\u0627\u06CC \u0627\u0639\u062A\u0628\u0627\u0631\u0646\u0627\u0645\u0647 \u062F\u0631 \u0633\u0648\u0631\u0633\u200C\u06A9\u062F \u0648 \u0631\u06CC\u0633\u06A9 \u0633\u0648\u0621\u0627\u0633\u062A\u0641\u0627\u062F\u0647."
+        impact: "\u0627\u0641\u0634\u0627\u06CC \u0627\u0639\u062A\u0628\u0627\u0631\u0646\u0627\u0645\u0647 \u062F\u0631 \u0633\u0648\u0631\u0633\u200C\u06A9\u062F \u0648 \u0631\u06CC\u0633\u06A9 \u0633\u0648\u0621\u0627\u0633\u062A\u0641\u0627\u062F\u0647.",
+        scanRaw: true
       }
     ];
     for (const rule of secRules) {
-      const sm = rule.re.exec(content);
-      if (sm) {
+      const target = rule.scanRaw ? content : codeOnly;
+      rule.re.lastIndex = 0;
+      let sm;
+      while ((sm = rule.re.exec(target)) !== null) {
+        if (!rule.scanRaw) {
+          const rawLine = getLineAtIndex(content, sm.index);
+          if (/^\s*re\s*:\s*\//.test(rawLine)) continue;
+        }
         pushFinding({
           severity: rule.severity,
           category: "Security",
@@ -5538,6 +5640,7 @@ async function auditRepoCode(repoId) {
           evidence: sm[0].slice(0, 60),
           impact: rule.impact
         });
+        break;
       }
     }
     const emptyCatchMatches = content.match(/catch\s*(?:\([^)]*\))?\s*\{\s*(?:\/\/[^\n]*)?\s*\}/g);
