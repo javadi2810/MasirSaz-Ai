@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { NextRequest, NextResponse } from '@/lib/server/nextServerShim';
-import { readRepoFile, resolveSafeFileInRepo } from '@/lib/server/gitService';
+import { readRepoFile, RepoNotFoundOnDiskError, resolveSafeFileInRepo } from '@/lib/server/gitService';
 import { buildHexPreview, classifyFile, isSensitiveRepoFile } from '@/lib/server/fileTypes';
 import { saveRepoFile } from '@/lib/server/repoEditorService';
 import { jsonError } from '@/lib/server/http';
@@ -104,6 +104,12 @@ export async function GET(
     const file = await readRepoFile(repoId, relPath, 250_000);
     return NextResponse.json({ file });
   } catch (err) {
+    if (err instanceof RepoNotFoundOnDiskError) {
+      return NextResponse.json(
+        { error: err.message, code: err.code, needsReclone: true },
+        { status: 404 }
+      );
+    }
     return jsonError(400, err);
   }
 }

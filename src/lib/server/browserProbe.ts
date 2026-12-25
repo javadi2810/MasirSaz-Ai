@@ -114,7 +114,9 @@ async function readTextLimited(res: Response, maxBytes: number): Promise<string>
       if (total > maxBytes) {
         const remaining = Math.max(0, value.byteLength - (total - maxBytes));
         out += decoder.decode(value.subarray(0, remaining), { stream: false });
-        await reader.cancel().catch(() => {});
+        await reader.cancel().catch((err) => {
+          console.warn('[browserProbe] reader.cancel failed:', err);
+        });
         break;
       }
       out += decoder.decode(value, { stream: true });

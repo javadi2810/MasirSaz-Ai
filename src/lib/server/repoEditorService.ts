@@ -199,7 +199,9 @@ export async function saveRepoFile(
     await fs.writeFile(tmpPath, buf);
     await fs.rename(tmpPath, filePath);
   } catch (err) {
-    await fs.rm(tmpPath, { force: true }).catch(() => {});
+    await fs.rm(tmpPath, { force: true }).catch((cleanupErr) => {
+      console.warn('[repoEditorService] temp file cleanup failed:', cleanupErr);
+    });
     throw err;
   }
 

@@ -423,7 +423,9 @@ async function cloneIntoDir(
   } catch (err) {
     // If a stale/expired token was saved locally (common on mobile), retry once anonymously for public repos
     if (githubToken && githubToken.trim() && isAuthOrNotFoundGitError(err)) {
-      await fs.rm(targetDir, { recursive: true, force: true }).catch(() => {});
+      await fs.rm(targetDir, { recursive: true, force: true }).catch((cleanupErr) => {
+        console.warn('[gitService] caught error:', cleanupErr);
+      });
       try {
         await runReadOnlyGit(
           ['clone', '--depth', '20', '--single-branch', '--', url, targetDir],
@@ -463,7 +465,9 @@ async function pullOrResetReadOnlyClone(
     await runReadOnlyGit(['clean', '-fd', '-e', '.masirsaz-meta.json'], {
       cwd: repoDir,
       timeoutMs: 15_000,
-    }).catch(() => {});
+    }).catch((err) => {
+      console.warn('[gitService] caught error:', err);
+    });
   };
 
   const attempt = async (token?: string) => {
@@ -537,14 +541,18 @@ async function recloneAtomically(
     baseDir,
     `.tmp_${path.basename(repoDir)}_${crypto.randomBytes(4).toString('hex')}`
   );
-  await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  await fs.rm(tmpDir, { recursive: true, force: true }).catch((err) => {
+    console.warn('[gitService] caught error:', err);
+  });
   try {
     const res = await cloneIntoDir(url, tmpDir, githubToken);
     await fs.rm(repoDir, { recursive: true, force: true });
     await fs.rename(tmpDir, repoDir);
     return res;
   } catch (err) {
-    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+    await fs.rm(tmpDir, { recursive: true, force: true }).catch((cleanupErr) => {
+      console.warn('[gitService] caught error:', cleanupErr);
+    });
     throw err;
   }
 }
@@ -560,7 +568,9 @@ async function syncViaGitHubArchiveAtomically(
     baseDir,
     `.tmp_${path.basename(repoDir)}_${crypto.randomBytes(4).toString('hex')}`
   );
-  await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  await fs.rm(tmpDir, { recursive: true, force: true }).catch((err) => {
+    console.warn('[gitService] caught error:', err);
+  });
   try {
     const archive = await downloadRepoViaGitHubApi(
       parsed.owner,
@@ -572,7 +582,10 @@ async function syncViaGitHubArchiveAtomically(
     await fs.rm(repoDir, { recursive: true, force: true });
     await fs.rename(tmpDir, repoDir);
 
-    const tree = await getRepoTree(parsed.id, 5000).catch(() => []);
+    const tree = await getRepoTree(parsed.id, 5000).catch((err) => {
+      console.warn('[gitService] caught error:', err);
+      return [];
+    });
     const fileCount = tree.filter((t) => t.type === 'file').length;
     const summary: RepoSummary = {
       id: parsed.id,
@@ -597,7 +610,9 @@ async function syncViaGitHubArchiveAtomically(
     });
     return { summary, tokenIgnored: archive.tokenIgnored };
   } catch (err) {
-    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+    await fs.rm(tmpDir, { recursive: true, force: true }).catch((cleanupErr) => {
+      console.warn('[gitService] caught error:', cleanupErr);
+    });
     throw err;
   }
 }
@@ -674,7 +689,9 @@ export async function cloneOrPullRepo(
           );
           return { summary, action: 'cloned', ...(archIgnored ? { tokenIgnored: true } : {}) };
         }
-        await fs.rm(repoDir, { recursive: true, force: true }).catch(() => {});
+        await fs.rm(repoDir, { recursive: true, force: true }).catch((cleanupErr) => {
+          console.warn('[gitService] caught error:', cleanupErr);
+        });
         throw formatGitError(err, 'clone', { githubToken, hadToken });
       }
     }
