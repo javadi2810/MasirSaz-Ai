@@ -1,11 +1,30 @@
-import type { AISettings, IdeaItem, ProjectData, ProjectRoadmap, StageItem } from '../types';
+import type { AISettings, IdeaItem, ProjectData, ProjectRoadmap, StageItem, TreeEntry } from '../types';
 import { normalizeAISettings } from './aiKeyConfig';
+import {
+  getAllProjects as idbGetAllProjects,
+  getFileTreeRecord as idbGetFileTreeRecord,
+  getMeta as idbGetMeta,
+  getStorageBackend,
+  putProjects as idbPutProjects,
+  saveFileTreeRecord as idbSaveFileTreeRecord,
+  setMeta as idbSetMeta,
+} from './idb';
 
 const PROJECTS_KEY = 'masirsaz_projects_v1';
 const ACTIVE_PROJECT_KEY = 'masirsaz_active_project_v1';
 const AI_SETTINGS_KEY = 'masirsaz_ai_settings_v1';
 const THEME_KEY = 'masirsaz_theme_v1';
 const AUTO_PULL_KEY = 'masirsaz_auto_pull_v1';
+const EDITOR_WIDTH_KEY = 'masirsaz_ai_editor_panel_width';
+const MIGRATION_META_KEY = 'migrated_from_localstorage_v1';
+
+const META_ACTIVE_PROJECT = 'activeProjectId';
+const META_AI_SETTINGS = 'aiSettings';
+const META_THEME = 'theme';
+const META_AUTO_PULL = 'autoPullEnabled';
+const META_EDITOR_WIDTH = 'editorPanelWidth';
+
+let migrationPromise: Promise<void> | null = null;
 
 export const DEFAULT_AI_SETTINGS: AISettings = {
   provider: 'server_gemini',
@@ -56,23 +75,17 @@ export function createDefaultProject(): ProjectData {
   };
 }
 
-export function loadProjects(): ProjectData[] {
-  try {
-    const raw = localStorage.getItem(PROJECTS_KEY);
-    if (!raw) return [createDefaultProject()];
-    const parsed = JSON.parse(raw) as ProjectData[];
-    if (!Array.isArray(parsed) || parsed.length === 0) {
-      return [createDefaultProject()];
-    }
-    return parsed.map((p) => ({
-      ...p,
-      mainGoal: typeof p.mainGoal === 'string' ? p.mainGoal : '',
-      goalChatHistory: Array.isArray(p.goalChatHistory) ? p.goalChatHistory : [],
-      goals: Array.isArray(p.goals) ? p.goals : [],
-      ideaItems: normalizeIdeaNumbers(Array.isArray(p.ideaItems) ? p.ideaItems : []),
-      aiSuggestedIdeas: Array.isArray(p.aiSuggestedIdeas) ? p.aiSuggestedIdeas : [],
-      ideasChatHistory: Array.isArray(p.ideasChatHistory) ? p.ideasChatHistory : [],
-      review: p.review && typeof p.review === 'object'
+export function normalizeProjectData(p: ProjectData): ProjectData {
+  return {
+    ...p,
+    mainGoal: typeof p.mainGoal === 'string' ? p.mainGoal : '',
+    goalChatHistory: Array.isArray(p.goalChatHistory) ? p.goalChatHistory : [],
+    goals: Array.isArray(p.goals) ? p.goals : [],
+    ideaItems: normalizeIdeaNumbers(Array.isArray(p.ideaItems) ? p.ideaItems : []),
+    aiSuggestedIdeas: Array.isArray(p.aiSuggestedIdeas) ? p.aiSuggestedIdeas : [],
+    ideasChatHistory: Array.isArray(p.ideasChatHistory) ? p.ideasChatHistory : [],
+    review:
+      p.review && typeof p.review === 'object'
         ? {
             critique: p.review.critique || null,
             issues: Array.isArray(p.review.issues) ? p.review.issues : [],
@@ -103,10 +116,21 @@ export function loadProjects(): ProjectData[] {
             lastReviewedRepoId: p.review.lastReviewedRepoId,
           }
         : { critique: null, issues: [], chatHistory: [] },
-      designReviews:
-        p.designReviews && typeof p.designReviews === 'object' ? p.designReviews : {},
-      lastSyncReport: p.lastSyncReport || null,
-    }));
+    designReviews:
+      p.designReviews && typeof p.designReviews === 'object' ? p.designReviews : {},
+    lastSyncReport: p.lastSyncReport || null,
+  };
+}
+
+export function loadProjects(): ProjectData[] {
+  try {
+    const raw = localStorage.getItem(PROJECTS_KEY);
+    if (!raw) return [createDefaultProject()];
+    const parsed = JSON.parse(raw) as ProjectData[];
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      return [createDefaultProject()];
+    }
+    return parsed.map(normalizeProjectData);
   } catch (err) {
     console.warn('[storage] loadProjects failed:', err);
     return [createDefaultProject()];
@@ -214,6 +238,7 @@ export function saveProjects(projects: ProjectData[]): boolean {
 
 export function loadActiveProjectId(projects: ProjectData[]): string {
   try {
+    if (typeof localStorage === 'undefined') return projects[0]?.id || '';
     const saved = localStorage.getItem(ACTIVE_PROJECT_KEY);
     if (saved && projects.some((p) => p.id === saved)) return saved;
   } catch (err) {
@@ -224,6 +249,7 @@ export function loadActiveProjectId(projects: ProjectData[]): string {
 
 export function saveActiveProjectId(id: string): void {
   try {
+    if (typeof localStorage === 'undefined') return;
     localStorage.setItem(ACTIVE_PROJECT_KEY, id);
   } catch (err) {
     console.warn('[storage] saveActiveProjectId failed:', err);
@@ -232,6 +258,9 @@ export function saveActiveProjectId(id: string): void {
 
 export function loadAISettings(): AISettings {
   try {
+    if (typeof localStorage === 'undefined') {
+      return { ...DEFAULT_AI_SETTINGS, providerConfigs: {} };
+    }
     const raw = localStorage.getItem(AI_SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_AI_SETTINGS, providerConfigs: {} };
     const parsed = JSON.parse(raw) as Partial<AISettings>;
@@ -244,6 +273,7 @@ export function loadAISettings(): AISettings {
 
 export function saveAISettings(settings: AISettings): boolean {
   try {
+    if (typeof localStorage === 'undefined') return true;
     localStorage.setItem(AI_SETTINGS_KEY, JSON.stringify(normalizeAISettings(settings)));
     return true;
   } catch (err) {
@@ -254,6 +284,7 @@ export function saveAISettings(settings: AISettings): boolean {
 
 export function loadTheme(): 'dark' | 'light' {
   try {
+    if (typeof localStorage === 'undefined') return 'dark';
     const saved = localStorage.getItem(THEME_KEY);
     return saved === 'light' ? 'light' : 'dark';
   } catch (err) {
@@ -264,6 +295,7 @@ export function loadTheme(): 'dark' | 'light' {
 
 export function saveTheme(theme: 'dark' | 'light'): void {
   try {
+    if (typeof localStorage === 'undefined') return;
     localStorage.setItem(THEME_KEY, theme);
   } catch (err) {
     console.warn('[storage] saveTheme failed:', err);
@@ -272,6 +304,7 @@ export function saveTheme(theme: 'dark' | 'light'): void {
 
 export function loadAutoPullEnabled(): boolean {
   try {
+    if (typeof localStorage === 'undefined') return true;
     const saved = localStorage.getItem(AUTO_PULL_KEY);
     if (saved === 'false') return false;
     return true;
@@ -283,10 +316,230 @@ export function loadAutoPullEnabled(): boolean {
 
 export function saveAutoPullEnabled(enabled: boolean): void {
   try {
+    if (typeof localStorage === 'undefined') return;
     localStorage.setItem(AUTO_PULL_KEY, enabled ? 'true' : 'false');
   } catch (err) {
     console.warn('[storage] saveAutoPullEnabled failed:', err);
   }
+}
+
+/* -------------------------------------------------------------------------- */
+/*                     Async IndexedDB-backed Storage API                     */
+/* -------------------------------------------------------------------------- */
+
+export async function migrateLegacyLocalStorageToIDB(): Promise<void> {
+  if (migrationPromise) return migrationPromise;
+
+  migrationPromise = (async () => {
+    try {
+      const alreadyMigrated = await idbGetMeta<boolean>(MIGRATION_META_KEY);
+      if (alreadyMigrated) return;
+
+      if (typeof localStorage === 'undefined') {
+        await idbSetMeta(MIGRATION_META_KEY, true);
+        return;
+      }
+
+      // 1. Migrate legacy projects only if IndexedDB doesn't already hold projects
+      const existingIdbProjects = await idbGetAllProjects();
+      const rawProjects = localStorage.getItem(PROJECTS_KEY);
+      if (existingIdbProjects.length === 0 && rawProjects) {
+        try {
+          const parsed = JSON.parse(rawProjects) as ProjectData[];
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            const normalized = parsed.map(normalizeProjectData);
+            const saved = await idbPutProjects(normalized);
+            if (saved && getStorageBackend() === 'indexeddb') {
+              // Remove heavy legacy projects blob from localStorage only after durable IDB write
+              localStorage.removeItem(PROJECTS_KEY);
+            }
+          }
+        } catch (err) {
+          console.warn('[storage] legacy projects migration failed:', err);
+        }
+      }
+
+      // 2. Migrate lightweight settings/preferences
+      const legacyActive = localStorage.getItem(ACTIVE_PROJECT_KEY);
+      if (legacyActive && (await idbGetMeta<string>(META_ACTIVE_PROJECT)) === undefined) {
+        await idbSetMeta(META_ACTIVE_PROJECT, legacyActive);
+      }
+
+      const legacyAISettings = localStorage.getItem(AI_SETTINGS_KEY);
+      if (legacyAISettings && (await idbGetMeta<AISettings>(META_AI_SETTINGS)) === undefined) {
+        try {
+          await idbSetMeta(META_AI_SETTINGS, normalizeAISettings(JSON.parse(legacyAISettings)));
+        } catch (err) {
+          console.warn('[storage] legacy AI settings migration failed:', err);
+        }
+      }
+
+      const legacyTheme = localStorage.getItem(THEME_KEY);
+      if (
+        (legacyTheme === 'light' || legacyTheme === 'dark') &&
+        (await idbGetMeta<'dark' | 'light'>(META_THEME)) === undefined
+      ) {
+        await idbSetMeta(META_THEME, legacyTheme);
+      }
+
+      const legacyAutoPull = localStorage.getItem(AUTO_PULL_KEY);
+      if (legacyAutoPull !== null && (await idbGetMeta<boolean>(META_AUTO_PULL)) === undefined) {
+        await idbSetMeta(META_AUTO_PULL, legacyAutoPull !== 'false');
+      }
+
+      const legacyEditorWidth = localStorage.getItem(EDITOR_WIDTH_KEY);
+      if (
+        legacyEditorWidth !== null &&
+        (await idbGetMeta<number>(META_EDITOR_WIDTH)) === undefined
+      ) {
+        const parsedWidth = Number(legacyEditorWidth);
+        if (Number.isFinite(parsedWidth) && parsedWidth > 0) {
+          await idbSetMeta(META_EDITOR_WIDTH, parsedWidth);
+        }
+      }
+
+      await idbSetMeta(MIGRATION_META_KEY, true);
+    } catch (err) {
+      console.warn('[storage] migrateLegacyLocalStorageToIDB failed:', err);
+    }
+  })();
+
+  return migrationPromise;
+}
+
+export async function loadProjectsAsync(): Promise<ProjectData[]> {
+  try {
+    await migrateLegacyLocalStorageToIDB();
+    const stored = await idbGetAllProjects();
+    if (!Array.isArray(stored) || stored.length === 0) {
+      return [createDefaultProject()];
+    }
+    return stored.map(normalizeProjectData);
+  } catch (err) {
+    console.warn('[storage] loadProjectsAsync failed, falling back to sync loadProjects:', err);
+    return loadProjects();
+  }
+}
+
+export async function saveProjectsAsync(projects: ProjectData[]): Promise<boolean> {
+  try {
+    // Store full un-stripped projects, attachments, images, artifacts, and chats in IndexedDB
+    const normalized = projects.map(normalizeProjectData);
+    const saved = await idbPutProjects(normalized);
+    if (!saved && getStorageBackend() === 'fallback') {
+      return saveProjects(normalized);
+    }
+    return saved;
+  } catch (err) {
+    console.warn('[storage] saveProjectsAsync failed, trying localStorage fallback:', err);
+    return saveProjects(projects);
+  }
+}
+
+export async function loadActiveProjectIdAsync(projects: ProjectData[]): Promise<string> {
+  try {
+    await migrateLegacyLocalStorageToIDB();
+    const saved = await idbGetMeta<string>(META_ACTIVE_PROJECT);
+    if (saved && projects.some((p) => p.id === saved)) return saved;
+  } catch (err) {
+    console.warn('[storage] loadActiveProjectIdAsync failed:', err);
+  }
+  return loadActiveProjectId(projects);
+}
+
+export async function saveActiveProjectIdAsync(id: string): Promise<void> {
+  const ok = await idbSetMeta(META_ACTIVE_PROJECT, id);
+  if (!ok) {
+    saveActiveProjectId(id);
+  }
+}
+
+export async function loadAISettingsAsync(): Promise<AISettings> {
+  try {
+    await migrateLegacyLocalStorageToIDB();
+    const saved = await idbGetMeta<Partial<AISettings>>(META_AI_SETTINGS);
+    if (saved && typeof saved === 'object') {
+      return normalizeAISettings(saved);
+    }
+  } catch (err) {
+    console.warn('[storage] loadAISettingsAsync failed:', err);
+  }
+  return loadAISettings();
+}
+
+export async function saveAISettingsAsync(settings: AISettings): Promise<boolean> {
+  const normalized = normalizeAISettings(settings);
+  const ok = await idbSetMeta(META_AI_SETTINGS, normalized);
+  if (!ok) {
+    return saveAISettings(normalized);
+  }
+  return ok;
+}
+
+export async function loadThemeAsync(): Promise<'dark' | 'light'> {
+  try {
+    await migrateLegacyLocalStorageToIDB();
+    const saved = await idbGetMeta<'dark' | 'light'>(META_THEME);
+    if (saved === 'light' || saved === 'dark') return saved;
+  } catch (err) {
+    console.warn('[storage] loadThemeAsync failed:', err);
+  }
+  return loadTheme();
+}
+
+export async function saveThemeAsync(theme: 'dark' | 'light'): Promise<void> {
+  const ok = await idbSetMeta(META_THEME, theme);
+  if (!ok) {
+    saveTheme(theme);
+  }
+}
+
+export async function loadAutoPullEnabledAsync(): Promise<boolean> {
+  try {
+    await migrateLegacyLocalStorageToIDB();
+    const saved = await idbGetMeta<boolean>(META_AUTO_PULL);
+    if (typeof saved === 'boolean') return saved;
+  } catch (err) {
+    console.warn('[storage] loadAutoPullEnabledAsync failed:', err);
+  }
+  return loadAutoPullEnabled();
+}
+
+export async function saveAutoPullEnabledAsync(enabled: boolean): Promise<void> {
+  const ok = await idbSetMeta(META_AUTO_PULL, enabled);
+  if (!ok) {
+    saveAutoPullEnabled(enabled);
+  }
+}
+
+export async function saveRepoFileTreeAsync(
+  repoId: string,
+  tree: TreeEntry[],
+  projectId?: string
+): Promise<boolean> {
+  return idbSaveFileTreeRecord(repoId, tree, projectId);
+}
+
+export async function loadRepoFileTreeAsync(repoId: string): Promise<TreeEntry[] | null> {
+  const rec = await idbGetFileTreeRecord(repoId);
+  return rec?.tree ?? null;
+}
+
+export async function saveEditorPanelWidthAsync(width: number): Promise<void> {
+  await idbSetMeta(META_EDITOR_WIDTH, width);
+}
+
+export async function loadEditorPanelWidthAsync(): Promise<number | null> {
+  await migrateLegacyLocalStorageToIDB();
+  const saved = await idbGetMeta<number>(META_EDITOR_WIDTH);
+  if (typeof saved === 'number' && Number.isFinite(saved) && saved > 0) {
+    return saved;
+  }
+  return null;
+}
+
+export function __resetStorageMigrationForTests(): void {
+  migrationPromise = null;
 }
 
 export function getRoadmapStats(roadmap: ProjectRoadmap): {

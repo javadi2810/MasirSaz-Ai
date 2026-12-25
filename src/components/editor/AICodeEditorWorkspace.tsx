@@ -40,6 +40,12 @@ import {
   type CodeEditorProposedEdit,
   type EditorFileKind,
 } from '@/lib/api';
+import {
+  loadEditorPanelWidthAsync,
+  loadRepoFileTreeAsync,
+  saveEditorPanelWidthAsync,
+  saveRepoFileTreeAsync,
+} from '@/lib/storage';
 import { NestedFileTree } from '@/components/NestedFileTree';
 import { PullRiskModal } from '@/components/repo/PullRiskModal';
 import { ScratchToGitHubCard } from '@/components/repo/ScratchToGitHubCard';
@@ -98,6 +104,7 @@ interface AICodeEditorWorkspaceProps {
   onExitEditor: () => void;
   onGoToRepo: () => void;
   onGoToRoadmap?: () => void;
+  onOpenSkills?: () => void;
   onAttachLocalWorkspace?: (template: 'blank' | 'static-html') => Promise<void>;
   onAttachGitHubRepo?: (repo: RepoSummary, url: string) => void;
   onChangeSettings?: (next: AISettings) => void;
@@ -110,7 +117,6 @@ interface AICodeEditorWorkspaceProps {
   onPendingPromptConsumed?: () => void;
 }
 
-const WIDTH_STORAGE_KEY = 'masirsaz_ai_editor_panel_width';
 const MIN_PANEL_WIDTH = 280;
 const MAX_PANEL_WIDTH = 680;
 const DEFAULT_PANEL_WIDTH = 360;
@@ -149,6 +155,7 @@ export function AICodeEditorWorkspace({
   onExitEditor,
   onGoToRepo,
   onGoToRoadmap,
+  onOpenSkills,
   onAttachLocalWorkspace,
   onAttachGitHubRepo,
   onChangeSettings,
@@ -177,6 +184,7 @@ export function AICodeEditorWorkspace({
   const [fileLoading, setFileLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [reverting, setReverting] = useState(false);
+  const [applyingDiff, setApplyingDiff] = useState(false);
   const [copied, setCopied] = useState(false);
   const [wordWrap, setWordWrap] = useState(false);
   const [fontSize, setFontSize] = useState(13);
@@ -192,14 +200,27 @@ export function AICodeEditorWorkspace({
   const [previewRefreshNonce, setPreviewRefreshNonce] = useState(0);
   const [localPendingPrompt, setLocalPendingPrompt] = useState<{ title: string; prompt: string } | null>(null);
 
-  const [panelWidth, setPanelWidth] = useState<number>(() => {
-    if (typeof window === 'undefined') return DEFAULT_PANEL_WIDTH;
-    const saved = Number(window.localStorage.getItem(WIDTH_STORAGE_KEY));
-    if (Number.isFinite(saved) && saved >= MIN_PANEL_WIDTH && saved <= MAX_PANEL_WIDTH) {
-      return saved;
-    }
-    return DEFAULT_PANEL_WIDTH;
-  });
+  const [panelWidth, setPanelWidth] = useState<number>(DEFAULT_PANEL_WIDTH);
+  const panelWidthLoadedRef = useRef(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadEditorPanelWidthAsync().then((saved) => {
+      if (cancelled) return;
+      panelWidthLoadedRef.current = true;
+      if (
+        typeof saved === 'number' &&
+        Number.isFinite(saved) &&
+        saved >= MIN_PANEL_WIDTH &&
+        saved <= MAX_PANEL_WIDTH
+      ) {
+        setPanelWidth(saved);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const draggingRef = useRef(false);
 
@@ -228,12 +249,23 @@ export function AICodeEditorWorkspace({
     }
     setTreeLoading(true);
     try {
+      // Hydrate cached tree structure immediately from IndexedDB while fetching latest
+      const cachedTree = await loadRepoFileTreeAsync(repoId);
+      if (cachedTree && cachedTree.length > 0) {
+        setTree((curr) => (curr.length === 0 ? cachedTree : curr));
+      }
+
       const [treeRes, changesRes] = await Promise.all([
         fetchRepoTreeApi(repoId),
-        fetchRepoChangesApi(repoId).catch(() => ({ modifiedFiles: [] as CommitChangedFile[] })),
+        fetchRepoChangesApi(repoId).catch((err) => {
+          console.warn('[AICodeEditorWorkspace] fetchRepoChangesApi failed:', err);
+          return { modifiedFiles: [] as CommitChangedFile[] };
+        }),
       ]);
-      setTree(treeRes.tree || []);
+      const nextTree = treeRes.tree || [];
+      setTree(nextTree);
       setModifiedFiles(changesRes.modifiedFiles || []);
+      void saveRepoFileTreeAsync(repoId, nextTree, project.id);
     } catch (err) {
       onNotifyRef.current(
         err instanceof Error ? err.message : 'خطا در خواندن ساختار فایل‌ها.',
@@ -242,7 +274,7 @@ export function AICodeEditorWorkspace({
     } finally {
       setTreeLoading(false);
     }
-  }, [repoId]);
+  }, [repoId, project.id]);
 
   useEffect(() => {
     setOpenTabs([]);
@@ -283,11 +315,8 @@ export function AICodeEditorWorkspace({
   }, []);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(WIDTH_STORAGE_KEY, String(panelWidth));
-    } catch {
-      // ignore storage errors
-    }
+    if (!panelWidthLoadedRef.current) return;
+    void saveEditorPanelWidthAsync(panelWidth);
   }, [panelWidth]);
 
   useEffect(() => {
@@ -651,24 +680,30 @@ export function AICodeEditorWorkspace({
     }
   }, [localPendingPrompt, onPendingPromptConsumed]);
 
+  const openContentsMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const tab of openTabs) {
+      if (tab.kind === 'text' || tab.kind === 'svg') {
+        map[tab.path] = tab.content;
+      }
+    }
+    return map;
+  }, [openTabs]);
+
   const canPreviewActive = activeTab ? isPreviewableTextFile(activeTab.path, activeTab.kind) : false;
 
   return (
     <div className="fixed inset-0 z-40 flex flex-col bg-[#09090b] text-zinc-100">
       {/* Top IDE Bar */}
-      <header className="h-12 px-3 bg-[#18181b] border-b border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
-          <span dir="ltr" className="font-mono text-sm font-bold text-zinc-100 shrink-0">
+      <header className="h-12 px-3 bg-[#0f1014] border-b border-white/[0.06] flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span dir="ltr" className="font-mono text-sm font-semibold tracking-tight text-zinc-100 shrink-0">
             masirSaz
-          </span>
-          <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#00d294]/10 border border-[#00d294]/30 text-[10px] font-medium text-[#00d294] shrink-0">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#00d294]" />
-            فعال
           </span>
           <button
             type="button"
             onClick={onExitEditor}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#00d294] hover:opacity-90 text-[#09090b] text-[11px] font-bold cursor-pointer shrink-0 whitespace-nowrap"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#00d294] hover:opacity-90 text-[#09090b] text-[11px] font-semibold transition-opacity cursor-pointer shrink-0 whitespace-nowrap"
           >
             <ArrowRight className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">بازگشت به سایت</span>
@@ -677,7 +712,7 @@ export function AICodeEditorWorkspace({
           {project.repoMeta && (
             <span
               dir="ltr"
-              className="hidden xl:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border border-white/[0.08] bg-[#09090b] text-[11px] font-mono text-zinc-300 truncate"
+              className="hidden xl:inline-flex items-center gap-1.5 text-[11px] font-mono text-zinc-400 truncate"
             >
               <GitBranch className="w-3 h-3 text-[#00d294] shrink-0" />
               <span className="truncate">
@@ -686,8 +721,9 @@ export function AICodeEditorWorkspace({
             </span>
           )}
           {modifiedFiles.length > 0 && (
-            <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-[10.5px] font-semibold text-amber-300 tabular-nums shrink-0">
-              {modifiedFiles.length} تغییر محلی
+            <span className="hidden md:inline-flex items-center gap-1.5 text-[11px] text-amber-300/90 tabular-nums shrink-0">
+              <span className="text-zinc-700" aria-hidden="true">·</span>
+              <span>{modifiedFiles.length} تغییر محلی</span>
             </span>
           )}
         </div>
@@ -921,12 +957,14 @@ export function AICodeEditorWorkspace({
               }
               onClearFolder={() => setSelectedFolderPath('')}
               openFiles={openTabs.map((t) => t.path)}
+              originalContents={openContentsMap}
               existingPaths={allFileItems.map((f) => f.path)}
               messages={chatMessages}
               onChangeMessages={setChatMessages}
               onPreviewEdit={(edit) => void handlePreviewProposedEdit(edit)}
               onApplyEdit={async (msgId, edit) => applyEditToDisk(edit, msgId)}
               onApplyAllEdits={handleApplyAllEdits}
+              onOpenSkills={onOpenSkills}
               pendingPrompt={effectivePendingPrompt}
               onPendingPromptConsumed={consumePendingPrompt}
             />
@@ -956,10 +994,10 @@ export function AICodeEditorWorkspace({
             <section
               className={`${
                 mobilePane === 'code' ? 'flex' : 'hidden'
-              } lg:flex flex-1 min-w-0 flex-col bg-[#0d1117] h-full overflow-hidden`}
+              } lg:flex flex-1 min-w-0 flex-col bg-[#0a0b0e] h-full overflow-hidden`}
             >
               {/* Tabs Bar */}
-              <div className="h-9 bg-[#161b22] border-b border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
+              <div className="h-9 bg-[#0f1014] border-b border-white/[0.06] flex items-center justify-between gap-2 shrink-0">
                 <div className="flex items-center overflow-x-auto h-full [scrollbar-width:none]" dir="ltr">
                   {openTabs.length === 0 ? (
                     <span className="px-3 text-[11px] font-mono text-zinc-500">
@@ -975,10 +1013,10 @@ export function AICodeEditorWorkspace({
                       return (
                         <div
                           key={tab.path}
-                          className={`group flex items-center gap-1.5 h-full px-3 border-r border-white/[0.06] text-[11.5px] font-mono shrink-0 cursor-pointer transition-colors ${
+                          className={`group flex items-center gap-1.5 h-full px-3 border-r border-white/[0.05] text-[11.5px] font-mono shrink-0 cursor-pointer transition-colors ${
                             active
-                              ? 'bg-[#0d1117] text-zinc-100 border-t-2 border-t-[#00d294]'
-                              : 'bg-[#161b22] text-zinc-400 hover:text-zinc-200 hover:bg-[#1c2128]'
+                              ? 'bg-[#0a0b0e] text-zinc-100 border-t-2 border-t-[#00d294]'
+                              : 'bg-[#0f1014] text-zinc-400 hover:text-zinc-200 hover:bg-[#15171e]'
                           }`}
                           onClick={() => {
                             setDiffView(null);
@@ -1145,7 +1183,7 @@ export function AICodeEditorWorkspace({
                     <span>در حال باز کردن فایل...</span>
                   </div>
                 ) : diffView ? (
-                  <div className="h-full p-2">
+                  <div className="h-full p-2 animate-diff-in">
                     <DiffViewer
                       title={diffView.title}
                       subtitle={diffView.subtitle}
@@ -1153,13 +1191,20 @@ export function AICodeEditorWorkspace({
                       modifiedLabel={diffView.modifiedLabel}
                       original={diffView.original}
                       modified={diffView.modified}
+                      applying={applyingDiff}
                       onApply={
                         diffView.proposedEdit
-                          ? () =>
-                              void applyEditToDisk(
-                                diffView.proposedEdit!.edit,
-                                diffView.proposedEdit!.messageId
-                              )
+                          ? async () => {
+                              setApplyingDiff(true);
+                              try {
+                                await applyEditToDisk(
+                                  diffView.proposedEdit!.edit,
+                                  diffView.proposedEdit!.messageId
+                                );
+                              } finally {
+                                setApplyingDiff(false);
+                              }
+                            }
                           : undefined
                       }
                       applyLabel="اعمال و ذخیره در فایل"
@@ -1246,7 +1291,7 @@ export function AICodeEditorWorkspace({
 
               {/* Status Bar */}
               <footer
-                className="h-6 px-3 bg-[#161b22] border-t border-white/[0.08] flex items-center justify-between text-[10.5px] font-mono text-zinc-400 shrink-0"
+                className="h-6 px-3 bg-[#0f1014] border-t border-white/[0.06] flex items-center justify-between text-[10.5px] font-mono text-zinc-400 shrink-0"
                 dir="ltr"
               >
                 <div className="flex items-center gap-3 min-w-0">
@@ -1317,10 +1362,10 @@ export function AICodeEditorWorkspace({
                   : sidebarOpen
                   ? 'hidden lg:flex w-[272px]'
                   : 'hidden'
-              } flex-col shrink-0 bg-[#18181b] border-r border-white/[0.08] h-full min-h-0 overflow-hidden`}
+              } flex-col shrink-0 bg-[#0f1014] border-r border-white/[0.06] h-full min-h-0 overflow-hidden`}
             >
               {/* Side Pane Switcher */}
-              <div className="grid grid-cols-3 border-b border-white/[0.08] bg-[#121215] text-[10.5px] shrink-0">
+              <div className="grid grid-cols-3 border-b border-white/[0.06] bg-[#0b0c10] text-[10.5px] shrink-0">
                 {[
                   { id: 'files' as const, label: 'فایل‌ها', icon: FolderOpen, badge: modifiedFiles.length || 0 },
                   {

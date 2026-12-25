@@ -255,16 +255,16 @@ export function UnifiedAIComposer({
   const canSubmit = !loading && !disabled && (Boolean(value.trim()) || allowEmptySubmit);
 
   const shellCls = darkSurface
-    ? 'bg-[#222225] border-white/[0.09] focus-within:border-white/[0.2] text-zinc-100'
-    : 'bg-zinc-50 border-zinc-200/90 focus-within:border-emerald-500/50 text-zinc-900 dark:bg-[#222225] dark:border-white/[0.09] dark:focus-within:border-white/[0.2] dark:text-zinc-100';
+    ? 'bg-[#16171d] border-white/[0.08] focus-within:border-[#00d294]/40 text-zinc-100'
+    : 'bg-zinc-50 border-zinc-200/90 focus-within:border-emerald-500/50 text-zinc-900 dark:bg-[#16171d] dark:border-white/[0.08] dark:focus-within:border-[#00d294]/40 dark:text-zinc-100';
 
   const iconBtnCls = darkSurface
-    ? 'bg-[#343438] hover:bg-[#404045] text-zinc-200'
-    : 'bg-zinc-200/80 hover:bg-zinc-300/80 text-zinc-700 dark:bg-[#343438] dark:hover:bg-[#404045] dark:text-zinc-200';
+    ? 'bg-[#24262f] hover:bg-[#2d303c] text-zinc-200'
+    : 'bg-zinc-200/80 hover:bg-zinc-300/80 text-zinc-700 dark:bg-[#24262f] dark:hover:bg-[#2d303c] dark:text-zinc-200';
 
   const popoverCls = darkSurface
-    ? 'bg-[#1f1f23] border-white/[0.1] text-zinc-100'
-    : 'bg-white border-zinc-200 text-zinc-900 dark:bg-[#1f1f23] dark:border-white/[0.1] dark:text-zinc-100';
+    ? 'bg-[#15161c] border-white/[0.09] text-zinc-100'
+    : 'bg-white border-zinc-200 text-zinc-900 dark:bg-[#15161c] dark:border-white/[0.09] dark:text-zinc-100';
 
   const modeBtnCls = darkSurface
     ? 'text-zinc-300 hover:text-zinc-100 hover:bg-white/[0.06]'
@@ -371,7 +371,7 @@ export function UnifiedAIComposer({
         <div className="mb-1.5 px-2 text-[10.5px] text-amber-500">{voiceNote}</div>
       )}
 
-      <div className={`rounded-[24px] border transition-colors px-3.5 pt-3 pb-2.5 space-y-2 ${shellCls}`}>
+      <div className={`rounded-2xl border transition-colors px-3.5 pt-3 pb-2.5 space-y-2 ${shellCls}`}>
         {topSlot}
 
         <textarea
