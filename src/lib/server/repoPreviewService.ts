@@ -99,7 +99,11 @@ async function exists(filePath: string): Promise<boolean> {
   try {
     await fs.access(filePath);
     return true;
-  } catch {
+  } catch (err) {
+    const code = (err as { code?: string })?.code;
+    if (code && code !== 'ENOENT') {
+      console.warn(`[repoPreview] exists check failed for ${filePath}:`, code);
+    }
     return false;
   }
 }
@@ -108,7 +112,11 @@ async function isDirectory(filePath: string): Promise<boolean> {
   try {
     const st = await fs.stat(filePath);
     return st.isDirectory();
-  } catch {
+  } catch (err) {
+    const code = (err as { code?: string })?.code;
+    if (code && code !== 'ENOENT') {
+      console.warn(`[repoPreview] stat check failed for ${filePath}:`, code);
+    }
     return false;
   }
 }
@@ -137,19 +145,26 @@ function stopChild(child: ChildProcess | null) {
     } else {
       child.kill('SIGTERM');
     }
-  } catch {
+  } catch (err) {
+    const code = (err as { code?: string })?.code;
+    if (code !== 'ESRCH') {
+      console.warn('[repoPreview] process-group SIGTERM fallback:', err instanceof Error ? err.message : err);
+    }
     try {
       child.kill('SIGTERM');
-    } catch {
-      // ignore
+    } catch (killErr) {
+      console.warn('[repoPreview] child SIGTERM failed:', killErr instanceof Error ? killErr.message : killErr);
     }
   }
   const pid = child.pid;
   setTimeout(() => {
     try {
       if (pid) process.kill(-pid, 'SIGKILL');
-    } catch {
-      // already exited
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code !== 'ESRCH') {
+        console.warn('[repoPreview] process-group SIGKILL failed:', err instanceof Error ? err.message : err);
+      }
     }
   }, 2500).unref();
 }
@@ -214,8 +229,8 @@ export async function detectRepoPreviewConfig(repoId: string): Promise<PreviewDe
         ...(parsed.dependencies || {}),
         ...(parsed.devDependencies || {}),
       };
-    } catch {
-      // ignore invalid package.json — health check will report it
+    } catch (err) {
+      console.warn(`[repoPreview] failed to parse package.json in ${repoId}:`, err instanceof Error ? err.message : err);
     }
   }
 
@@ -467,8 +482,8 @@ export async function runRepoHealthChecks(
           detail: `فایل‌های گمشده یا نیازمند بیلد: ${missing.slice(0, 5).join(', ')}`,
         });
       }
-    } catch {
-      // skip
+    } catch (err) {
+      console.warn(`[repoPreview] html asset check skipped for ${repoId}:`, err instanceof Error ? err.message : err);
     }
   }
 
@@ -495,8 +510,8 @@ export async function runRepoHealthChecks(
         status: hasJson ? 'pass' : 'warn',
         detail: hasJson ? 'فایل tsconfig.json شناسایی شد.' : 'محتوای tsconfig.json غیرمعمول است.',
       });
-    } catch {
-      // skip
+    } catch (err) {
+      console.warn(`[repoPreview] tsconfig check skipped for ${repoId}:`, err instanceof Error ? err.message : err);
     }
   }
 
@@ -743,7 +758,8 @@ export async function resolveStaticPreviewFile(
   let decoded = '';
   try {
     decoded = decodeURIComponent(String(subPath || ''));
-  } catch {
+  } catch (err) {
+    console.warn(`[repoPreview] invalid encoded subPath "${subPath}":`, err instanceof Error ? err.message : err);
     return null;
   }
   const cleaned = decoded

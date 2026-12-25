@@ -152,8 +152,8 @@ function detectStackFromPackageJson(pkgContent: string, allFiles: string[]): str
       devDependencies?: Record<string, string>;
     };
     deps = { ...(parsed.dependencies || {}), ...(parsed.devDependencies || {}) };
-  } catch {
-    // ignore invalid json
+  } catch (err) {
+    console.warn('[backendScanner] failed to parse package.json:', err instanceof Error ? err.message : err);
   }
 
   if (deps.next) stack.add('Next.js');
@@ -213,8 +213,8 @@ export async function scanRepoBackendConnections(repoId: string): Promise<Backen
   if (allPaths.has('package.json')) {
     try {
       pkgContent = (await readRepoFile(repoId, 'package.json', 30_000)).content;
-    } catch {
-      // ignore
+    } catch (err) {
+      console.warn(`[backendScanner] failed to read package.json for ${repoId}:`, err instanceof Error ? err.message : err);
     }
   }
 
@@ -244,7 +244,8 @@ export async function scanRepoBackendConnections(repoId: string): Promise<Backen
     let content = '';
     try {
       content = (await readRepoFile(repoId, filePath, 40_000)).content;
-    } catch {
+    } catch (err) {
+      console.warn(`[backendScanner] skipped backend file ${filePath}:`, err instanceof Error ? err.message : err);
       continue;
     }
 
@@ -303,8 +304,8 @@ export async function scanRepoBackendConnections(repoId: string): Promise<Backen
       if (/(^|\/)(src\/)?lib\/(api|client)\.(ts|tsx|js|jsx)$/.test(filePath) && called.length > 0) {
         apiHelperCalls.set(filePath, called);
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      console.warn(`[backendScanner] skipped frontend file ${filePath}:`, err instanceof Error ? err.message : err);
     }
   }
 

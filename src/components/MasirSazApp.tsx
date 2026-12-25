@@ -47,6 +47,7 @@ import type {
   StageItem,
   SyncReport,
 } from '@/types';
+import { useProjectManager } from '@/hooks/useProjectManager';
 import {
   checkRepoUpdatesApi,
   cloneRepoApi,
@@ -117,8 +118,30 @@ const NAV_ITEMS: Array<{
 
 export function MasirSazApp() {
   const [hydrated, setHydrated] = useState(false);
-  const [projects, setProjects] = useState<ProjectData[]>(() => [createDefaultProject()]);
-  const [activeProjectId, setActiveProjectId] = useState<string>('proj_default');
+  const toastTimerRef = useRef<number | null>(null);
+  const [toast, setToast] = useState<{ text: string; tone: 'ok' | 'err' } | null>(null);
+  const showToast = useCallback((text: string, tone: 'ok' | 'err' = 'ok') => {
+    setToast({ text, tone });
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 2800);
+  }, []);
+
+  const {
+    projects,
+    setProjects,
+    activeProjectId,
+    setActiveProjectId,
+    activeProject,
+    projectsRef,
+    stats,
+    updateProjectById,
+    updateActiveProject,
+    handleToggleStageDone,
+    handleSaveStageHistory,
+    handleApplyStageUpdate,
+    handleReviewCompleted,
+  } = useProjectManager({ showToast });
+
   const [activeTab, setActiveTab] = useState<ActiveTab>('roadmap');
   const [aiSettings, setAISettings] = useState<AISettings>(() => ({ ...DEFAULT_AI_SETTINGS }));
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
@@ -165,7 +188,6 @@ export function MasirSazApp() {
   const [auditLoadingIds, setAuditLoadingIds] = useState<Record<string, boolean>>({});
   const [auditErrorsById, setAuditErrorsById] = useState<Record<string, string>>({});
   const [showSyncReport, setShowSyncReport] = useState(false);
-  const [toast, setToast] = useState<{ text: string; tone: 'ok' | 'err' } | null>(null);
   const [repoSyncStatuses, setRepoSyncStatuses] = useState<
     Record<
       string,
@@ -179,14 +201,10 @@ export function MasirSazApp() {
   const [checkingAllRepos, setCheckingAllRepos] = useState(false);
   const [pullingProjectIds, setPullingProjectIds] = useState<Record<string, boolean>>({});
   const [pullingAllRepos, setPullingAllRepos] = useState(false);
-  const projectsRef = useRef(projects);
   const aiSettingsRef = useRef(aiSettings);
   const autoPullEnabledRef = useRef(autoPullEnabled);
   const checkingReposRef = useRef(false);
   const pullingIdsRef = useRef<Set<string>>(new Set());
-  useEffect(() => {
-    projectsRef.current = projects;
-  }, [projects]);
   useEffect(() => {
     aiSettingsRef.current = aiSettings;
   }, [aiSettings]);
@@ -255,13 +273,6 @@ export function MasirSazApp() {
     aiSettingsRef.current = next;
     setAISettings(next);
     return saveAISettings(next);
-  }, []);
-
-  const toastTimerRef = useRef<number | null>(null);
-  const showToast = useCallback((text: string, tone: 'ok' | 'err' = 'ok') => {
-    setToast({ text, tone });
-    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 2800);
   }, []);
 
   useEffect(() => {
@@ -565,11 +576,6 @@ export function MasirSazApp() {
     };
   }, [hydrated, checkProjectsGitHubStatus]);
 
-  const activeProject = useMemo(
-    () => projects.find((p) => p.id === activeProjectId) || projects[0],
-    [projects, activeProjectId]
-  );
-
   const quickPulling = Boolean(quickPullingIds[activeProject.id]);
   const linkingIdeas = Boolean(linkingIdeaIds[activeProject.id]);
   const generatingRoadmap = Boolean(generatingRoadmapIds[activeProject.id]);
@@ -578,28 +584,6 @@ export function MasirSazApp() {
   const reviewError = reviewErrorsById[activeProject.id] || '';
   const auditLoading = Boolean(auditLoadingIds[activeProject.id]);
   const auditError = auditErrorsById[activeProject.id] || '';
-
-  const stats = useMemo(
-    () => getRoadmapStats(activeProject.roadmap),
-    [activeProject.roadmap]
-  );
-
-  const updateProjectById = useCallback(
-    (targetId: string, updater: (prev: ProjectData) => ProjectData) => {
-      setProjects((prev) =>
-        prev.map((p) =>
-          p.id === targetId
-            ? { ...updater(p), updatedAt: new Date().toISOString() }
-            : p
-        )
-      );
-    },
-    []
-  );
-
-  const updateActiveProject = (updater: (prev: ProjectData) => ProjectData) => {
-    updateProjectById(activeProject.id, updater);
-  };
 
   const handleSelectProject = useCallback(
     (project: ProjectData) => {
@@ -659,109 +643,6 @@ export function MasirSazApp() {
       window.clearTimeout(timer);
     };
   }, [activeProjectId, mobileMenuOpen, projectSwitcherOpen, projects.length, hydrated]);
-
-  const handleToggleStageDone = (phaseId: string, stageId: string) => {
-    updateActiveProject((p) => ({
-      ...p,
-      roadmap: {
-        ...p.roadmap,
-        updatedAt: new Date().toISOString(),
-        phases: p.roadmap.phases.map((ph) =>
-          ph.id !== phaseId
-            ? ph
-            : {
-                ...ph,
-                stages: ph.stages.map((st) =>
-                  st.id === stageId ? { ...st, done: !st.done } : st
-                ),
-              }
-        ),
-      },
-    }));
-  };
-
-  const handleSaveStageHistory = (stageId: string, nextHistory: ChatMessage[]) => {
-    updateActiveProject((p) => ({
-      ...p,
-      roadmap: {
-        ...p.roadmap,
-        phases: p.roadmap.phases.map((ph) => ({
-          ...ph,
-          stages: ph.stages.map((st) =>
-            st.id === stageId ? { ...st, chatHistory: nextHistory } : st
-          ),
-        })),
-      },
-    }));
-  };
-
-  const handleApplyStageUpdate = (
-    stageId: string,
-    patch: Partial<
-      Pick<
-        StageItem,
-        | 'title'
-        | 'description'
-        | 'priority'
-        | 'acceptanceCriteria'
-        | 'targetFiles'
-        | 'prompt'
-        | 'commitMessage'
-        | 'relatedIdeaIds'
-        | 'relatedIdeaNumbers'
-      >
-    >,
-    nextHistory: ChatMessage[]
-  ) => {
-    updateActiveProject((p) => ({
-      ...p,
-      roadmap: {
-        ...p.roadmap,
-        updatedAt: new Date().toISOString(),
-        phases: p.roadmap.phases.map((ph) => ({
-          ...ph,
-          stages: ph.stages.map((st) =>
-            st.id === stageId ? { ...st, ...patch, chatHistory: nextHistory } : st
-          ),
-        })),
-      },
-    }));
-    showToast('تغییرات هوش مصنوعی روی مرحله اعمال شد.');
-  };
-
-  const handleReviewCompleted = (
-    targetProjectId: string,
-    repoId: string | undefined,
-    critique: ProjectCritique,
-    issues: IssueItem[],
-    commitHash?: string
-  ) => {
-    const normalizedCritique: ProjectCritique = {
-      ...critique,
-      commitHash: commitHash || critique.commitHash,
-    };
-    setProjects((prev) =>
-      prev.map((p) => {
-        if (p.id !== targetProjectId) return p;
-        // Ignore stale response if user switched repository while review was running
-        if (repoId && p.repoId && p.repoId !== repoId) return p;
-        return {
-          ...p,
-          review: {
-            ...(p.review || { critique: null, issues: [] }),
-            critique: normalizedCritique,
-            issues,
-            audit: p.review?.audit || null,
-            lastCheckedCommit: commitHash || p.review?.lastCheckedCommit,
-            lastReviewedCommit: commitHash || p.review?.lastReviewedCommit,
-            lastReviewedRepoId: repoId || p.review?.lastReviewedRepoId,
-          },
-          updatedAt: new Date().toISOString(),
-        };
-      })
-    );
-    showToast(repoId ? 'نقد و بررسی کامل پروژه انجام شد.' : 'نقد هدف، ایده‌ها و نقشه راه انجام شد.');
-  };
 
   const runProjectReview = async (
     targetProject: ProjectData,

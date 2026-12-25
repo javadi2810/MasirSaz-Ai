@@ -321,8 +321,11 @@ export async function auditRepoCode(repoId: string): Promise<RepoCodeAudit> {
         }
       }
 
+      const codeOnlyForContext = stripCommentsAndStrings(content);
       const deepFalseMatch = /buildRepoContext\([^)]*deep\s*:\s*false/g;
-      if ((m = deepFalseMatch.exec(content)) !== null) {
+      while ((m = deepFalseMatch.exec(codeOnlyForContext)) !== null) {
+        const rawLine = getLineAtIndex(content, m.index);
+        if (/deepFalseMatch|^\s*(?:const|let|var)\s+.*=\s*\//.test(rawLine)) continue;
         pushFinding({
           severity: 'high',
           category: 'AI Context',
@@ -332,6 +335,7 @@ export async function auditRepoCode(repoId: string): Promise<RepoCodeAudit> {
           evidence: 'buildRepoContext(..., { deep: false })',
           impact: 'هوش مصنوعی در این بخش به نسخه عمیق تمام فایل‌های پروژه دسترسی ندارد و ممکن است تحلیل ناقص یا اشتباه بدهد.',
         });
+        break;
       }
     }
 

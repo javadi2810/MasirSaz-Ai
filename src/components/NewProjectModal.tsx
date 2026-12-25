@@ -102,7 +102,7 @@ export function NewProjectModal({ open, onClose, onCreate }: NewProjectModalProp
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder={mode === 'blank' ? 'مثلاً: وب‌سایت آموزشی جدید من' : 'مثلاً: فروشگاه اینستاگرام'}
-              className="w-full rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-[#09090b] px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#00d294]"
+              className="w-full rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-[#09090b] px-3.5 py-2.5 text-base text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#00d294]"
             />
           </div>
 
@@ -162,7 +162,7 @@ export function NewProjectModal({ open, onClose, onCreate }: NewProjectModalProp
                   }
                 }}
                 placeholder="https://github.com/owner/repo یا owner/repo"
-                className="w-full rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-[#09090b] px-3.5 py-2.5 text-xs font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#00d294]"
+                className="w-full rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-[#09090b] px-3.5 py-2.5 text-base font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#00d294]"
               />
             </div>
           )}
@@ -176,7 +176,7 @@ export function NewProjectModal({ open, onClose, onCreate }: NewProjectModalProp
               value={mainGoal}
               onChange={(e) => setMainGoal(e.target.value)}
               placeholder="از این سایت چی می‌خواهی؟ برای چه کاربرانی است؟ چه امکاناتی مهم‌تر هستند؟"
-              className="w-full rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-[#09090b] px-3.5 py-2 text-xs sm:text-sm leading-6 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#00d294]"
+              className="w-full rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-[#09090b] px-3.5 py-2 text-base leading-6 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#00d294]"
             />
           </div>
 
@@ -188,7 +188,7 @@ export function NewProjectModal({ open, onClose, onCreate }: NewProjectModalProp
               value={ideas}
               onChange={(e) => setIdeas(e.target.value)}
               placeholder="هر نکته یا ایده اولیه که توی ذهنت هست..."
-              className="w-full rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-[#09090b] px-3.5 py-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#00d294]"
+              className="w-full rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-[#09090b] px-3.5 py-2 text-base text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#00d294]"
             />
           </div>
 

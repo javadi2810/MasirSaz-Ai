@@ -199,7 +199,7 @@ export function BrowserTestSection({
             value={urlInput}
             onChange={(e) => setUrlInput(e.target.value)}
             placeholder="https://your-project-url.com"
-            className="flex-1 rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-[#09090b] px-3.5 py-2.5 text-base sm:text-sm font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#00d294]"
+            className="flex-1 rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-[#09090b] px-3.5 py-2.5 text-base font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#00d294]"
           />
           <button
             type="submit"
@@ -224,7 +224,7 @@ export function BrowserTestSection({
               onPaste={(e) => void handlePaste(e)}
               rows={2}
               placeholder="اختیاری: بنویس کدام دکمه یا صفحه کار نمی‌کند (می‌توانی اسکرین‌شات را هم Paste کنی یا پیوست بزنی)..."
-              className="w-full rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-[#09090b] px-3.5 py-2.5 text-base sm:text-xs text-slate-900 dark:text-slate-100 leading-6 focus:outline-none focus:ring-2 focus:ring-[#00d294]"
+              className="w-full rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-[#09090b] px-3.5 py-2.5 text-base text-slate-900 dark:text-slate-100 leading-6 focus:outline-none focus:ring-2 focus:ring-[#00d294]"
             />
             {attachments.length > 0 && (
               <AttachmentPreviewStrip

@@ -34,12 +34,32 @@ function resolveInitialReposBaseDir(): string {
     fsSync.mkdirSync(defaultDir, { recursive: true });
     fsSync.accessSync(defaultDir, fsSync.constants.W_OK);
     return defaultDir;
-  } catch {
+  } catch (err) {
+    console.warn('[gitService] default repos dir not writable, falling back to tmpdir:', err instanceof Error ? err.message : err);
     return path.join(os.tmpdir(), 'masirsaz-repos');
   }
 }
 
 export let REPOS_BASE_DIR = resolveInitialReposBaseDir();
+
+export class RepoNotFoundOnDiskError extends Error {
+  readonly code = 'REPO_MISSING_ON_DISK' as const;
+  readonly repoId: string;
+  readonly needsReclone = true;
+
+  constructor(repoId: string, detail?: string) {
+    super(
+      detail ||
+        `ریپازیتوری «${repoId}» روی دیسک موقت سرور یافت نشد (احتمالاً سرور ری‌استارت شده یا پوشه موقت پاک شده است). لطفاً دوباره کلون کنید.`
+    );
+    this.name = 'RepoNotFoundOnDiskError';
+    this.repoId = repoId;
+  }
+}
+
+export function isEnoentError(err: unknown): boolean {
+  return (err as { code?: string })?.code === 'ENOENT';
+}
 
 async function ensureWritableReposBaseDir(): Promise<string> {
   try {
@@ -52,6 +72,7 @@ async function ensureWritableReposBaseDir(): Promise<string> {
       const tmpBase = path.join(os.tmpdir(), 'masirsaz-repos');
       await fs.mkdir(tmpBase, { recursive: true });
       REPOS_BASE_DIR = tmpBase;
+      console.warn(`[gitService] switched REPOS_BASE_DIR to ${tmpBase} (${code})`);
       return REPOS_BASE_DIR;
     }
     throw err;
@@ -82,7 +103,10 @@ async function readStoredRepoMeta(repoDir: string): Promise<StoredRepoMeta | nul
   try {
     const raw = await fs.readFile(path.join(repoDir, '.masirsaz-meta.json'), 'utf-8');
     return JSON.parse(raw) as StoredRepoMeta;
-  } catch {
+  } catch (err) {
+    if (!isEnoentError(err)) {
+      console.warn(`[gitService] failed to read metadata in ${repoDir}:`, err instanceof Error ? err.message : err);
+    }
     return null;
   }
 }
@@ -91,7 +115,10 @@ async function hasGitDirectory(repoDir: string): Promise<boolean> {
   try {
     const st = await fs.stat(/*turbopackIgnore: true*/ path.join(repoDir, '.git'));
     return st.isDirectory();
-  } catch {
+  } catch (err) {
+    if (!isEnoentError(err)) {
+      console.warn(`[gitService] failed to inspect .git in ${repoDir}:`, err instanceof Error ? err.message : err);
+    }
     return false;
   }
 }
@@ -102,7 +129,8 @@ async function isGitBinaryAvailable(): Promise<boolean> {
   try {
     await execFileAsync('git', ['--version'], { timeout: 5_000, shell: false });
     cachedHasGitBinary = true;
-  } catch {
+  } catch (err) {
+    console.warn('[gitService] git binary unavailable, will use GitHub API fallback:', err instanceof Error ? err.message : err);
     cachedHasGitBinary = false;
   }
   return cachedHasGitBinary;
@@ -402,7 +430,8 @@ async function cloneIntoDir(
           { timeoutMs: 75_000 }
         );
         return { tokenIgnored: true };
-      } catch {
+      } catch (fallbackErr) {
+        console.warn('[gitService] tokenless clone fallback failed:', fallbackErr instanceof Error ? fallbackErr.message : fallbackErr);
         throw err;
       }
     }
@@ -472,7 +501,8 @@ async function pullOrResetReadOnlyClone(
       try {
         await attempt(undefined);
         return { tokenIgnored: true };
-      } catch {
+      } catch (fallbackErr) {
+        console.warn('[gitService] tokenless pull/reset fallback failed:', fallbackErr instanceof Error ? fallbackErr.message : fallbackErr);
         throw err;
       }
     }
@@ -810,7 +840,8 @@ export async function checkRepoRemoteUpdates(
           cwd: repoDir,
           timeoutMs: 12_000,
         });
-      } catch {
+      } catch (fallbackErr) {
+        console.warn('[gitService] tokenless ls-remote fallback failed:', fallbackErr instanceof Error ? fallbackErr.message : fallbackErr);
         throw formatGitError(err, 'check', { githubToken, hadToken });
       }
     } else {
@@ -842,10 +873,14 @@ export async function listClonedRepos(): Promise<RepoSummary[]> {
   let baseDir: string;
   try {
     baseDir = await ensureWritableReposBaseDir();
-  } catch {
+  } catch (err) {
+    console.warn('[gitService] listClonedRepos failed to prepare base dir:', err instanceof Error ? err.message : err);
     return [];
   }
-  const entries = await fs.readdir(baseDir, { withFileTypes: true }).catch(() => []);
+  const entries = await fs.readdir(baseDir, { withFileTypes: true }).catch((err) => {
+    console.warn('[gitService] listClonedRepos readdir failed:', err instanceof Error ? err.message : err);
+    return [];
+  });
   const results: RepoSummary[] = [];
 
   for (const entry of entries) {
@@ -862,8 +897,8 @@ export async function listClonedRepos(): Promise<RepoSummary[]> {
         meta.lastSyncedAt
       );
       results.push(summary);
-    } catch {
-      // skip incomplete folders
+    } catch (err) {
+      console.warn(`[gitService] skipped incomplete repo dir ${entry.name}:`, err instanceof Error ? err.message : err);
     }
   }
 
@@ -909,7 +944,15 @@ export async function getRepoTree(
     }
   }
 
-  await walk(repoDir, 0);
+  try {
+    await walk(repoDir, 0);
+  } catch (err) {
+    if (isEnoentError(err)) {
+      console.warn(`[gitService] repo directory missing during getRepoTree (${repoId}):`, repoDir);
+      throw new RepoNotFoundOnDiskError(repoId);
+    }
+    throw err;
+  }
   return collected;
 }
 
@@ -922,8 +965,22 @@ export async function readRepoFile(
   if (isSensitiveRepoFile(normalizedRel)) {
     throw new Error('دسترسی به این فایل حساس مجاز نیست.');
   }
-  const realRepo = await fs.realpath(/*turbopackIgnore: true*/ repoDir);
-  const realFile = await fs.realpath(/*turbopackIgnore: true*/ filePath);
+  let realRepo: string;
+  let realFile: string;
+  try {
+    realRepo = await fs.realpath(/*turbopackIgnore: true*/ repoDir);
+    realFile = await fs.realpath(/*turbopackIgnore: true*/ filePath);
+  } catch (err) {
+    if (isEnoentError(err)) {
+      const repoExists = await fs.access(repoDir).then(() => true).catch(() => false);
+      if (!repoExists) {
+        console.warn(`[gitService] repo directory missing during readRepoFile (${repoId})`);
+        throw new RepoNotFoundOnDiskError(repoId);
+      }
+      throw new Error(`فایل «${normalizedRel}» در مخزن «${repoId}» یافت نشد.`);
+    }
+    throw err;
+  }
   if (!realFile.startsWith(realRepo + path.sep)) {
     throw new Error('مسیر فایل خارج از محدوده مخزن است.');
   }
@@ -1140,36 +1197,36 @@ function getContextBudget(provider?: string, deep = true): {
   const p = String(provider || 'server_gemini').toLowerCase();
   if (p === 'custom') {
     return {
-      maxTotalChars: deep ? 220_000 : 140_000,
+      maxTotalChars: 700_000,
       maxFiles: deep ? 140 : 90,
-      perFileLimit: 60_000,
+      perFileLimit: 150_000,
       treeFetchLimit: 5000,
       treeShowLimit: 2500,
     };
   }
   if (p === 'openai') {
     return {
-      maxTotalChars: deep ? 360_000 : 240_000,
+      maxTotalChars: deep ? 750_000 : 700_000,
       maxFiles: deep ? 220 : 140,
-      perFileLimit: 110_000,
+      perFileLimit: 160_000,
       treeFetchLimit: 5000,
       treeShowLimit: 3000,
     };
   }
   if (p === 'anthropic') {
     return {
-      maxTotalChars: deep ? 550_000 : 360_000,
+      maxTotalChars: deep ? 850_000 : 750_000,
       maxFiles: deep ? 300 : 200,
-      perFileLimit: 150_000,
+      perFileLimit: 180_000,
       treeFetchLimit: 5000,
       treeShowLimit: 3500,
     };
   }
   // gemini, server_gemini — leverages large context window so small/medium/full apps load 100% verbatim
   return {
-    maxTotalChars: deep ? 900_000 : 600_000,
+    maxTotalChars: deep ? 900_000 : 800_000,
     maxFiles: deep ? 400 : 260,
-    perFileLimit: 200_000,
+    perFileLimit: 220_000,
     treeFetchLimit: 5000,
     treeShowLimit: 4000,
   };
@@ -1217,6 +1274,7 @@ export interface RepoContextResult {
   referencedFiles: string[];
   headCommitHash?: string;
   missing?: boolean;
+  needsReclone?: boolean;
   totalFiles?: number;
   truncatedFiles?: string[];
   omittedFiles?: string[];
@@ -1227,6 +1285,49 @@ export interface RepoContextResult {
     url?: string;
     branch?: string;
   };
+}
+
+/**
+ * Ensures a cloned repository is present on disk (ephemeral /tmp recovery).
+ * If missing and a valid repoUrl is supplied, attempts an automatic re-clone.
+ */
+export async function ensureRepoAvailableOrReclone(
+  repoId: string,
+  repoUrl?: string,
+  githubToken?: string
+): Promise<{ exists: boolean; recloned: boolean; summary?: RepoSummary; error?: string }> {
+  try {
+    const repoDir = resolveSafeRepoDir(repoId);
+    const hasDir = await hasGitDirectory(repoDir);
+    const meta = await readStoredRepoMeta(repoDir);
+    if (hasDir || meta) {
+      return { exists: true, recloned: false };
+    }
+  } catch (err) {
+    console.warn(`[gitService] invalid repoId in ensureRepoAvailableOrReclone (${repoId}):`, err instanceof Error ? err.message : err);
+    return {
+      exists: false,
+      recloned: false,
+      error: `شناسه مخزن (${repoId}) نامعتبر است.`,
+    };
+  }
+
+  if (!repoUrl) {
+    return {
+      exists: false,
+      recloned: false,
+      error: `مخزن «${repoId}» روی دیسک موقت سرور یافت نشد. لطفاً دوباره کلون کنید.`,
+    };
+  }
+
+  try {
+    const res = await cloneOrPullRepo(repoUrl, githubToken);
+    return { exists: true, recloned: true, summary: res.summary };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'خطا در کلون خودکار مجدد مخزن.';
+    console.warn(`[gitService] auto re-clone failed for ${repoId}:`, msg);
+    return { exists: false, recloned: false, error: msg };
+  }
 }
 
 /**
@@ -1263,20 +1364,23 @@ export async function buildRepoContext(
     storedMeta = await readStoredRepoMeta(repoDir);
     if (!hasGitDir && !storedMeta) {
       return {
-        text: `خطا: ریپازیتوری انتخاب‌شده (repoId: ${repoId}) روی سرور یافت نشد. احتمالاً سرور ری‌استارت شده یا هنوز کلون نشده است؛ لازم است دوباره کلون شود.`,
+        text: `خطا: ریپازیتوری انتخاب‌شده (repoId: ${repoId}) روی دیسک موقت سرور یافت نشد. احتمالاً سرور ری‌استارت شده یا هنوز کلون نشده است؛ لازم است دوباره کلون شود.`,
         referencedFiles: [],
         missing: true,
+        needsReclone: true,
         totalFiles: 0,
         truncatedFiles: [],
         omittedFiles: [],
         repoIdentity: { repoId },
       };
     }
-  } catch {
+  } catch (err) {
+    console.warn(`[gitService] buildRepoContext failed to resolve ${repoId}:`, err instanceof Error ? err.message : err);
     return {
       text: `خطا: شناسه ریپازیتوری انتخاب‌شده (${repoId}) نامعتبر است یا روی سرور موجود نیست.`,
       referencedFiles: [],
       missing: true,
+      needsReclone: true,
       totalFiles: 0,
       truncatedFiles: [],
       omittedFiles: [],
@@ -1295,7 +1399,10 @@ export async function buildRepoContext(
           ? await runReadOnlyGit(['status', '--porcelain', '-uall'], {
               cwd: repoDir,
               timeoutMs: 8_000,
-            }).catch(() => '')
+            }).catch((err) => {
+              console.warn(`[gitService] git status check failed for ${repoId}:`, err instanceof Error ? err.message : err);
+              return '';
+            })
           : '';
         const hasLocalEdits = dirtyRaw
           .split('\n')
@@ -1308,8 +1415,8 @@ export async function buildRepoContext(
           await pullExistingRepo(repoId, opts.githubToken);
           autoSyncNote = 'آخرین تغییرات از گیت‌هاب بررسی و همگام‌سازی شد.';
         }
-      } catch {
-        // Offline, rate-limited, or private repo without token — keep using local clone
+      } catch (err) {
+        console.warn(`[gitService] autoSync skipped for ${repoId}:`, err instanceof Error ? err.message : err);
       }
     }
   }
@@ -1505,8 +1612,8 @@ export async function buildRepoContext(
       );
       referencedFiles.push(rel);
       totalChars += piece.length;
-    } catch {
-      // skip unreadable/binary
+    } catch (err) {
+      console.warn(`[gitService] skipped unreadable file ${rel} in buildRepoContext:`, err instanceof Error ? err.message : err);
     }
   }
 
@@ -1639,7 +1746,10 @@ export async function deleteClonedRepo(repoId: string): Promise<{ deleted: boole
   return withRepoLock(path.basename(repoDir), async () => {
     try {
       await fs.access(repoDir);
-    } catch {
+    } catch (err) {
+      if (!isEnoentError(err)) {
+        console.warn(`[gitService] access check failed before deleting ${repoId}:`, err instanceof Error ? err.message : err);
+      }
       return { deleted: false };
     }
     await fs.rm(repoDir, { recursive: true, force: true });
@@ -1681,20 +1791,23 @@ export async function buildCompactRepoContext(
     storedMeta = await readStoredRepoMeta(repoDir);
     if (!hasGitDir && !storedMeta) {
       return {
-        text: `ریپازیتوری ${repoId} روی سرور یافت نشد.`,
+        text: `ریپازیتوری ${repoId} روی دیسک موقت سرور یافت نشد. لطفاً دوباره کلون کنید.`,
         referencedFiles: [],
         missing: true,
+        needsReclone: true,
         totalFiles: 0,
         truncatedFiles: [],
         omittedFiles: [],
         repoIdentity: { repoId },
       };
     }
-  } catch {
+  } catch (err) {
+    console.warn(`[gitService] buildCompactRepoContext failed to resolve ${repoId}:`, err instanceof Error ? err.message : err);
     return {
       text: `شناسه ریپازیتوری ${repoId} نامعتبر است.`,
       referencedFiles: [],
       missing: true,
+      needsReclone: true,
       totalFiles: 0,
       truncatedFiles: [],
       omittedFiles: [],
@@ -1768,8 +1881,8 @@ export async function buildCompactRepoContext(
       snippets.push(`--- ${rel} ---\n${excerpt}${cutNote}`);
       referencedFiles.push(rel);
       usedChars += excerpt.length;
-    } catch {
-      // skip unreadable
+    } catch (err) {
+      console.warn(`[gitService] skipped unreadable file ${rel} in buildCompactRepoContext:`, err instanceof Error ? err.message : err);
     }
   }
 

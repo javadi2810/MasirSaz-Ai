@@ -1,8 +1,7 @@
 // server.ts
 import "dotenv/config";
 import express from "express";
-import fs10 from "node:fs";
-import http2 from "node:http";
+import fs11 from "node:fs";
 import path12 from "node:path";
 import { createServer as createViteServer } from "vite";
 
@@ -28,13 +27,6 @@ var NextResponse = class _NextResponse extends Response {
     });
   }
 };
-
-// src/lib/server/repoPreviewService.ts
-import { spawn } from "node:child_process";
-import fs3 from "node:fs/promises";
-import http from "node:http";
-import net from "node:net";
-import path4 from "node:path";
 
 // src/lib/server/gitService.ts
 import { execFile } from "node:child_process";
@@ -617,11 +609,26 @@ function resolveInitialReposBaseDir() {
     fsSync.mkdirSync(defaultDir, { recursive: true });
     fsSync.accessSync(defaultDir, fsSync.constants.W_OK);
     return defaultDir;
-  } catch {
+  } catch (err) {
+    console.warn("[gitService] default repos dir not writable, falling back to tmpdir:", err instanceof Error ? err.message : err);
     return path3.join(os.tmpdir(), "masirsaz-repos");
   }
 }
 var REPOS_BASE_DIR = resolveInitialReposBaseDir();
+var RepoNotFoundOnDiskError = class extends Error {
+  constructor(repoId, detail) {
+    super(
+      detail || `\u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \xAB${repoId}\xBB \u0631\u0648\u06CC \u062F\u06CC\u0633\u06A9 \u0645\u0648\u0642\u062A \u0633\u0631\u0648\u0631 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F (\u0627\u062D\u062A\u0645\u0627\u0644\u0627\u064B \u0633\u0631\u0648\u0631 \u0631\u06CC\u200C\u0627\u0633\u062A\u0627\u0631\u062A \u0634\u062F\u0647 \u06CC\u0627 \u067E\u0648\u0634\u0647 \u0645\u0648\u0642\u062A \u067E\u0627\u06A9 \u0634\u062F\u0647 \u0627\u0633\u062A). \u0644\u0637\u0641\u0627\u064B \u062F\u0648\u0628\u0627\u0631\u0647 \u06A9\u0644\u0648\u0646 \u06A9\u0646\u06CC\u062F.`
+    );
+    this.code = "REPO_MISSING_ON_DISK";
+    this.needsReclone = true;
+    this.name = "RepoNotFoundOnDiskError";
+    this.repoId = repoId;
+  }
+};
+function isEnoentError(err) {
+  return err?.code === "ENOENT";
+}
 async function ensureWritableReposBaseDir() {
   try {
     await fs2.mkdir(REPOS_BASE_DIR, { recursive: true });
@@ -633,6 +640,7 @@ async function ensureWritableReposBaseDir() {
       const tmpBase = path3.join(os.tmpdir(), "masirsaz-repos");
       await fs2.mkdir(tmpBase, { recursive: true });
       REPOS_BASE_DIR = tmpBase;
+      console.warn(`[gitService] switched REPOS_BASE_DIR to ${tmpBase} (${code})`);
       return REPOS_BASE_DIR;
     }
     throw err;
@@ -647,7 +655,10 @@ async function readStoredRepoMeta(repoDir) {
   try {
     const raw = await fs2.readFile(path3.join(repoDir, ".masirsaz-meta.json"), "utf-8");
     return JSON.parse(raw);
-  } catch {
+  } catch (err) {
+    if (!isEnoentError(err)) {
+      console.warn(`[gitService] failed to read metadata in ${repoDir}:`, err instanceof Error ? err.message : err);
+    }
     return null;
   }
 }
@@ -658,7 +669,10 @@ async function hasGitDirectory(repoDir) {
       path3.join(repoDir, ".git")
     );
     return st.isDirectory();
-  } catch {
+  } catch (err) {
+    if (!isEnoentError(err)) {
+      console.warn(`[gitService] failed to inspect .git in ${repoDir}:`, err instanceof Error ? err.message : err);
+    }
     return false;
   }
 }
@@ -668,7 +682,8 @@ async function isGitBinaryAvailable() {
   try {
     await execFileAsync("git", ["--version"], { timeout: 5e3, shell: false });
     cachedHasGitBinary = true;
-  } catch {
+  } catch (err) {
+    console.warn("[gitService] git binary unavailable, will use GitHub API fallback:", err instanceof Error ? err.message : err);
     cachedHasGitBinary = false;
   }
   return cachedHasGitBinary;
@@ -898,7 +913,8 @@ async function cloneIntoDir(url, targetDir, githubToken) {
           { timeoutMs: 75e3 }
         );
         return { tokenIgnored: true };
-      } catch {
+      } catch (fallbackErr) {
+        console.warn("[gitService] tokenless clone fallback failed:", fallbackErr instanceof Error ? fallbackErr.message : fallbackErr);
         throw err;
       }
     }
@@ -955,7 +971,8 @@ async function pullOrResetReadOnlyClone(repoDir, githubToken, opts) {
       try {
         await attempt(void 0);
         return { tokenIgnored: true };
-      } catch {
+      } catch (fallbackErr) {
+        console.warn("[gitService] tokenless pull/reset fallback failed:", fallbackErr instanceof Error ? fallbackErr.message : fallbackErr);
         throw err;
       }
     }
@@ -1230,7 +1247,8 @@ async function checkRepoRemoteUpdates(repoId, githubToken) {
           cwd: repoDir,
           timeoutMs: 12e3
         });
-      } catch {
+      } catch (fallbackErr) {
+        console.warn("[gitService] tokenless ls-remote fallback failed:", fallbackErr instanceof Error ? fallbackErr.message : fallbackErr);
         throw formatGitError(err, "check", { githubToken, hadToken });
       }
     } else {
@@ -1259,10 +1277,14 @@ async function listClonedRepos() {
   let baseDir;
   try {
     baseDir = await ensureWritableReposBaseDir();
-  } catch {
+  } catch (err) {
+    console.warn("[gitService] listClonedRepos failed to prepare base dir:", err instanceof Error ? err.message : err);
     return [];
   }
-  const entries = await fs2.readdir(baseDir, { withFileTypes: true }).catch(() => []);
+  const entries = await fs2.readdir(baseDir, { withFileTypes: true }).catch((err) => {
+    console.warn("[gitService] listClonedRepos readdir failed:", err instanceof Error ? err.message : err);
+    return [];
+  });
   const results = [];
   for (const entry of entries) {
     if (!entry.isDirectory() || entry.name.startsWith(".tmp_")) continue;
@@ -1278,7 +1300,8 @@ async function listClonedRepos() {
         meta.lastSyncedAt
       );
       results.push(summary);
-    } catch {
+    } catch (err) {
+      console.warn(`[gitService] skipped incomplete repo dir ${entry.name}:`, err instanceof Error ? err.message : err);
     }
   }
   return results.sort((a, b) => b.lastSyncedAt.localeCompare(a.lastSyncedAt));
@@ -1316,7 +1339,15 @@ async function getRepoTree(repoId, maxEntries = 1200) {
       }
     }
   }
-  await walk(repoDir, 0);
+  try {
+    await walk(repoDir, 0);
+  } catch (err) {
+    if (isEnoentError(err)) {
+      console.warn(`[gitService] repo directory missing during getRepoTree (${repoId}):`, repoDir);
+      throw new RepoNotFoundOnDiskError(repoId);
+    }
+    throw err;
+  }
   return collected;
 }
 async function readRepoFile(repoId, relPath, maxBytes = 9e4) {
@@ -1324,14 +1355,28 @@ async function readRepoFile(repoId, relPath, maxBytes = 9e4) {
   if (isSensitiveRepoFile(normalizedRel)) {
     throw new Error("\u062F\u0633\u062A\u0631\u0633\u06CC \u0628\u0647 \u0627\u06CC\u0646 \u0641\u0627\u06CC\u0644 \u062D\u0633\u0627\u0633 \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A.");
   }
-  const realRepo = await fs2.realpath(
-    /*turbopackIgnore: true*/
-    repoDir
-  );
-  const realFile = await fs2.realpath(
-    /*turbopackIgnore: true*/
-    filePath
-  );
+  let realRepo;
+  let realFile;
+  try {
+    realRepo = await fs2.realpath(
+      /*turbopackIgnore: true*/
+      repoDir
+    );
+    realFile = await fs2.realpath(
+      /*turbopackIgnore: true*/
+      filePath
+    );
+  } catch (err) {
+    if (isEnoentError(err)) {
+      const repoExists = await fs2.access(repoDir).then(() => true).catch(() => false);
+      if (!repoExists) {
+        console.warn(`[gitService] repo directory missing during readRepoFile (${repoId})`);
+        throw new RepoNotFoundOnDiskError(repoId);
+      }
+      throw new Error(`\u0641\u0627\u06CC\u0644 \xAB${normalizedRel}\xBB \u062F\u0631 \u0645\u062E\u0632\u0646 \xAB${repoId}\xBB \u06CC\u0627\u0641\u062A \u0646\u0634\u062F.`);
+    }
+    throw err;
+  }
   if (!realFile.startsWith(realRepo + path3.sep)) {
     throw new Error("\u0645\u0633\u06CC\u0631 \u0641\u0627\u06CC\u0644 \u062E\u0627\u0631\u062C \u0627\u0632 \u0645\u062D\u062F\u0648\u062F\u0647 \u0645\u062E\u0632\u0646 \u0627\u0633\u062A.");
   }
@@ -1491,35 +1536,35 @@ function getContextBudget(provider, deep = true) {
   const p = String(provider || "server_gemini").toLowerCase();
   if (p === "custom") {
     return {
-      maxTotalChars: deep ? 22e4 : 14e4,
+      maxTotalChars: 7e5,
       maxFiles: deep ? 140 : 90,
-      perFileLimit: 6e4,
+      perFileLimit: 15e4,
       treeFetchLimit: 5e3,
       treeShowLimit: 2500
     };
   }
   if (p === "openai") {
     return {
-      maxTotalChars: deep ? 36e4 : 24e4,
+      maxTotalChars: deep ? 75e4 : 7e5,
       maxFiles: deep ? 220 : 140,
-      perFileLimit: 11e4,
+      perFileLimit: 16e4,
       treeFetchLimit: 5e3,
       treeShowLimit: 3e3
     };
   }
   if (p === "anthropic") {
     return {
-      maxTotalChars: deep ? 55e4 : 36e4,
+      maxTotalChars: deep ? 85e4 : 75e4,
       maxFiles: deep ? 300 : 200,
-      perFileLimit: 15e4,
+      perFileLimit: 18e4,
       treeFetchLimit: 5e3,
       treeShowLimit: 3500
     };
   }
   return {
-    maxTotalChars: deep ? 9e5 : 6e5,
+    maxTotalChars: deep ? 9e5 : 8e5,
     maxFiles: deep ? 400 : 260,
-    perFileLimit: 2e5,
+    perFileLimit: 22e4,
     treeFetchLimit: 5e3,
     treeShowLimit: 4e3
   };
@@ -1571,20 +1616,23 @@ async function buildRepoContext(repoId, opts = {}) {
     storedMeta = await readStoredRepoMeta(repoDir);
     if (!hasGitDir2 && !storedMeta) {
       return {
-        text: `\u062E\u0637\u0627: \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647 (repoId: ${repoId}) \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F. \u0627\u062D\u062A\u0645\u0627\u0644\u0627\u064B \u0633\u0631\u0648\u0631 \u0631\u06CC\u200C\u0627\u0633\u062A\u0627\u0631\u062A \u0634\u062F\u0647 \u06CC\u0627 \u0647\u0646\u0648\u0632 \u06A9\u0644\u0648\u0646 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A\u061B \u0644\u0627\u0632\u0645 \u0627\u0633\u062A \u062F\u0648\u0628\u0627\u0631\u0647 \u06A9\u0644\u0648\u0646 \u0634\u0648\u062F.`,
+        text: `\u062E\u0637\u0627: \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647 (repoId: ${repoId}) \u0631\u0648\u06CC \u062F\u06CC\u0633\u06A9 \u0645\u0648\u0642\u062A \u0633\u0631\u0648\u0631 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F. \u0627\u062D\u062A\u0645\u0627\u0644\u0627\u064B \u0633\u0631\u0648\u0631 \u0631\u06CC\u200C\u0627\u0633\u062A\u0627\u0631\u062A \u0634\u062F\u0647 \u06CC\u0627 \u0647\u0646\u0648\u0632 \u06A9\u0644\u0648\u0646 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A\u061B \u0644\u0627\u0632\u0645 \u0627\u0633\u062A \u062F\u0648\u0628\u0627\u0631\u0647 \u06A9\u0644\u0648\u0646 \u0634\u0648\u062F.`,
         referencedFiles: [],
         missing: true,
+        needsReclone: true,
         totalFiles: 0,
         truncatedFiles: [],
         omittedFiles: [],
         repoIdentity: { repoId }
       };
     }
-  } catch {
+  } catch (err) {
+    console.warn(`[gitService] buildRepoContext failed to resolve ${repoId}:`, err instanceof Error ? err.message : err);
     return {
       text: `\u062E\u0637\u0627: \u0634\u0646\u0627\u0633\u0647 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647 (${repoId}) \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A \u06CC\u0627 \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0645\u0648\u062C\u0648\u062F \u0646\u06CC\u0633\u062A.`,
       referencedFiles: [],
       missing: true,
+      needsReclone: true,
       totalFiles: 0,
       truncatedFiles: [],
       omittedFiles: [],
@@ -1600,7 +1648,10 @@ async function buildRepoContext(repoId, opts = {}) {
         const dirtyRaw = hasGitDir2 ? await runReadOnlyGit(["status", "--porcelain", "-uall"], {
           cwd: repoDir,
           timeoutMs: 8e3
-        }).catch(() => "") : "";
+        }).catch((err) => {
+          console.warn(`[gitService] git status check failed for ${repoId}:`, err instanceof Error ? err.message : err);
+          return "";
+        }) : "";
         const hasLocalEdits = dirtyRaw.split("\n").map((l) => l.trim()).some((l) => l && !l.endsWith(".masirsaz-meta.json"));
         if (hasLocalEdits) {
           autoSyncNote = "\u0628\u0647 \u062F\u0644\u06CC\u0644 \u0648\u062C\u0648\u062F \u062A\u063A\u06CC\u06CC\u0631\u0627\u062A \u0648\u06CC\u0631\u0627\u06CC\u0634\u200C\u0634\u062F\u0647 \u0645\u062D\u0644\u06CC\u060C \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u062E\u0648\u062F\u06A9\u0627\u0631 \u0645\u062A\u0648\u0642\u0641 \u0634\u062F \u062A\u0627 \u06A9\u062F\u0647\u0627\u06CC \u0634\u0645\u0627 \u062D\u0641\u0638 \u0634\u0648\u0646\u062F.";
@@ -1608,7 +1659,8 @@ async function buildRepoContext(repoId, opts = {}) {
           await pullExistingRepo(repoId, opts.githubToken);
           autoSyncNote = "\u0622\u062E\u0631\u06CC\u0646 \u062A\u063A\u06CC\u06CC\u0631\u0627\u062A \u0627\u0632 \u06AF\u06CC\u062A\u200C\u0647\u0627\u0628 \u0628\u0631\u0631\u0633\u06CC \u0648 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0634\u062F.";
         }
-      } catch {
+      } catch (err) {
+        console.warn(`[gitService] autoSync skipped for ${repoId}:`, err instanceof Error ? err.message : err);
       }
     }
   }
@@ -1739,7 +1791,8 @@ ${piece}${tailOutline}`
       );
       referencedFiles.push(rel);
       totalChars += piece.length;
-    } catch {
+    } catch (err) {
+      console.warn(`[gitService] skipped unreadable file ${rel} in buildRepoContext:`, err instanceof Error ? err.message : err);
     }
   }
   const loadedSet = new Set(referencedFiles);
@@ -1859,20 +1912,23 @@ async function buildCompactRepoContext(repoId, opts = {}) {
     storedMeta = await readStoredRepoMeta(repoDir);
     if (!hasGitDir2 && !storedMeta) {
       return {
-        text: `\u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC ${repoId} \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F.`,
+        text: `\u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC ${repoId} \u0631\u0648\u06CC \u062F\u06CC\u0633\u06A9 \u0645\u0648\u0642\u062A \u0633\u0631\u0648\u0631 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F. \u0644\u0637\u0641\u0627\u064B \u062F\u0648\u0628\u0627\u0631\u0647 \u06A9\u0644\u0648\u0646 \u06A9\u0646\u06CC\u062F.`,
         referencedFiles: [],
         missing: true,
+        needsReclone: true,
         totalFiles: 0,
         truncatedFiles: [],
         omittedFiles: [],
         repoIdentity: { repoId }
       };
     }
-  } catch {
+  } catch (err) {
+    console.warn(`[gitService] buildCompactRepoContext failed to resolve ${repoId}:`, err instanceof Error ? err.message : err);
     return {
       text: `\u0634\u0646\u0627\u0633\u0647 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC ${repoId} \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A.`,
       referencedFiles: [],
       missing: true,
+      needsReclone: true,
       totalFiles: 0,
       truncatedFiles: [],
       omittedFiles: [],
@@ -1929,7 +1985,8 @@ async function buildCompactRepoContext(repoId, opts = {}) {
 ${excerpt}${cutNote}`);
       referencedFiles.push(rel);
       usedChars += excerpt.length;
-    } catch {
+    } catch (err) {
+      console.warn(`[gitService] skipped unreadable file ${rel} in buildCompactRepoContext:`, err instanceof Error ? err.message : err);
     }
   }
   const identityLabel = storedMeta?.owner && storedMeta?.repo ? `${storedMeta.owner}/${storedMeta.repo}` : repoId;
@@ -2100,632 +2157,6 @@ if (btn && status) {
   return buildRepoSummary(id, "", "local", slug, now);
 }
 
-// src/lib/server/repoPreviewService.ts
-var MAX_LOGS = 260;
-var IDLE_TTL_MS = 15 * 60 * 1e3;
-var activePreview = null;
-var idleTimer = null;
-function appendLog(state, chunk) {
-  const lines = String(chunk || "").replace(/\r/g, "\n").split("\n").map((l) => l.replace(/\x1b\[[0-9;]*m/g, "").trimEnd()).filter((l) => l.length > 0);
-  if (lines.length === 0) return;
-  state.logs.push(...lines);
-  if (state.logs.length > MAX_LOGS) {
-    state.logs = state.logs.slice(state.logs.length - MAX_LOGS);
-  }
-  state.lastTouchAt = Date.now();
-}
-function buildSafeChildEnv(port) {
-  return {
-    PATH: process.env.PATH || "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-    HOME: process.env.HOME || "/tmp",
-    TMPDIR: process.env.TMPDIR || "/tmp",
-    LANG: process.env.LANG || "C.UTF-8",
-    LC_ALL: process.env.LC_ALL || "C.UTF-8",
-    TERM: "dumb",
-    CI: "1",
-    NO_COLOR: "1",
-    PORT: String(port),
-    HOST: "127.0.0.1",
-    HOSTNAME: "127.0.0.1",
-    NODE_ENV: "development",
-    NEXT_TELEMETRY_DISABLED: "1"
-  };
-}
-async function exists(filePath) {
-  try {
-    await fs3.access(filePath);
-    return true;
-  } catch {
-    return false;
-  }
-}
-async function isDirectory(filePath) {
-  try {
-    const st = await fs3.stat(filePath);
-    return st.isDirectory();
-  } catch {
-    return false;
-  }
-}
-async function findFreePort() {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.unref();
-    srv.on("error", reject);
-    srv.listen(0, "127.0.0.1", () => {
-      const addr = srv.address();
-      const port = typeof addr === "object" && addr ? addr.port : 0;
-      srv.close(() => {
-        if (port > 0) resolve(port);
-        else reject(new Error("No free port available"));
-      });
-    });
-  });
-}
-function stopChild(child) {
-  if (!child || child.killed) return;
-  try {
-    if (child.pid) {
-      process.kill(-child.pid, "SIGTERM");
-    } else {
-      child.kill("SIGTERM");
-    }
-  } catch {
-    try {
-      child.kill("SIGTERM");
-    } catch {
-    }
-  }
-  const pid = child.pid;
-  setTimeout(() => {
-    try {
-      if (pid) process.kill(-pid, "SIGKILL");
-    } catch {
-    }
-  }, 2500).unref();
-}
-function ensureIdleWatcher() {
-  if (idleTimer) return;
-  idleTimer = setInterval(() => {
-    if (activePreview && activePreview.child && Date.now() - activePreview.lastTouchAt > IDLE_TTL_MS) {
-      appendLog(activePreview, "[masirSaz] \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0628\u0647 \u062F\u0644\u06CC\u0644 \u0639\u062F\u0645 \u0627\u0633\u062A\u0641\u0627\u062F\u0647 (\u06F1\u06F5 \u062F\u0642\u06CC\u0642\u0647) \u0645\u062A\u0648\u0642\u0641 \u0634\u062F.");
-      stopPreviewProcess();
-    }
-  }, 6e4);
-  idleTimer.unref();
-}
-function stopPreviewProcess(repoId) {
-  if (!activePreview) return;
-  if (repoId && activePreview.repoId !== repoId) return;
-  const child = activePreview.child;
-  activePreview.child = null;
-  activePreview.port = null;
-  activePreview.status = "stopped";
-  stopChild(child);
-}
-process.once("SIGTERM", () => stopPreviewProcess());
-process.once("SIGINT", () => stopPreviewProcess());
-process.once("exit", () => {
-  if (activePreview?.child) stopChild(activePreview.child);
-});
-function getActivePreviewProxyTarget(repoId) {
-  if (!activePreview) return null;
-  if (activePreview.repoId !== repoId) return null;
-  if (activePreview.status !== "running" || !activePreview.port) return null;
-  activePreview.lastTouchAt = Date.now();
-  return { port: activePreview.port };
-}
-async function detectRepoPreviewConfig(repoId) {
-  const repoDir = resolveSafeRepoDir(repoId);
-  await fs3.access(repoDir);
-  const pkgPath = path4.join(repoDir, "package.json");
-  const hasPackageJson = await exists(pkgPath);
-  const hasNodeModules = await isDirectory(path4.join(repoDir, "node_modules"));
-  const hasEnvExample = await exists(path4.join(repoDir, ".env.example")) || await exists(path4.join(repoDir, ".env.local.example"));
-  let scripts = {};
-  let allDeps = {};
-  if (hasPackageJson) {
-    try {
-      const parsed = JSON.parse(await fs3.readFile(pkgPath, "utf-8"));
-      scripts = parsed.scripts && typeof parsed.scripts === "object" ? parsed.scripts : {};
-      allDeps = {
-        ...parsed.dependencies || {},
-        ...parsed.devDependencies || {}
-      };
-    } catch {
-    }
-  }
-  let staticRoot = null;
-  for (const candidate of ["dist", "out", "build", "public", "."]) {
-    const dir = candidate === "." ? repoDir : path4.join(repoDir, candidate);
-    if (await exists(path4.join(dir, "index.html"))) {
-      staticRoot = candidate;
-      break;
-    }
-  }
-  const isNext = Boolean(allDeps.next || await exists(path4.join(repoDir, "next.config.ts")) || await exists(path4.join(repoDir, "next.config.mjs")) || await exists(path4.join(repoDir, "next.config.js")));
-  const isVite = Boolean(allDeps.vite || await exists(path4.join(repoDir, "vite.config.ts")) || await exists(path4.join(repoDir, "vite.config.js")));
-  const isExpress = Boolean(allDeps.express);
-  const isCra = Boolean(allDeps["react-scripts"]);
-  let framework = "unknown";
-  let frameworkLabel = "\u0633\u0627\u062E\u062A\u0627\u0631 \u0639\u0645\u0648\u0645\u06CC / \u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u0628\u0631\u0631\u0633\u06CC";
-  if (isNext) {
-    framework = "nextjs";
-    frameworkLabel = "Next.js";
-  } else if (isVite && isExpress) {
-    framework = "vite";
-    frameworkLabel = "Vite + Express";
-  } else if (isVite) {
-    framework = "vite";
-    frameworkLabel = "Vite / React";
-  } else if (isCra) {
-    framework = "react-cra";
-    frameworkLabel = "Create React App";
-  } else if (isExpress) {
-    framework = "express-node";
-    frameworkLabel = "Node.js / Express";
-  } else if (staticRoot) {
-    framework = "static-html";
-    frameworkLabel = "HTML / CSS / JS \u0627\u0633\u062A\u0627\u062A\u06CC\u06A9";
-  }
-  const canRunDevServer = Boolean(
-    hasPackageJson && (scripts.dev || scripts.start || scripts.preview)
-  );
-  const canRunBuild = Boolean(hasPackageJson && scripts.build);
-  let recommendedMode = "none";
-  if (staticRoot && (framework === "static-html" || staticRoot !== ".")) {
-    recommendedMode = "static";
-  } else if (canRunDevServer) {
-    recommendedMode = "dev_server";
-  } else if (staticRoot) {
-    recommendedMode = "static";
-  }
-  return {
-    framework,
-    frameworkLabel,
-    recommendedMode,
-    staticRoot,
-    hasPackageJson,
-    hasNodeModules,
-    hasEnvExample,
-    scripts,
-    canRunDevServer,
-    canRunBuild
-  };
-}
-function runCommandWithLogs(state, cwd, command, args, timeoutMs, env) {
-  return new Promise((resolve) => {
-    appendLog(state, `$ ${command} ${args.join(" ")}`);
-    const child = spawn(command, args, {
-      cwd,
-      env,
-      shell: false,
-      detached: true,
-      stdio: ["ignore", "pipe", "pipe"]
-    });
-    state.child = child;
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      appendLog(state, `[timeout] \u062F\u0633\u062A\u0648\u0631 \u067E\u0633 \u0627\u0632 ${Math.round(timeoutMs / 1e3)} \u062B\u0627\u0646\u06CC\u0647 \u0645\u062A\u0648\u0642\u0641 \u0634\u062F.`);
-      stopChild(child);
-      if (state.child === child) state.child = null;
-      resolve({ ok: false, code: null });
-    }, timeoutMs);
-    child.stdout?.on("data", (d) => appendLog(state, d.toString("utf-8")));
-    child.stderr?.on("data", (d) => appendLog(state, d.toString("utf-8")));
-    child.on("error", (err) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      appendLog(state, `[error] ${err.message}`);
-      if (state.child === child) state.child = null;
-      resolve({ ok: false, code: null });
-    });
-    child.on("close", (code) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (state.child === child) state.child = null;
-      resolve({ ok: code === 0, code });
-    });
-  });
-}
-function waitForHttpReady(port, timeoutMs = 4e4) {
-  const start = Date.now();
-  return new Promise((resolve) => {
-    const attempt = () => {
-      if (Date.now() - start > timeoutMs) {
-        resolve(false);
-        return;
-      }
-      const req = http.get(
-        { host: "127.0.0.1", port, path: "/", timeout: 2e3 },
-        (res) => {
-          res.resume();
-          resolve((res.statusCode ?? 500) < 500);
-        }
-      );
-      req.on("error", () => setTimeout(attempt, 600));
-      req.on("timeout", () => {
-        req.destroy();
-        setTimeout(attempt, 600);
-      });
-    };
-    attempt();
-  });
-}
-function fetchLocalUrl(port, reqPath, timeoutMs = 5e3) {
-  return new Promise((resolve, reject) => {
-    const req = http.get(
-      { host: "127.0.0.1", port, path: reqPath, timeout: timeoutMs },
-      (res) => {
-        const chunks = [];
-        let total = 0;
-        res.on("data", (chunk) => {
-          if (total < 4e5) {
-            chunks.push(chunk);
-            total += chunk.length;
-          }
-        });
-        res.on("end", () => {
-          resolve({
-            status: res.statusCode ?? 0,
-            body: Buffer.concat(chunks).toString("utf-8")
-          });
-        });
-      }
-    );
-    req.on("error", reject);
-    req.on("timeout", () => {
-      req.destroy(new Error("timeout"));
-    });
-  });
-}
-async function runRepoHealthChecks(repoId, livePort) {
-  const repoDir = resolveSafeRepoDir(repoId);
-  const detection = await detectRepoPreviewConfig(repoId);
-  const checks = [];
-  if (detection.hasPackageJson) {
-    try {
-      const parsed = JSON.parse(await fs3.readFile(path4.join(repoDir, "package.json"), "utf-8"));
-      checks.push({
-        id: "pkg-json",
-        label: "\u0633\u0627\u062E\u062A\u0627\u0631 package.json",
-        status: "pass",
-        detail: `\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A (${parsed.name || "unnamed"}) \xB7 ${Object.keys(detection.scripts).length} \u0627\u0633\u06A9\u0631\u06CC\u067E\u062A \u062A\u0639\u0631\u06CC\u0641 \u0634\u062F\u0647`
-      });
-    } catch (err) {
-      checks.push({
-        id: "pkg-json",
-        label: "\u0633\u0627\u062E\u062A\u0627\u0631 package.json",
-        status: "fail",
-        detail: `\u062E\u0637\u0627\u06CC \u0646\u062D\u0648\u06CC JSON: ${err instanceof Error ? err.message : "\u0646\u0627\u0645\u0639\u062A\u0628\u0631"}`
-      });
-    }
-  } else if (detection.staticRoot) {
-    checks.push({
-      id: "static-entry",
-      label: "\u0641\u0627\u06CC\u0644 \u0648\u0631\u0648\u062F \u0627\u0633\u062A\u0627\u062A\u06CC\u06A9",
-      status: "pass",
-      detail: `\u0641\u0627\u06CC\u0644 ${detection.staticRoot === "." ? "index.html" : `${detection.staticRoot}/index.html`} \u06CC\u0627\u0641\u062A \u0634\u062F \u0648 \u0622\u0645\u0627\u062F\u0647 \u0646\u0645\u0627\u06CC\u0634 \u0627\u0633\u062A.`
-    });
-  } else {
-    checks.push({
-      id: "entry",
-      label: "\u0641\u0627\u06CC\u0644 \u0648\u0631\u0648\u062F \u067E\u0631\u0648\u0698\u0647",
-      status: "warn",
-      detail: "\u0646\u0647 package.json \u0648 \u0646\u0647 index.html \u062F\u0631 \u0631\u06CC\u0634\u0647 \u067E\u0631\u0648\u0698\u0647 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F."
-    });
-  }
-  if (detection.staticRoot) {
-    const htmlRoot = detection.staticRoot === "." ? repoDir : path4.join(repoDir, detection.staticRoot);
-    try {
-      const html = await fs3.readFile(path4.join(htmlRoot, "index.html"), "utf-8");
-      const assetMatches = [...html.matchAll(/(?:src|href)=["']([^"'#?]+)["']/gi)].map((m) => m[1].trim()).filter(
-        (ref) => ref && !ref.startsWith("http://") && !ref.startsWith("https://") && !ref.startsWith("//") && !ref.startsWith("data:") && !ref.startsWith("mailto:") && !ref.startsWith("tel:") && !ref.startsWith("javascript:")
-      );
-      const missing = [];
-      for (const ref of assetMatches.slice(0, 30)) {
-        const cleaned = ref.replace(/^\/+/, "");
-        const resolved = path4.resolve(htmlRoot, cleaned);
-        if (!resolved.startsWith(htmlRoot + path4.sep) && resolved !== htmlRoot) continue;
-        if (!await exists(resolved)) {
-          missing.push(ref);
-        }
-      }
-      if (missing.length === 0) {
-        checks.push({
-          id: "html-assets",
-          label: "\u0633\u0644\u0627\u0645\u062A \u0644\u06CC\u0646\u06A9 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC index.html",
-          status: "pass",
-          detail: `${assetMatches.length} \u0627\u0631\u062C\u0627\u0639 \u0645\u062D\u0644\u06CC \u0628\u0631\u0631\u0633\u06CC \u0634\u062F \u0648 \u0647\u0645\u0647 \u0645\u0648\u062C\u0648\u062F\u0646\u062F.`
-        });
-      } else {
-        checks.push({
-          id: "html-assets",
-          label: "\u0633\u0644\u0627\u0645\u062A \u0644\u06CC\u0646\u06A9 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC index.html",
-          status: detection.framework === "static-html" ? "fail" : "warn",
-          detail: `\u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u06AF\u0645\u0634\u062F\u0647 \u06CC\u0627 \u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u0628\u06CC\u0644\u062F: ${missing.slice(0, 5).join(", ")}`
-        });
-      }
-    } catch {
-    }
-  }
-  if (detection.hasEnvExample) {
-    const hasEnvLocal = await exists(path4.join(repoDir, ".env")) || await exists(path4.join(repoDir, ".env.local"));
-    checks.push({
-      id: "env-check",
-      label: "\u0645\u062A\u063A\u06CC\u0631\u0647\u0627\u06CC \u0645\u062D\u06CC\u0637\u06CC (.env.example)",
-      status: hasEnvLocal ? "pass" : "warn",
-      detail: hasEnvLocal ? "\u0641\u0627\u06CC\u0644 \u0645\u062D\u06CC\u0637\u06CC \u0645\u0648\u062C\u0648\u062F \u0627\u0633\u062A." : "\u0627\u06CC\u0646 \u067E\u0631\u0648\u0698\u0647 \u0641\u0627\u06CC\u0644 .env.example \u062F\u0627\u0631\u062F\u061B \u0627\u06AF\u0631 \u0628\u0647 \u062F\u06CC\u062A\u0627\u0628\u06CC\u0633 \u06CC\u0627 \u06A9\u0644\u06CC\u062F API \u0646\u06CC\u0627\u0632 \u062F\u0627\u0634\u062A\u0647 \u0628\u0627\u0634\u062F \u0628\u0627\u06CC\u062F \u0645\u0642\u0627\u062F\u06CC\u0631 \u0622\u0646 \u062A\u0646\u0638\u06CC\u0645 \u0634\u0648\u0646\u062F."
-    });
-  }
-  if (await exists(path4.join(repoDir, "tsconfig.json"))) {
-    try {
-      const raw = await fs3.readFile(path4.join(repoDir, "tsconfig.json"), "utf-8");
-      const hasJson = raw.trim().startsWith("{");
-      checks.push({
-        id: "tsconfig",
-        label: "\u062A\u0646\u0638\u06CC\u0645\u0627\u062A TypeScript",
-        status: hasJson ? "pass" : "warn",
-        detail: hasJson ? "\u0641\u0627\u06CC\u0644 tsconfig.json \u0634\u0646\u0627\u0633\u0627\u06CC\u06CC \u0634\u062F." : "\u0645\u062D\u062A\u0648\u0627\u06CC tsconfig.json \u063A\u06CC\u0631\u0645\u0639\u0645\u0648\u0644 \u0627\u0633\u062A."
-      });
-    } catch {
-    }
-  }
-  if (livePort) {
-    try {
-      const res = await fetchLocalUrl(livePort, "/");
-      if (res.status >= 200 && res.status < 400) {
-        const hasTitle = /<title[^>]*>[^<]+<\/title>/i.test(res.body);
-        const hasNextError = /__next_error__|NEXT_HTTP_ERROR_FALLBACK/i.test(res.body);
-        checks.push({
-          id: "live-http",
-          label: "\u067E\u0627\u0633\u062E \u0632\u0646\u062F\u0647 \u0635\u0641\u062D\u0647 \u0627\u0635\u0644\u06CC (HTTP)",
-          status: hasNextError ? "fail" : "pass",
-          detail: hasNextError ? `\u0635\u0641\u062D\u0647 \u0628\u0627 \u062E\u0637\u0627\u06CC \u0633\u0631\u0648\u0631 \u0631\u0646\u062F\u0631 \u0634\u062F (HTTP ${res.status}). \u0644\u0627\u06AF\u200C\u0647\u0627 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F.` : `\u0633\u0631\u0648\u0631 \u0628\u0627 \u0645\u0648\u0641\u0642\u06CC\u062A \u067E\u0627\u0633\u062E \u062F\u0627\u062F (HTTP ${res.status})${hasTitle ? " \u0648 \u062A\u06AF title \u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A." : "."}`
-        });
-      } else {
-        checks.push({
-          id: "live-http",
-          label: "\u067E\u0627\u0633\u062E \u0632\u0646\u062F\u0647 \u0635\u0641\u062D\u0647 \u0627\u0635\u0644\u06CC (HTTP)",
-          status: "fail",
-          detail: `\u0635\u0641\u062D\u0647 \u0627\u0635\u0644\u06CC \u06A9\u062F \u062E\u0637\u0627\u06CC HTTP ${res.status} \u0628\u0631\u06AF\u0631\u062F\u0627\u0646\u062F.`
-        });
-      }
-    } catch (err) {
-      checks.push({
-        id: "live-http",
-        label: "\u067E\u0627\u0633\u062E \u0632\u0646\u062F\u0647 \u0635\u0641\u062D\u0647 \u0627\u0635\u0644\u06CC (HTTP)",
-        status: "fail",
-        detail: `\u0627\u062A\u0635\u0627\u0644 \u0628\u0647 \u0633\u0631\u0648\u0631 \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0628\u0631\u0642\u0631\u0627\u0631 \u0646\u0634\u062F: ${err instanceof Error ? err.message : "\u062E\u0637\u0627\u06CC \u0634\u0628\u06A9\u0647"}`
-      });
-    }
-  }
-  return checks;
-}
-async function getPreviewSnapshot(repoId) {
-  const detection = await detectRepoPreviewConfig(repoId);
-  const current = activePreview?.repoId === repoId ? activePreview : null;
-  let previewUrl = null;
-  if (current?.status === "running" && current.mode === "dev_server" && current.port) {
-    previewUrl = `/api/preview-proxy/${encodeURIComponent(repoId)}/`;
-  } else if (current?.status === "running" && current.mode === "static" && detection.staticRoot) {
-    previewUrl = `/api/repos/${encodeURIComponent(repoId)}/preview-static/`;
-  } else if (detection.recommendedMode === "static" && detection.staticRoot && (!current || current.status === "idle")) {
-    previewUrl = `/api/repos/${encodeURIComponent(repoId)}/preview-static/`;
-  }
-  const checks = current?.checks?.length ? current.checks : await runRepoHealthChecks(repoId, current?.port);
-  return {
-    repoId,
-    status: current?.status || (detection.recommendedMode === "static" ? "running" : "idle"),
-    mode: current?.mode || detection.recommendedMode,
-    framework: detection.framework,
-    frameworkLabel: detection.frameworkLabel,
-    previewUrl,
-    port: current?.port || null,
-    logs: current?.logs || [],
-    error: current?.error || null,
-    startedAt: current?.startedAt || null,
-    detection,
-    checks
-  };
-}
-async function startRepoPreview(repoId, requestedMode) {
-  ensureIdleWatcher();
-  const repoDir = resolveSafeRepoDir(repoId);
-  const detection = await detectRepoPreviewConfig(repoId);
-  const mode = requestedMode && requestedMode !== "none" ? requestedMode : detection.recommendedMode;
-  if (activePreview && activePreview.repoId !== repoId) {
-    stopPreviewProcess();
-  }
-  if (mode === "static" && detection.staticRoot) {
-    stopPreviewProcess(repoId);
-    const checks = await runRepoHealthChecks(repoId, null);
-    activePreview = {
-      repoId,
-      status: "running",
-      mode: "static",
-      port: null,
-      child: null,
-      logs: [`[masirSaz] \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0627\u0633\u062A\u0627\u062A\u06CC\u06A9 \u0627\u0632 \u067E\u0648\u0634\u0647 \xAB${detection.staticRoot}\xBB \u0641\u0639\u0627\u0644 \u0634\u062F.`],
-      error: null,
-      startedAt: (/* @__PURE__ */ new Date()).toISOString(),
-      lastTouchAt: Date.now(),
-      checks
-    };
-    return getPreviewSnapshot(repoId);
-  }
-  if (!detection.hasPackageJson || !detection.canRunDevServer) {
-    const checks = await runRepoHealthChecks(repoId, null);
-    activePreview = {
-      repoId,
-      status: "error",
-      mode: "none",
-      port: null,
-      child: null,
-      logs: ["[masirSaz] \u0627\u06CC\u0646 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u0641\u0627\u06CC\u0644 index.html \u06CC\u0627 \u0627\u0633\u06A9\u0631\u06CC\u067E\u062A dev/start \u0642\u0627\u0628\u0644 \u0627\u062C\u0631\u0627 \u062F\u0631 package.json \u0646\u062F\u0627\u0631\u062F."],
-      error: "\u0641\u0627\u06CC\u0644 \u0648\u0631\u0648\u062F \u0648\u0628 \u06CC\u0627 \u0627\u0633\u06A9\u0631\u06CC\u067E\u062A \u0627\u062C\u0631\u0627\u06CC \u0633\u0631\u0648\u0631 \u062F\u0631 \u067E\u0631\u0648\u0698\u0647 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F.",
-      startedAt: null,
-      lastTouchAt: Date.now(),
-      checks
-    };
-    return getPreviewSnapshot(repoId);
-  }
-  stopPreviewProcess(repoId);
-  const port = await findFreePort();
-  const state = {
-    repoId,
-    status: detection.hasNodeModules ? "starting" : "installing",
-    mode: "dev_server",
-    port,
-    child: null,
-    logs: [`[masirSaz] \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0632\u0646\u062F\u0647 (${detection.frameworkLabel}) \u0631\u0648\u06CC \u067E\u0648\u0631\u062A \u062F\u0627\u062E\u0644\u06CC ${port}...`],
-    error: null,
-    startedAt: (/* @__PURE__ */ new Date()).toISOString(),
-    lastTouchAt: Date.now(),
-    checks: []
-  };
-  activePreview = state;
-  void (async () => {
-    const safeEnv = buildSafeChildEnv(port);
-    try {
-      if (!detection.hasNodeModules) {
-        state.status = "installing";
-        appendLog(state, "[masirSaz] \u0646\u0635\u0628 \u0648\u0627\u0628\u0633\u062A\u06AF\u06CC\u200C\u0647\u0627 (\u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u06A9\u0645\u06CC \u0632\u0645\u0627\u0646 \u0628\u0628\u0631\u062F)...");
-        const installRes = await runCommandWithLogs(
-          state,
-          repoDir,
-          "npm",
-          ["install", "--no-audit", "--no-fund", "--prefer-offline"],
-          12e4,
-          safeEnv
-        );
-        if (activePreview !== state) return;
-        if (!installRes.ok) {
-          state.status = "error";
-          state.error = "\u0646\u0635\u0628 \u0648\u0627\u0628\u0633\u062A\u06AF\u06CC\u200C\u0647\u0627\u06CC \u067E\u0631\u0648\u0698\u0647 (npm install) \u0628\u0627 \u062E\u0637\u0627 \u0645\u062A\u0648\u0642\u0641 \u0634\u062F. \u0644\u0627\u06AF\u200C\u0647\u0627 \u0631\u0627 \u0628\u0628\u06CC\u0646\u06CC\u062F.";
-          state.checks = await runRepoHealthChecks(repoId, null);
-          return;
-        }
-      }
-      if (activePreview !== state) return;
-      state.status = "starting";
-      let cmd = "npm";
-      let args;
-      if (detection.framework === "vite" && !detection.scripts.dev?.includes("server.ts")) {
-        args = ["run", "dev", "--", "--host", "127.0.0.1", "--port", String(port), "--strictPort"];
-      } else if (detection.framework === "nextjs") {
-        cmd = path4.join(repoDir, "node_modules", ".bin", "next");
-        if (!await exists(cmd)) {
-          cmd = "npm";
-          args = ["run", "dev", "--", "-H", "127.0.0.1", "-p", String(port)];
-        } else {
-          args = ["dev", "-H", "127.0.0.1", "-p", String(port)];
-        }
-      } else if (detection.scripts.dev) {
-        args = ["run", "dev"];
-      } else if (detection.scripts.preview) {
-        args = ["run", "preview", "--", "--host", "127.0.0.1", "--port", String(port)];
-      } else {
-        args = ["run", "start"];
-      }
-      appendLog(state, `$ ${cmd} ${args.join(" ")}`);
-      const child = spawn(cmd, args, {
-        cwd: repoDir,
-        env: safeEnv,
-        shell: false,
-        detached: true,
-        stdio: ["ignore", "pipe", "pipe"]
-      });
-      state.child = child;
-      child.stdout?.on("data", (d) => appendLog(state, d.toString("utf-8")));
-      child.stderr?.on("data", (d) => appendLog(state, d.toString("utf-8")));
-      child.on("exit", (code) => {
-        if (activePreview !== state) return;
-        if (state.status !== "stopped") {
-          state.status = "error";
-          state.port = null;
-          state.error = `\u0641\u0631\u0627\u06CC\u0646\u062F \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0628\u0627 \u06A9\u062F ${code ?? "\u0646\u0627\u0645\u0634\u062E\u0635"} \u0628\u0633\u062A\u0647 \u0634\u062F. \u0644\u0627\u06AF \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F.`;
-          appendLog(state, `[masirSaz] \u0633\u0631\u0648\u0631 \u0628\u0627 \u06A9\u062F ${code ?? "null"} \u0645\u062A\u0648\u0642\u0641 \u0634\u062F.`);
-        }
-      });
-      const ready = await waitForHttpReady(port, 45e3);
-      if (activePreview !== state) {
-        stopChild(child);
-        return;
-      }
-      if (!ready) {
-        stopChild(child);
-        state.child = null;
-        state.port = null;
-        state.status = "error";
-        state.error = "\u0633\u0631\u0648\u0631 \u067E\u0631\u0648\u0698\u0647 \u062F\u0631 \u0632\u0645\u0627\u0646 \u0645\u062C\u0627\u0632 \u0631\u0648\u06CC \u067E\u0648\u0631\u062A \u067E\u0627\u0633\u062E \u0646\u062F\u0627\u062F. \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u0628\u0647 \u0641\u0627\u06CC\u0644 .env \u06CC\u0627 \u062F\u06CC\u062A\u0627\u0628\u06CC\u0633 \u0646\u06CC\u0627\u0632 \u062F\u0627\u0634\u062A\u0647 \u0628\u0627\u0634\u062F.";
-        state.checks = await runRepoHealthChecks(repoId, null);
-        return;
-      }
-      state.status = "running";
-      appendLog(state, "[masirSaz] \u0633\u0631\u0648\u0631 \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0628\u0627 \u0645\u0648\u0641\u0642\u06CC\u062A \u0628\u0627\u0644\u0627 \u0622\u0645\u062F \u0648 \u0622\u0645\u0627\u062F\u0647 \u062A\u0633\u062A \u0627\u0633\u062A!");
-      state.checks = await runRepoHealthChecks(repoId, port);
-    } catch (err) {
-      if (activePreview !== state) return;
-      state.status = "error";
-      state.error = err instanceof Error ? err.message : "\u062E\u0637\u0627 \u062F\u0631 \u0627\u062C\u0631\u0627\u06CC \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u067E\u0631\u0648\u0698\u0647.";
-      state.checks = await runRepoHealthChecks(repoId, null);
-    }
-  })();
-  return getPreviewSnapshot(repoId);
-}
-async function resolveStaticPreviewFile(repoId, subPath) {
-  const repoDir = resolveSafeRepoDir(repoId);
-  const detection = await detectRepoPreviewConfig(repoId);
-  if (!detection.staticRoot) return null;
-  const staticDir = detection.staticRoot === "." ? repoDir : path4.resolve(repoDir, detection.staticRoot);
-  let decoded = "";
-  try {
-    decoded = decodeURIComponent(String(subPath || ""));
-  } catch {
-    return null;
-  }
-  const cleaned = decoded.replace(/\\/g, "/").replace(/^\/+/, "");
-  const rel = cleaned || "index.html";
-  if (rel.includes("\0") || isSensitiveRepoFile(rel)) return null;
-  let candidate = path4.resolve(staticDir, rel);
-  if (candidate !== staticDir && !candidate.startsWith(staticDir + path4.sep)) {
-    return null;
-  }
-  let st = await fs3.stat(candidate).catch(() => null);
-  if (st?.isDirectory()) {
-    candidate = path4.resolve(candidate, "index.html");
-    st = await fs3.stat(candidate).catch(() => null);
-  }
-  if (!st || !st.isFile()) {
-    if (!path4.extname(rel)) {
-      candidate = path4.resolve(staticDir, "index.html");
-      st = await fs3.stat(candidate).catch(() => null);
-    }
-  }
-  if (!st || !st.isFile()) return null;
-  const realStatic = await fs3.realpath(staticDir);
-  const realCandidate = await fs3.realpath(candidate);
-  if (realCandidate !== realStatic && !realCandidate.startsWith(realStatic + path4.sep)) {
-    return null;
-  }
-  const realRel = path4.relative(realStatic, realCandidate).replace(/\\/g, "/");
-  if (isSensitiveRepoFile(realRel)) {
-    return null;
-  }
-  const info = classifyFile(realCandidate);
-  const ext = path4.extname(realCandidate).toLowerCase();
-  return {
-    filePath: realCandidate,
-    mimeType: info.mimeType,
-    isHtml: ext === ".html" || ext === ".htm"
-  };
-}
-
 // src/lib/server/backendScanner.ts
 var CODE_EXTENSIONS = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|py|go|php|rb|sql|prisma|graphql|gql)$/i;
 function isNextApiRoute(filePath) {
@@ -2843,7 +2274,8 @@ function detectStackFromPackageJson(pkgContent, allFiles) {
   try {
     const parsed = JSON.parse(pkgContent);
     deps = { ...parsed.dependencies || {}, ...parsed.devDependencies || {} };
-  } catch {
+  } catch (err) {
+    console.warn("[backendScanner] failed to parse package.json:", err instanceof Error ? err.message : err);
   }
   if (deps.next) stack.add("Next.js");
   if (deps.react && !deps.next) stack.add("React");
@@ -2895,7 +2327,8 @@ async function scanRepoBackendConnections(repoId) {
   if (allPaths.has("package.json")) {
     try {
       pkgContent = (await readRepoFile(repoId, "package.json", 3e4)).content;
-    } catch {
+    } catch (err) {
+      console.warn(`[backendScanner] failed to read package.json for ${repoId}:`, err instanceof Error ? err.message : err);
     }
   }
   const stack = detectStackFromPackageJson(pkgContent, allFiles);
@@ -2911,7 +2344,8 @@ async function scanRepoBackendConnections(repoId) {
     let content = "";
     try {
       content = (await readRepoFile(repoId, filePath, 4e4)).content;
-    } catch {
+    } catch (err) {
+      console.warn(`[backendScanner] skipped backend file ${filePath}:`, err instanceof Error ? err.message : err);
       continue;
     }
     let kind = "service";
@@ -2963,7 +2397,8 @@ async function scanRepoBackendConnections(repoId) {
       if (/(^|\/)(src\/)?lib\/(api|client)\.(ts|tsx|js|jsx)$/.test(filePath) && called.length > 0) {
         apiHelperCalls.set(filePath, called);
       }
-    } catch {
+    } catch (err) {
+      console.warn(`[backendScanner] skipped frontend file ${filePath}:`, err instanceof Error ? err.message : err);
     }
   }
   const helperFnToEndpoint = /* @__PURE__ */ new Map();
@@ -3101,7 +2536,7 @@ function sanitizeApiKey(raw) {
 
 // src/lib/server/browserProbe.ts
 import dns from "node:dns/promises";
-import net2 from "node:net";
+import net from "node:net";
 var MAX_REDIRECTS = 4;
 var MAX_HTML_BYTES = 15e5;
 var FETCH_TIMEOUT_MS = 1e4;
@@ -3114,7 +2549,7 @@ function isPrivateOrBlockedIp(ip) {
   if (mappedMatch) {
     return isPrivateOrBlockedIp(mappedMatch[1]);
   }
-  const family = net2.isIP(normalized);
+  const family = net.isIP(normalized);
   if (family === 4) {
     const parts = normalized.split(".").map(Number);
     if (parts.length !== 4 || parts.some((n) => Number.isNaN(n) || n < 0 || n > 255)) {
@@ -3161,7 +2596,7 @@ async function validateSafePublicUrl(rawUrl) {
       "\u062A\u0633\u062A \u0632\u0646\u062F\u0647 \u0633\u0631\u0648\u0631 \u0641\u0642\u0637 \u0631\u0648\u06CC \u0622\u062F\u0631\u0633\u200C\u0647\u0627\u06CC \u0639\u0645\u0648\u0645\u06CC \u0627\u06CC\u0646\u062A\u0631\u0646\u062A \u0645\u062C\u0627\u0632 \u0627\u0633\u062A (localhost \u06CC\u0627 \u0622\u062F\u0631\u0633\u200C\u0647\u0627\u06CC \u062F\u0627\u062E\u0644\u06CC \u0645\u0633\u062F\u0648\u062F \u0647\u0633\u062A\u0646\u062F)."
     );
   }
-  if (net2.isIP(host)) {
+  if (net.isIP(host)) {
     if (isPrivateOrBlockedIp(host)) {
       throw new Error("\u0622\u062F\u0631\u0633 IP \u062E\u0635\u0648\u0635\u06CC \u06CC\u0627 \u0644\u0648\u06A9\u0627\u0644 \u0642\u0627\u0628\u0644 \u062A\u0633\u062A \u0627\u0632 \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0646\u06CC\u0633\u062A.");
     }
@@ -5300,8 +4735,8 @@ ${contextHeader}` },
 }
 
 // src/lib/server/codeAuditor.ts
-import fs4 from "node:fs/promises";
-import path5 from "node:path";
+import fs3 from "node:fs/promises";
+import path4 from "node:path";
 var CODE_EXTENSIONS2 = /* @__PURE__ */ new Set([
   ".ts",
   ".tsx",
@@ -5432,7 +4867,7 @@ function isAuditCandidate(relPath) {
   if (lower.endsWith(".min.js") || lower.endsWith(".min.css") || lower.endsWith(".map") || lower.endsWith(".d.ts") || lower.includes("node_modules/") || lower.includes("/dist/") || lower.includes("/.next/")) {
     return false;
   }
-  const ext = path5.extname(lower);
+  const ext = path4.extname(lower);
   return CODE_EXTENSIONS2.has(ext);
 }
 async function auditRepoCode(repoId) {
@@ -5533,8 +4968,11 @@ async function auditRepoCode(repoId) {
           });
         }
       }
+      const codeOnlyForContext = stripCommentsAndStrings(content);
       const deepFalseMatch = /buildRepoContext\([^)]*deep\s*:\s*false/g;
-      if ((m = deepFalseMatch.exec(content)) !== null) {
+      while ((m = deepFalseMatch.exec(codeOnlyForContext)) !== null) {
+        const rawLine = getLineAtIndex(content, m.index);
+        if (/deepFalseMatch|^\s*(?:const|let|var)\s+.*=\s*\//.test(rawLine)) continue;
         pushFinding({
           severity: "high",
           category: "AI Context",
@@ -5544,6 +4982,7 @@ async function auditRepoCode(repoId) {
           evidence: "buildRepoContext(..., { deep: false })",
           impact: "\u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC \u062F\u0631 \u0627\u06CC\u0646 \u0628\u062E\u0634 \u0628\u0647 \u0646\u0633\u062E\u0647 \u0639\u0645\u06CC\u0642 \u062A\u0645\u0627\u0645 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u067E\u0631\u0648\u0698\u0647 \u062F\u0633\u062A\u0631\u0633\u06CC \u0646\u062F\u0627\u0631\u062F \u0648 \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u062A\u062D\u0644\u06CC\u0644 \u0646\u0627\u0642\u0635 \u06CC\u0627 \u0627\u0634\u062A\u0628\u0627\u0647 \u0628\u062F\u0647\u062F."
         });
+        break;
       }
     }
     if (isServerOrApi) {
@@ -5764,7 +5203,7 @@ async function auditRepoCode(repoId) {
       }
     }
   }
-  const dirExists = await fs4.stat(resolveSafeRepoDir(repoId)).then((s) => s.isDirectory()).catch(() => false);
+  const dirExists = await fs3.stat(resolveSafeRepoDir(repoId)).then((s) => s.isDirectory()).catch(() => false);
   if (!dirExists) return empty;
   const sevRank = {
     critical: 0,
@@ -8239,13 +7678,13 @@ ${targetFile.content}
 // src/lib/server/repoEditorService.ts
 import { execFile as execFile2 } from "node:child_process";
 import crypto3 from "node:crypto";
-import fs6 from "node:fs/promises";
-import path7 from "node:path";
+import fs5 from "node:fs/promises";
+import path6 from "node:path";
 import { promisify as promisify2 } from "node:util";
 
 // src/lib/server/projectZip.ts
-import fs5 from "node:fs/promises";
-import path6 from "node:path";
+import fs4 from "node:fs/promises";
+import path5 from "node:path";
 import zlib2 from "node:zlib";
 var EXCLUDED_DIRS = /* @__PURE__ */ new Set([
   "node_modules",
@@ -8355,7 +7794,7 @@ async function createProjectZipBuffer(rootFolderName = "masirsaz-nextjs") {
   const entries = [];
   let totalBytes = 0;
   async function walk(currentDir, relDir) {
-    const dirItems = await fs5.readdir(
+    const dirItems = await fs4.readdir(
       /*turbopackIgnore: true*/
       currentDir,
       {
@@ -8365,7 +7804,7 @@ async function createProjectZipBuffer(rootFolderName = "masirsaz-nextjs") {
     dirItems.sort((a, b) => a.name.localeCompare(b.name));
     for (const item of dirItems) {
       if (item.isSymbolicLink()) continue;
-      const fullPath = path6.join(
+      const fullPath = path5.join(
         /*turbopackIgnore: true*/
         currentDir,
         item.name
@@ -8376,13 +7815,13 @@ async function createProjectZipBuffer(rootFolderName = "masirsaz-nextjs") {
         await walk(fullPath, relPath);
       } else if (item.isFile()) {
         if (shouldSkipFile(item.name)) continue;
-        const st = await fs5.stat(
+        const st = await fs4.stat(
           /*turbopackIgnore: true*/
           fullPath
         );
         if (st.size > MAX_FILE_BYTES2) continue;
         if (totalBytes + st.size > MAX_TOTAL_BYTES2) continue;
-        const data = await fs5.readFile(
+        const data = await fs4.readFile(
           /*turbopackIgnore: true*/
           fullPath
         );
@@ -8427,7 +7866,7 @@ function assertValidCommitHash(hash) {
 }
 async function hasGitDir(repoDir) {
   try {
-    const st = await fs6.stat(path7.join(repoDir, ".git"));
+    const st = await fs5.stat(path6.join(repoDir, ".git"));
     return st.isDirectory();
   } catch {
     return false;
@@ -8458,9 +7897,9 @@ async function assertNoSymlinkInPath(repoDir, relPath) {
   const parts = relPath.split("/").filter(Boolean);
   let current = repoDir;
   for (const part of parts) {
-    current = path7.join(current, part);
+    current = path6.join(current, part);
     try {
-      const st = await fs6.lstat(current);
+      const st = await fs5.lstat(current);
       if (st.isSymbolicLink()) {
         throw new Error("\u0646\u0648\u0634\u062A\u0646 \u0631\u0648\u06CC \u0644\u06CC\u0646\u06A9\u200C\u0647\u0627\u06CC \u0633\u06CC\u0633\u062A\u0645\u06CC (symlink) \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A.");
       }
@@ -8509,12 +7948,12 @@ function parseNameStatusLines(raw) {
   return [...seen.entries()].map(([filePath, status]) => ({ path: filePath, status })).sort((a, b) => order[a.status] - order[b.status] || a.path.localeCompare(b.path));
 }
 async function touchRepoMetaUpdatedAt(repoDir) {
-  const metaPath = path7.join(repoDir, ".masirsaz-meta.json");
+  const metaPath = path6.join(repoDir, ".masirsaz-meta.json");
   try {
-    const raw = await fs6.readFile(metaPath, "utf-8");
+    const raw = await fs5.readFile(metaPath, "utf-8");
     const parsed = JSON.parse(raw);
     parsed.lastEditedAt = (/* @__PURE__ */ new Date()).toISOString();
-    await fs6.writeFile(metaPath, JSON.stringify(parsed, null, 2), "utf-8");
+    await fs5.writeFile(metaPath, JSON.stringify(parsed, null, 2), "utf-8");
   } catch {
   }
 }
@@ -8533,22 +7972,22 @@ async function saveRepoFile(repoId, relPath, content) {
   if (buf.includes(0)) {
     throw new Error("\u0630\u062E\u06CC\u0631\u0647 \u062F\u0627\u062F\u0647 \u0628\u0627\u06CC\u0646\u0631\u06CC \u062F\u0631 \u0627\u062F\u06CC\u062A\u0648\u0631 \u0645\u062A\u0646\u06CC \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A.");
   }
-  await fs6.access(repoDir);
+  await fs5.access(repoDir);
   await assertNoSymlinkInPath(repoDir, normalizedRel);
-  const parentDir = path7.dirname(filePath);
-  if (parentDir !== repoDir && !parentDir.startsWith(repoDir + path7.sep)) {
+  const parentDir = path6.dirname(filePath);
+  if (parentDir !== repoDir && !parentDir.startsWith(repoDir + path6.sep)) {
     throw new Error("\u0645\u0633\u06CC\u0631 \u067E\u0648\u0634\u0647 \u062E\u0627\u0631\u062C \u0627\u0632 \u0645\u062D\u062F\u0648\u062F\u0647 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u0627\u0633\u062A.");
   }
-  await fs6.mkdir(parentDir, { recursive: true });
-  const tmpPath = path7.join(
+  await fs5.mkdir(parentDir, { recursive: true });
+  const tmpPath = path6.join(
     parentDir,
     `.tmp_edit_${crypto3.randomBytes(6).toString("hex")}`
   );
   try {
-    await fs6.writeFile(tmpPath, buf);
-    await fs6.rename(tmpPath, filePath);
+    await fs5.writeFile(tmpPath, buf);
+    await fs5.rename(tmpPath, filePath);
   } catch (err) {
-    await fs6.rm(tmpPath, { force: true }).catch(() => {
+    await fs5.rm(tmpPath, { force: true }).catch(() => {
     });
     throw err;
   }
@@ -8595,7 +8034,7 @@ async function getRepoFileDiff(repoId, relPath) {
   const { repoDir, filePath, normalizedRel } = resolveSafeFileInRepo(repoId, relPath);
   let current = "";
   try {
-    const buf = await fs6.readFile(filePath);
+    const buf = await fs5.readFile(filePath);
     if (buf.includes(0)) {
       throw new Error("\u0627\u06CC\u0646 \u0641\u0627\u06CC\u0644 \u0628\u0627\u06CC\u0646\u0631\u06CC \u0627\u0633\u062A \u0648 \u0642\u0627\u0628\u0644 \u0645\u0642\u0627\u06CC\u0633\u0647 \u0645\u062A\u0646\u06CC \u0646\u06CC\u0633\u062A.");
     }
@@ -8646,7 +8085,7 @@ async function revertRepoFile(repoId, relPath) {
     throw new Error("\u0628\u0627\u0632\u06AF\u0631\u062F\u0627\u0646\u06CC \u0628\u0647 \u0622\u062E\u0631\u06CC\u0646 \u06A9\u0627\u0645\u06CC\u062A \u0641\u0642\u0637 \u0628\u0631\u0627\u06CC \u0645\u062E\u0627\u0632\u0646 \u062F\u0627\u0631\u0627\u06CC \u062A\u0627\u0631\u06CC\u062E\u0686\u0647 git \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0627\u0633\u062A.");
   }
   await runGitText(repoDir, ["checkout", "--", normalizedRel]);
-  const content = await fs6.readFile(filePath, "utf-8");
+  const content = await fs5.readFile(filePath, "utf-8");
   await touchRepoMetaUpdatedAt(repoDir);
   return { path: normalizedRel, content, reverted: true };
 }
@@ -8656,7 +8095,7 @@ async function getRepoRecentCommitsWithFiles(repoId, limit = 3) {
   const gitPresent = await hasGitDir(repoDir);
   if (!gitPresent) {
     try {
-      const metaRaw = await fs6.readFile(path7.join(repoDir, ".masirsaz-meta.json"), "utf-8");
+      const metaRaw = await fs5.readFile(path6.join(repoDir, ".masirsaz-meta.json"), "utf-8");
       const meta = JSON.parse(metaRaw);
       return (meta.commits || []).slice(0, safeLimit).map((c, idx) => ({
         hash: c.hash,
@@ -8741,7 +8180,7 @@ async function createCommitZipArchive(repoId, commitHash) {
   );
   return {
     buffer,
-    filename: `${path7.basename(repoDir)}-${shortHash}.zip`
+    filename: `${path6.basename(repoDir)}-${shortHash}.zip`
   };
 }
 function shouldSkipZipFile(name) {
@@ -8765,28 +8204,28 @@ function formatArchiveBaseName(rawDirName) {
 }
 async function createWorkingTreeZipArchive(repoId, opts) {
   const repoDir = resolveSafeRepoDir(repoId);
-  await fs6.access(repoDir);
-  const rawName = path7.basename(repoDir);
+  await fs5.access(repoDir);
+  const rawName = path6.basename(repoDir);
   const cleanName = formatArchiveBaseName(rawName);
   const flat = Boolean(opts?.flat);
   const entries = [];
   let totalBytes = 0;
   async function walk(currentDir, relDir) {
-    const items = await fs6.readdir(currentDir, { withFileTypes: true });
+    const items = await fs5.readdir(currentDir, { withFileTypes: true });
     items.sort((a, b) => a.name.localeCompare(b.name));
     for (const item of items) {
       if (item.isSymbolicLink()) continue;
-      const fullPath = path7.join(currentDir, item.name);
+      const fullPath = path6.join(currentDir, item.name);
       const relPath = relDir ? `${relDir}/${item.name}` : item.name;
       if (item.isDirectory()) {
         if (ZIP_IGNORED_DIRS.has(item.name)) continue;
         await walk(fullPath, relPath);
       } else if (item.isFile()) {
         if (shouldSkipZipFile(item.name)) continue;
-        const st = await fs6.stat(fullPath).catch(() => null);
+        const st = await fs5.stat(fullPath).catch(() => null);
         if (!st || st.size > MAX_ZIP_FILE_BYTES) continue;
         if (totalBytes + st.size > MAX_ZIP_TOTAL_BYTES) continue;
-        const data = await fs6.readFile(fullPath);
+        const data = await fs5.readFile(fullPath);
         totalBytes += data.length;
         entries.push({
           name: flat ? relPath : `${cleanName}/${relPath}`,
@@ -9171,12 +8610,12 @@ async function POST21(req) {
 
 // src/lib/server/authStore.ts
 import crypto4 from "node:crypto";
-import fs7 from "node:fs";
-import path8 from "node:path";
-var DATA_ROOT = path8.resolve(process.cwd(), ".masirsaz-data");
-var USERS_FILE = path8.join(DATA_ROOT, "users.json");
-var SESSIONS_FILE = path8.join(DATA_ROOT, "sessions.json");
-var WORKSPACES_DIR = path8.join(DATA_ROOT, "workspaces");
+import fs6 from "node:fs";
+import path7 from "node:path";
+var DATA_ROOT = path7.resolve(process.cwd(), ".masirsaz-data");
+var USERS_FILE = path7.join(DATA_ROOT, "users.json");
+var SESSIONS_FILE = path7.join(DATA_ROOT, "sessions.json");
+var WORKSPACES_DIR = path7.join(DATA_ROOT, "workspaces");
 var SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1e3;
 var MAX_PROJECTS_PER_USER = 50;
 var MAX_WORKSPACE_BYTES = 5 * 1024 * 1024;
@@ -9217,18 +8656,18 @@ var AuthError = class extends Error {
   }
 };
 function ensureDataDirs() {
-  fs7.mkdirSync(WORKSPACES_DIR, { recursive: true });
+  fs6.mkdirSync(WORKSPACES_DIR, { recursive: true });
 }
 function atomicWriteJson(filePath, value) {
   ensureDataDirs();
   const tmpPath = `${filePath}.${crypto4.randomBytes(6).toString("hex")}.tmp`;
-  fs7.writeFileSync(tmpPath, JSON.stringify(value, null, 2), { encoding: "utf-8", mode: 384 });
-  fs7.renameSync(tmpPath, filePath);
+  fs6.writeFileSync(tmpPath, JSON.stringify(value, null, 2), { encoding: "utf-8", mode: 384 });
+  fs6.renameSync(tmpPath, filePath);
 }
 function readJsonFile(filePath, fallback) {
   try {
-    if (!fs7.existsSync(filePath)) return fallback;
-    const raw = fs7.readFileSync(filePath, "utf-8");
+    if (!fs6.existsSync(filePath)) return fallback;
+    const raw = fs6.readFileSync(filePath, "utf-8");
     return JSON.parse(raw);
   } catch {
     return fallback;
@@ -9264,8 +8703,8 @@ function getWorkspacePath(userId) {
   if (!USER_ID_RE.test(userId)) {
     throw new AuthError("\u0634\u0646\u0627\u0633\u0647 \u06A9\u0627\u0631\u0628\u0631 \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A.", 400);
   }
-  const resolved = path8.resolve(WORKSPACES_DIR, `${userId}.json`);
-  if (!resolved.startsWith(WORKSPACES_DIR + path8.sep)) {
+  const resolved = path7.resolve(WORKSPACES_DIR, `${userId}.json`);
+  if (!resolved.startsWith(WORKSPACES_DIR + path7.sep)) {
     throw new AuthError("\u0645\u0633\u06CC\u0631 \u0630\u062E\u06CC\u0631\u0647\u200C\u0633\u0627\u0632\u06CC \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A.", 400);
   }
   return resolved;
@@ -9579,7 +9018,7 @@ async function GET6(req, context) {
 }
 
 // src/app-api/repos/[repoId]/commit-file/route.ts
-import path9 from "node:path";
+import path8 from "node:path";
 async function GET7(req, context) {
   const params = await context.params;
   try {
@@ -9591,7 +9030,7 @@ async function GET7(req, context) {
     }
     const file = await getCommitFileContent(String(params.repoId), hash, relPath);
     if (download) {
-      const baseName = path9.basename(file.path).replace(/[^a-zA-Z0-9._-]/g, "_") || "file.txt";
+      const baseName = path8.basename(file.path).replace(/[^a-zA-Z0-9._-]/g, "_") || "file.txt";
       const downloadName = `${file.hash.slice(0, 7)}_${baseName}`;
       return new NextResponse(new Uint8Array(file.content), {
         status: 200,
@@ -9671,8 +9110,8 @@ async function GET10(req, context) {
 }
 
 // src/app-api/repos/[repoId]/file/route.ts
-import fs8 from "node:fs/promises";
-import path10 from "node:path";
+import fs7 from "node:fs/promises";
+import path9 from "node:path";
 async function GET11(req, context) {
   const params = await context.params;
   const repoId = String(params.repoId);
@@ -9687,16 +9126,16 @@ async function GET11(req, context) {
     }
     if (allowBinary) {
       const { repoDir, filePath, normalizedRel } = resolveSafeFileInRepo(repoId, relPath);
-      const realRepo = await fs8.realpath(repoDir);
-      const realFile = await fs8.realpath(filePath);
-      if (!realFile.startsWith(realRepo + path10.sep)) {
+      const realRepo = await fs7.realpath(repoDir);
+      const realFile = await fs7.realpath(filePath);
+      if (!realFile.startsWith(realRepo + path9.sep)) {
         return NextResponse.json({ error: "\u0645\u0633\u06CC\u0631 \u0641\u0627\u06CC\u0644 \u062E\u0627\u0631\u062C \u0627\u0632 \u0645\u062D\u062F\u0648\u062F\u0647 \u0645\u062E\u0632\u0646 \u0627\u0633\u062A." }, { status: 403 });
       }
-      const realRel = path10.relative(realRepo, realFile).replace(/\\/g, "/");
+      const realRel = path9.relative(realRepo, realFile).replace(/\\/g, "/");
       if (isSensitiveRepoFile(realRel)) {
         return NextResponse.json({ error: "\u062F\u0633\u062A\u0631\u0633\u06CC \u0628\u0647 \u0627\u06CC\u0646 \u0641\u0627\u06CC\u0644 \u062D\u0633\u0627\u0633 \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A." }, { status: 403 });
       }
-      const st = await fs8.stat(realFile);
+      const st = await fs7.stat(realFile);
       if (!st.isFile()) {
         return NextResponse.json({ error: "\u0645\u0633\u06CC\u0631 \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647 \u06CC\u06A9 \u0641\u0627\u06CC\u0644 \u0646\u06CC\u0633\u062A." }, { status: 400 });
       }
@@ -9720,7 +9159,7 @@ async function GET11(req, context) {
       }
       const maxBytes = 8e5;
       const readLen = Math.min(st.size, maxBytes);
-      const handle = await fs8.open(realFile, "r");
+      const handle = await fs7.open(realFile, "r");
       try {
         const buffer = Buffer.alloc(readLen);
         await handle.read(buffer, 0, readLen, 0);
@@ -9780,6 +9219,658 @@ async function PUT(req, context) {
   } catch (err) {
     return jsonError(400, err);
   }
+}
+
+// src/lib/server/repoPreviewService.ts
+import { spawn } from "node:child_process";
+import fs8 from "node:fs/promises";
+import http from "node:http";
+import net2 from "node:net";
+import path10 from "node:path";
+var MAX_LOGS = 260;
+var IDLE_TTL_MS = 15 * 60 * 1e3;
+var activePreview = null;
+var idleTimer = null;
+function appendLog(state, chunk) {
+  const lines = String(chunk || "").replace(/\r/g, "\n").split("\n").map((l) => l.replace(/\x1b\[[0-9;]*m/g, "").trimEnd()).filter((l) => l.length > 0);
+  if (lines.length === 0) return;
+  state.logs.push(...lines);
+  if (state.logs.length > MAX_LOGS) {
+    state.logs = state.logs.slice(state.logs.length - MAX_LOGS);
+  }
+  state.lastTouchAt = Date.now();
+}
+function buildSafeChildEnv(port) {
+  return {
+    PATH: process.env.PATH || "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+    HOME: process.env.HOME || "/tmp",
+    TMPDIR: process.env.TMPDIR || "/tmp",
+    LANG: process.env.LANG || "C.UTF-8",
+    LC_ALL: process.env.LC_ALL || "C.UTF-8",
+    TERM: "dumb",
+    CI: "1",
+    NO_COLOR: "1",
+    PORT: String(port),
+    HOST: "127.0.0.1",
+    HOSTNAME: "127.0.0.1",
+    NODE_ENV: "development",
+    NEXT_TELEMETRY_DISABLED: "1"
+  };
+}
+async function exists(filePath) {
+  try {
+    await fs8.access(filePath);
+    return true;
+  } catch (err) {
+    const code = err?.code;
+    if (code && code !== "ENOENT") {
+      console.warn(`[repoPreview] exists check failed for ${filePath}:`, code);
+    }
+    return false;
+  }
+}
+async function isDirectory(filePath) {
+  try {
+    const st = await fs8.stat(filePath);
+    return st.isDirectory();
+  } catch (err) {
+    const code = err?.code;
+    if (code && code !== "ENOENT") {
+      console.warn(`[repoPreview] stat check failed for ${filePath}:`, code);
+    }
+    return false;
+  }
+}
+async function findFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net2.createServer();
+    srv.unref();
+    srv.on("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address();
+      const port = typeof addr === "object" && addr ? addr.port : 0;
+      srv.close(() => {
+        if (port > 0) resolve(port);
+        else reject(new Error("No free port available"));
+      });
+    });
+  });
+}
+function stopChild(child) {
+  if (!child || child.killed) return;
+  try {
+    if (child.pid) {
+      process.kill(-child.pid, "SIGTERM");
+    } else {
+      child.kill("SIGTERM");
+    }
+  } catch (err) {
+    const code = err?.code;
+    if (code !== "ESRCH") {
+      console.warn("[repoPreview] process-group SIGTERM fallback:", err instanceof Error ? err.message : err);
+    }
+    try {
+      child.kill("SIGTERM");
+    } catch (killErr) {
+      console.warn("[repoPreview] child SIGTERM failed:", killErr instanceof Error ? killErr.message : killErr);
+    }
+  }
+  const pid = child.pid;
+  setTimeout(() => {
+    try {
+      if (pid) process.kill(-pid, "SIGKILL");
+    } catch (err) {
+      const code = err?.code;
+      if (code !== "ESRCH") {
+        console.warn("[repoPreview] process-group SIGKILL failed:", err instanceof Error ? err.message : err);
+      }
+    }
+  }, 2500).unref();
+}
+function ensureIdleWatcher() {
+  if (idleTimer) return;
+  idleTimer = setInterval(() => {
+    if (activePreview && activePreview.child && Date.now() - activePreview.lastTouchAt > IDLE_TTL_MS) {
+      appendLog(activePreview, "[masirSaz] \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0628\u0647 \u062F\u0644\u06CC\u0644 \u0639\u062F\u0645 \u0627\u0633\u062A\u0641\u0627\u062F\u0647 (\u06F1\u06F5 \u062F\u0642\u06CC\u0642\u0647) \u0645\u062A\u0648\u0642\u0641 \u0634\u062F.");
+      stopPreviewProcess();
+    }
+  }, 6e4);
+  idleTimer.unref();
+}
+function stopPreviewProcess(repoId) {
+  if (!activePreview) return;
+  if (repoId && activePreview.repoId !== repoId) return;
+  const child = activePreview.child;
+  activePreview.child = null;
+  activePreview.port = null;
+  activePreview.status = "stopped";
+  stopChild(child);
+}
+process.once("SIGTERM", () => stopPreviewProcess());
+process.once("SIGINT", () => stopPreviewProcess());
+process.once("exit", () => {
+  if (activePreview?.child) stopChild(activePreview.child);
+});
+function getActivePreviewProxyTarget(repoId) {
+  if (!activePreview) return null;
+  if (activePreview.repoId !== repoId) return null;
+  if (activePreview.status !== "running" || !activePreview.port) return null;
+  activePreview.lastTouchAt = Date.now();
+  return { port: activePreview.port };
+}
+async function detectRepoPreviewConfig(repoId) {
+  const repoDir = resolveSafeRepoDir(repoId);
+  await fs8.access(repoDir);
+  const pkgPath = path10.join(repoDir, "package.json");
+  const hasPackageJson = await exists(pkgPath);
+  const hasNodeModules = await isDirectory(path10.join(repoDir, "node_modules"));
+  const hasEnvExample = await exists(path10.join(repoDir, ".env.example")) || await exists(path10.join(repoDir, ".env.local.example"));
+  let scripts = {};
+  let allDeps = {};
+  if (hasPackageJson) {
+    try {
+      const parsed = JSON.parse(await fs8.readFile(pkgPath, "utf-8"));
+      scripts = parsed.scripts && typeof parsed.scripts === "object" ? parsed.scripts : {};
+      allDeps = {
+        ...parsed.dependencies || {},
+        ...parsed.devDependencies || {}
+      };
+    } catch (err) {
+      console.warn(`[repoPreview] failed to parse package.json in ${repoId}:`, err instanceof Error ? err.message : err);
+    }
+  }
+  let staticRoot = null;
+  for (const candidate of ["dist", "out", "build", "public", "."]) {
+    const dir = candidate === "." ? repoDir : path10.join(repoDir, candidate);
+    if (await exists(path10.join(dir, "index.html"))) {
+      staticRoot = candidate;
+      break;
+    }
+  }
+  const isNext = Boolean(allDeps.next || await exists(path10.join(repoDir, "next.config.ts")) || await exists(path10.join(repoDir, "next.config.mjs")) || await exists(path10.join(repoDir, "next.config.js")));
+  const isVite = Boolean(allDeps.vite || await exists(path10.join(repoDir, "vite.config.ts")) || await exists(path10.join(repoDir, "vite.config.js")));
+  const isExpress = Boolean(allDeps.express);
+  const isCra = Boolean(allDeps["react-scripts"]);
+  let framework = "unknown";
+  let frameworkLabel = "\u0633\u0627\u062E\u062A\u0627\u0631 \u0639\u0645\u0648\u0645\u06CC / \u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u0628\u0631\u0631\u0633\u06CC";
+  if (isNext) {
+    framework = "nextjs";
+    frameworkLabel = "Next.js";
+  } else if (isVite && isExpress) {
+    framework = "vite";
+    frameworkLabel = "Vite + Express";
+  } else if (isVite) {
+    framework = "vite";
+    frameworkLabel = "Vite / React";
+  } else if (isCra) {
+    framework = "react-cra";
+    frameworkLabel = "Create React App";
+  } else if (isExpress) {
+    framework = "express-node";
+    frameworkLabel = "Node.js / Express";
+  } else if (staticRoot) {
+    framework = "static-html";
+    frameworkLabel = "HTML / CSS / JS \u0627\u0633\u062A\u0627\u062A\u06CC\u06A9";
+  }
+  const canRunDevServer = Boolean(
+    hasPackageJson && (scripts.dev || scripts.start || scripts.preview)
+  );
+  const canRunBuild = Boolean(hasPackageJson && scripts.build);
+  let recommendedMode = "none";
+  if (staticRoot && (framework === "static-html" || staticRoot !== ".")) {
+    recommendedMode = "static";
+  } else if (canRunDevServer) {
+    recommendedMode = "dev_server";
+  } else if (staticRoot) {
+    recommendedMode = "static";
+  }
+  return {
+    framework,
+    frameworkLabel,
+    recommendedMode,
+    staticRoot,
+    hasPackageJson,
+    hasNodeModules,
+    hasEnvExample,
+    scripts,
+    canRunDevServer,
+    canRunBuild
+  };
+}
+function runCommandWithLogs(state, cwd, command, args, timeoutMs, env) {
+  return new Promise((resolve) => {
+    appendLog(state, `$ ${command} ${args.join(" ")}`);
+    const child = spawn(command, args, {
+      cwd,
+      env,
+      shell: false,
+      detached: true,
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    state.child = child;
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      appendLog(state, `[timeout] \u062F\u0633\u062A\u0648\u0631 \u067E\u0633 \u0627\u0632 ${Math.round(timeoutMs / 1e3)} \u062B\u0627\u0646\u06CC\u0647 \u0645\u062A\u0648\u0642\u0641 \u0634\u062F.`);
+      stopChild(child);
+      if (state.child === child) state.child = null;
+      resolve({ ok: false, code: null });
+    }, timeoutMs);
+    child.stdout?.on("data", (d) => appendLog(state, d.toString("utf-8")));
+    child.stderr?.on("data", (d) => appendLog(state, d.toString("utf-8")));
+    child.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      appendLog(state, `[error] ${err.message}`);
+      if (state.child === child) state.child = null;
+      resolve({ ok: false, code: null });
+    });
+    child.on("close", (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (state.child === child) state.child = null;
+      resolve({ ok: code === 0, code });
+    });
+  });
+}
+function waitForHttpReady(port, timeoutMs = 4e4) {
+  const start = Date.now();
+  return new Promise((resolve) => {
+    const attempt = () => {
+      if (Date.now() - start > timeoutMs) {
+        resolve(false);
+        return;
+      }
+      const req = http.get(
+        { host: "127.0.0.1", port, path: "/", timeout: 2e3 },
+        (res) => {
+          res.resume();
+          resolve((res.statusCode ?? 500) < 500);
+        }
+      );
+      req.on("error", () => setTimeout(attempt, 600));
+      req.on("timeout", () => {
+        req.destroy();
+        setTimeout(attempt, 600);
+      });
+    };
+    attempt();
+  });
+}
+function fetchLocalUrl(port, reqPath, timeoutMs = 5e3) {
+  return new Promise((resolve, reject) => {
+    const req = http.get(
+      { host: "127.0.0.1", port, path: reqPath, timeout: timeoutMs },
+      (res) => {
+        const chunks = [];
+        let total = 0;
+        res.on("data", (chunk) => {
+          if (total < 4e5) {
+            chunks.push(chunk);
+            total += chunk.length;
+          }
+        });
+        res.on("end", () => {
+          resolve({
+            status: res.statusCode ?? 0,
+            body: Buffer.concat(chunks).toString("utf-8")
+          });
+        });
+      }
+    );
+    req.on("error", reject);
+    req.on("timeout", () => {
+      req.destroy(new Error("timeout"));
+    });
+  });
+}
+async function runRepoHealthChecks(repoId, livePort) {
+  const repoDir = resolveSafeRepoDir(repoId);
+  const detection = await detectRepoPreviewConfig(repoId);
+  const checks = [];
+  if (detection.hasPackageJson) {
+    try {
+      const parsed = JSON.parse(await fs8.readFile(path10.join(repoDir, "package.json"), "utf-8"));
+      checks.push({
+        id: "pkg-json",
+        label: "\u0633\u0627\u062E\u062A\u0627\u0631 package.json",
+        status: "pass",
+        detail: `\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A (${parsed.name || "unnamed"}) \xB7 ${Object.keys(detection.scripts).length} \u0627\u0633\u06A9\u0631\u06CC\u067E\u062A \u062A\u0639\u0631\u06CC\u0641 \u0634\u062F\u0647`
+      });
+    } catch (err) {
+      checks.push({
+        id: "pkg-json",
+        label: "\u0633\u0627\u062E\u062A\u0627\u0631 package.json",
+        status: "fail",
+        detail: `\u062E\u0637\u0627\u06CC \u0646\u062D\u0648\u06CC JSON: ${err instanceof Error ? err.message : "\u0646\u0627\u0645\u0639\u062A\u0628\u0631"}`
+      });
+    }
+  } else if (detection.staticRoot) {
+    checks.push({
+      id: "static-entry",
+      label: "\u0641\u0627\u06CC\u0644 \u0648\u0631\u0648\u062F \u0627\u0633\u062A\u0627\u062A\u06CC\u06A9",
+      status: "pass",
+      detail: `\u0641\u0627\u06CC\u0644 ${detection.staticRoot === "." ? "index.html" : `${detection.staticRoot}/index.html`} \u06CC\u0627\u0641\u062A \u0634\u062F \u0648 \u0622\u0645\u0627\u062F\u0647 \u0646\u0645\u0627\u06CC\u0634 \u0627\u0633\u062A.`
+    });
+  } else {
+    checks.push({
+      id: "entry",
+      label: "\u0641\u0627\u06CC\u0644 \u0648\u0631\u0648\u062F \u067E\u0631\u0648\u0698\u0647",
+      status: "warn",
+      detail: "\u0646\u0647 package.json \u0648 \u0646\u0647 index.html \u062F\u0631 \u0631\u06CC\u0634\u0647 \u067E\u0631\u0648\u0698\u0647 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F."
+    });
+  }
+  if (detection.staticRoot) {
+    const htmlRoot = detection.staticRoot === "." ? repoDir : path10.join(repoDir, detection.staticRoot);
+    try {
+      const html = await fs8.readFile(path10.join(htmlRoot, "index.html"), "utf-8");
+      const assetMatches = [...html.matchAll(/(?:src|href)=["']([^"'#?]+)["']/gi)].map((m) => m[1].trim()).filter(
+        (ref) => ref && !ref.startsWith("http://") && !ref.startsWith("https://") && !ref.startsWith("//") && !ref.startsWith("data:") && !ref.startsWith("mailto:") && !ref.startsWith("tel:") && !ref.startsWith("javascript:")
+      );
+      const missing = [];
+      for (const ref of assetMatches.slice(0, 30)) {
+        const cleaned = ref.replace(/^\/+/, "");
+        const resolved = path10.resolve(htmlRoot, cleaned);
+        if (!resolved.startsWith(htmlRoot + path10.sep) && resolved !== htmlRoot) continue;
+        if (!await exists(resolved)) {
+          missing.push(ref);
+        }
+      }
+      if (missing.length === 0) {
+        checks.push({
+          id: "html-assets",
+          label: "\u0633\u0644\u0627\u0645\u062A \u0644\u06CC\u0646\u06A9 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC index.html",
+          status: "pass",
+          detail: `${assetMatches.length} \u0627\u0631\u062C\u0627\u0639 \u0645\u062D\u0644\u06CC \u0628\u0631\u0631\u0633\u06CC \u0634\u062F \u0648 \u0647\u0645\u0647 \u0645\u0648\u062C\u0648\u062F\u0646\u062F.`
+        });
+      } else {
+        checks.push({
+          id: "html-assets",
+          label: "\u0633\u0644\u0627\u0645\u062A \u0644\u06CC\u0646\u06A9 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC index.html",
+          status: detection.framework === "static-html" ? "fail" : "warn",
+          detail: `\u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u06AF\u0645\u0634\u062F\u0647 \u06CC\u0627 \u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u0628\u06CC\u0644\u062F: ${missing.slice(0, 5).join(", ")}`
+        });
+      }
+    } catch (err) {
+      console.warn(`[repoPreview] html asset check skipped for ${repoId}:`, err instanceof Error ? err.message : err);
+    }
+  }
+  if (detection.hasEnvExample) {
+    const hasEnvLocal = await exists(path10.join(repoDir, ".env")) || await exists(path10.join(repoDir, ".env.local"));
+    checks.push({
+      id: "env-check",
+      label: "\u0645\u062A\u063A\u06CC\u0631\u0647\u0627\u06CC \u0645\u062D\u06CC\u0637\u06CC (.env.example)",
+      status: hasEnvLocal ? "pass" : "warn",
+      detail: hasEnvLocal ? "\u0641\u0627\u06CC\u0644 \u0645\u062D\u06CC\u0637\u06CC \u0645\u0648\u062C\u0648\u062F \u0627\u0633\u062A." : "\u0627\u06CC\u0646 \u067E\u0631\u0648\u0698\u0647 \u0641\u0627\u06CC\u0644 .env.example \u062F\u0627\u0631\u062F\u061B \u0627\u06AF\u0631 \u0628\u0647 \u062F\u06CC\u062A\u0627\u0628\u06CC\u0633 \u06CC\u0627 \u06A9\u0644\u06CC\u062F API \u0646\u06CC\u0627\u0632 \u062F\u0627\u0634\u062A\u0647 \u0628\u0627\u0634\u062F \u0628\u0627\u06CC\u062F \u0645\u0642\u0627\u062F\u06CC\u0631 \u0622\u0646 \u062A\u0646\u0638\u06CC\u0645 \u0634\u0648\u0646\u062F."
+    });
+  }
+  if (await exists(path10.join(repoDir, "tsconfig.json"))) {
+    try {
+      const raw = await fs8.readFile(path10.join(repoDir, "tsconfig.json"), "utf-8");
+      const hasJson = raw.trim().startsWith("{");
+      checks.push({
+        id: "tsconfig",
+        label: "\u062A\u0646\u0638\u06CC\u0645\u0627\u062A TypeScript",
+        status: hasJson ? "pass" : "warn",
+        detail: hasJson ? "\u0641\u0627\u06CC\u0644 tsconfig.json \u0634\u0646\u0627\u0633\u0627\u06CC\u06CC \u0634\u062F." : "\u0645\u062D\u062A\u0648\u0627\u06CC tsconfig.json \u063A\u06CC\u0631\u0645\u0639\u0645\u0648\u0644 \u0627\u0633\u062A."
+      });
+    } catch (err) {
+      console.warn(`[repoPreview] tsconfig check skipped for ${repoId}:`, err instanceof Error ? err.message : err);
+    }
+  }
+  if (livePort) {
+    try {
+      const res = await fetchLocalUrl(livePort, "/");
+      if (res.status >= 200 && res.status < 400) {
+        const hasTitle = /<title[^>]*>[^<]+<\/title>/i.test(res.body);
+        const hasNextError = /__next_error__|NEXT_HTTP_ERROR_FALLBACK/i.test(res.body);
+        checks.push({
+          id: "live-http",
+          label: "\u067E\u0627\u0633\u062E \u0632\u0646\u062F\u0647 \u0635\u0641\u062D\u0647 \u0627\u0635\u0644\u06CC (HTTP)",
+          status: hasNextError ? "fail" : "pass",
+          detail: hasNextError ? `\u0635\u0641\u062D\u0647 \u0628\u0627 \u062E\u0637\u0627\u06CC \u0633\u0631\u0648\u0631 \u0631\u0646\u062F\u0631 \u0634\u062F (HTTP ${res.status}). \u0644\u0627\u06AF\u200C\u0647\u0627 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F.` : `\u0633\u0631\u0648\u0631 \u0628\u0627 \u0645\u0648\u0641\u0642\u06CC\u062A \u067E\u0627\u0633\u062E \u062F\u0627\u062F (HTTP ${res.status})${hasTitle ? " \u0648 \u062A\u06AF title \u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A." : "."}`
+        });
+      } else {
+        checks.push({
+          id: "live-http",
+          label: "\u067E\u0627\u0633\u062E \u0632\u0646\u062F\u0647 \u0635\u0641\u062D\u0647 \u0627\u0635\u0644\u06CC (HTTP)",
+          status: "fail",
+          detail: `\u0635\u0641\u062D\u0647 \u0627\u0635\u0644\u06CC \u06A9\u062F \u062E\u0637\u0627\u06CC HTTP ${res.status} \u0628\u0631\u06AF\u0631\u062F\u0627\u0646\u062F.`
+        });
+      }
+    } catch (err) {
+      checks.push({
+        id: "live-http",
+        label: "\u067E\u0627\u0633\u062E \u0632\u0646\u062F\u0647 \u0635\u0641\u062D\u0647 \u0627\u0635\u0644\u06CC (HTTP)",
+        status: "fail",
+        detail: `\u0627\u062A\u0635\u0627\u0644 \u0628\u0647 \u0633\u0631\u0648\u0631 \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0628\u0631\u0642\u0631\u0627\u0631 \u0646\u0634\u062F: ${err instanceof Error ? err.message : "\u062E\u0637\u0627\u06CC \u0634\u0628\u06A9\u0647"}`
+      });
+    }
+  }
+  return checks;
+}
+async function getPreviewSnapshot(repoId) {
+  const detection = await detectRepoPreviewConfig(repoId);
+  const current = activePreview?.repoId === repoId ? activePreview : null;
+  let previewUrl = null;
+  if (current?.status === "running" && current.mode === "dev_server" && current.port) {
+    previewUrl = `/api/preview-proxy/${encodeURIComponent(repoId)}/`;
+  } else if (current?.status === "running" && current.mode === "static" && detection.staticRoot) {
+    previewUrl = `/api/repos/${encodeURIComponent(repoId)}/preview-static/`;
+  } else if (detection.recommendedMode === "static" && detection.staticRoot && (!current || current.status === "idle")) {
+    previewUrl = `/api/repos/${encodeURIComponent(repoId)}/preview-static/`;
+  }
+  const checks = current?.checks?.length ? current.checks : await runRepoHealthChecks(repoId, current?.port);
+  return {
+    repoId,
+    status: current?.status || (detection.recommendedMode === "static" ? "running" : "idle"),
+    mode: current?.mode || detection.recommendedMode,
+    framework: detection.framework,
+    frameworkLabel: detection.frameworkLabel,
+    previewUrl,
+    port: current?.port || null,
+    logs: current?.logs || [],
+    error: current?.error || null,
+    startedAt: current?.startedAt || null,
+    detection,
+    checks
+  };
+}
+async function startRepoPreview(repoId, requestedMode) {
+  ensureIdleWatcher();
+  const repoDir = resolveSafeRepoDir(repoId);
+  const detection = await detectRepoPreviewConfig(repoId);
+  const mode = requestedMode && requestedMode !== "none" ? requestedMode : detection.recommendedMode;
+  if (activePreview && activePreview.repoId !== repoId) {
+    stopPreviewProcess();
+  }
+  if (mode === "static" && detection.staticRoot) {
+    stopPreviewProcess(repoId);
+    const checks = await runRepoHealthChecks(repoId, null);
+    activePreview = {
+      repoId,
+      status: "running",
+      mode: "static",
+      port: null,
+      child: null,
+      logs: [`[masirSaz] \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0627\u0633\u062A\u0627\u062A\u06CC\u06A9 \u0627\u0632 \u067E\u0648\u0634\u0647 \xAB${detection.staticRoot}\xBB \u0641\u0639\u0627\u0644 \u0634\u062F.`],
+      error: null,
+      startedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      lastTouchAt: Date.now(),
+      checks
+    };
+    return getPreviewSnapshot(repoId);
+  }
+  if (!detection.hasPackageJson || !detection.canRunDevServer) {
+    const checks = await runRepoHealthChecks(repoId, null);
+    activePreview = {
+      repoId,
+      status: "error",
+      mode: "none",
+      port: null,
+      child: null,
+      logs: ["[masirSaz] \u0627\u06CC\u0646 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u0641\u0627\u06CC\u0644 index.html \u06CC\u0627 \u0627\u0633\u06A9\u0631\u06CC\u067E\u062A dev/start \u0642\u0627\u0628\u0644 \u0627\u062C\u0631\u0627 \u062F\u0631 package.json \u0646\u062F\u0627\u0631\u062F."],
+      error: "\u0641\u0627\u06CC\u0644 \u0648\u0631\u0648\u062F \u0648\u0628 \u06CC\u0627 \u0627\u0633\u06A9\u0631\u06CC\u067E\u062A \u0627\u062C\u0631\u0627\u06CC \u0633\u0631\u0648\u0631 \u062F\u0631 \u067E\u0631\u0648\u0698\u0647 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F.",
+      startedAt: null,
+      lastTouchAt: Date.now(),
+      checks
+    };
+    return getPreviewSnapshot(repoId);
+  }
+  stopPreviewProcess(repoId);
+  const port = await findFreePort();
+  const state = {
+    repoId,
+    status: detection.hasNodeModules ? "starting" : "installing",
+    mode: "dev_server",
+    port,
+    child: null,
+    logs: [`[masirSaz] \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0632\u0646\u062F\u0647 (${detection.frameworkLabel}) \u0631\u0648\u06CC \u067E\u0648\u0631\u062A \u062F\u0627\u062E\u0644\u06CC ${port}...`],
+    error: null,
+    startedAt: (/* @__PURE__ */ new Date()).toISOString(),
+    lastTouchAt: Date.now(),
+    checks: []
+  };
+  activePreview = state;
+  void (async () => {
+    const safeEnv = buildSafeChildEnv(port);
+    try {
+      if (!detection.hasNodeModules) {
+        state.status = "installing";
+        appendLog(state, "[masirSaz] \u0646\u0635\u0628 \u0648\u0627\u0628\u0633\u062A\u06AF\u06CC\u200C\u0647\u0627 (\u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u06A9\u0645\u06CC \u0632\u0645\u0627\u0646 \u0628\u0628\u0631\u062F)...");
+        const installRes = await runCommandWithLogs(
+          state,
+          repoDir,
+          "npm",
+          ["install", "--no-audit", "--no-fund", "--prefer-offline"],
+          12e4,
+          safeEnv
+        );
+        if (activePreview !== state) return;
+        if (!installRes.ok) {
+          state.status = "error";
+          state.error = "\u0646\u0635\u0628 \u0648\u0627\u0628\u0633\u062A\u06AF\u06CC\u200C\u0647\u0627\u06CC \u067E\u0631\u0648\u0698\u0647 (npm install) \u0628\u0627 \u062E\u0637\u0627 \u0645\u062A\u0648\u0642\u0641 \u0634\u062F. \u0644\u0627\u06AF\u200C\u0647\u0627 \u0631\u0627 \u0628\u0628\u06CC\u0646\u06CC\u062F.";
+          state.checks = await runRepoHealthChecks(repoId, null);
+          return;
+        }
+      }
+      if (activePreview !== state) return;
+      state.status = "starting";
+      let cmd = "npm";
+      let args;
+      if (detection.framework === "vite" && !detection.scripts.dev?.includes("server.ts")) {
+        args = ["run", "dev", "--", "--host", "127.0.0.1", "--port", String(port), "--strictPort"];
+      } else if (detection.framework === "nextjs") {
+        cmd = path10.join(repoDir, "node_modules", ".bin", "next");
+        if (!await exists(cmd)) {
+          cmd = "npm";
+          args = ["run", "dev", "--", "-H", "127.0.0.1", "-p", String(port)];
+        } else {
+          args = ["dev", "-H", "127.0.0.1", "-p", String(port)];
+        }
+      } else if (detection.scripts.dev) {
+        args = ["run", "dev"];
+      } else if (detection.scripts.preview) {
+        args = ["run", "preview", "--", "--host", "127.0.0.1", "--port", String(port)];
+      } else {
+        args = ["run", "start"];
+      }
+      appendLog(state, `$ ${cmd} ${args.join(" ")}`);
+      const child = spawn(cmd, args, {
+        cwd: repoDir,
+        env: safeEnv,
+        shell: false,
+        detached: true,
+        stdio: ["ignore", "pipe", "pipe"]
+      });
+      state.child = child;
+      child.stdout?.on("data", (d) => appendLog(state, d.toString("utf-8")));
+      child.stderr?.on("data", (d) => appendLog(state, d.toString("utf-8")));
+      child.on("exit", (code) => {
+        if (activePreview !== state) return;
+        if (state.status !== "stopped") {
+          state.status = "error";
+          state.port = null;
+          state.error = `\u0641\u0631\u0627\u06CC\u0646\u062F \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0628\u0627 \u06A9\u062F ${code ?? "\u0646\u0627\u0645\u0634\u062E\u0635"} \u0628\u0633\u062A\u0647 \u0634\u062F. \u0644\u0627\u06AF \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F.`;
+          appendLog(state, `[masirSaz] \u0633\u0631\u0648\u0631 \u0628\u0627 \u06A9\u062F ${code ?? "null"} \u0645\u062A\u0648\u0642\u0641 \u0634\u062F.`);
+        }
+      });
+      const ready = await waitForHttpReady(port, 45e3);
+      if (activePreview !== state) {
+        stopChild(child);
+        return;
+      }
+      if (!ready) {
+        stopChild(child);
+        state.child = null;
+        state.port = null;
+        state.status = "error";
+        state.error = "\u0633\u0631\u0648\u0631 \u067E\u0631\u0648\u0698\u0647 \u062F\u0631 \u0632\u0645\u0627\u0646 \u0645\u062C\u0627\u0632 \u0631\u0648\u06CC \u067E\u0648\u0631\u062A \u067E\u0627\u0633\u062E \u0646\u062F\u0627\u062F. \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u0628\u0647 \u0641\u0627\u06CC\u0644 .env \u06CC\u0627 \u062F\u06CC\u062A\u0627\u0628\u06CC\u0633 \u0646\u06CC\u0627\u0632 \u062F\u0627\u0634\u062A\u0647 \u0628\u0627\u0634\u062F.";
+        state.checks = await runRepoHealthChecks(repoId, null);
+        return;
+      }
+      state.status = "running";
+      appendLog(state, "[masirSaz] \u0633\u0631\u0648\u0631 \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0628\u0627 \u0645\u0648\u0641\u0642\u06CC\u062A \u0628\u0627\u0644\u0627 \u0622\u0645\u062F \u0648 \u0622\u0645\u0627\u062F\u0647 \u062A\u0633\u062A \u0627\u0633\u062A!");
+      state.checks = await runRepoHealthChecks(repoId, port);
+    } catch (err) {
+      if (activePreview !== state) return;
+      state.status = "error";
+      state.error = err instanceof Error ? err.message : "\u062E\u0637\u0627 \u062F\u0631 \u0627\u062C\u0631\u0627\u06CC \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u067E\u0631\u0648\u0698\u0647.";
+      state.checks = await runRepoHealthChecks(repoId, null);
+    }
+  })();
+  return getPreviewSnapshot(repoId);
+}
+async function resolveStaticPreviewFile(repoId, subPath) {
+  const repoDir = resolveSafeRepoDir(repoId);
+  const detection = await detectRepoPreviewConfig(repoId);
+  if (!detection.staticRoot) return null;
+  const staticDir = detection.staticRoot === "." ? repoDir : path10.resolve(repoDir, detection.staticRoot);
+  let decoded = "";
+  try {
+    decoded = decodeURIComponent(String(subPath || ""));
+  } catch (err) {
+    console.warn(`[repoPreview] invalid encoded subPath "${subPath}":`, err instanceof Error ? err.message : err);
+    return null;
+  }
+  const cleaned = decoded.replace(/\\/g, "/").replace(/^\/+/, "");
+  const rel = cleaned || "index.html";
+  if (rel.includes("\0") || isSensitiveRepoFile(rel)) return null;
+  let candidate = path10.resolve(staticDir, rel);
+  if (candidate !== staticDir && !candidate.startsWith(staticDir + path10.sep)) {
+    return null;
+  }
+  let st = await fs8.stat(candidate).catch(() => null);
+  if (st?.isDirectory()) {
+    candidate = path10.resolve(candidate, "index.html");
+    st = await fs8.stat(candidate).catch(() => null);
+  }
+  if (!st || !st.isFile()) {
+    if (!path10.extname(rel)) {
+      candidate = path10.resolve(staticDir, "index.html");
+      st = await fs8.stat(candidate).catch(() => null);
+    }
+  }
+  if (!st || !st.isFile()) return null;
+  const realStatic = await fs8.realpath(staticDir);
+  const realCandidate = await fs8.realpath(candidate);
+  if (realCandidate !== realStatic && !realCandidate.startsWith(realStatic + path10.sep)) {
+    return null;
+  }
+  const realRel = path10.relative(realStatic, realCandidate).replace(/\\/g, "/");
+  if (isSensitiveRepoFile(realRel)) {
+    return null;
+  }
+  const info = classifyFile(realCandidate);
+  const ext = path10.extname(realCandidate).toLowerCase();
+  return {
+    filePath: realCandidate,
+    mimeType: info.mimeType,
+    isHtml: ext === ".html" || ext === ".htm"
+  };
 }
 
 // src/app-api/repos/[repoId]/preview/route.ts
@@ -10009,8 +10100,8 @@ async function GET16() {
   }
 }
 
-// server.ts
-function adapt(handler) {
+// src/lib/server/apiRoutes.ts
+function adaptRoute(handler) {
   return async (req, res) => {
     try {
       const protocol = req.protocol || "http";
@@ -10047,43 +10138,73 @@ function adapt(handler) {
       res.send(Buffer.from(arrayBuf));
     } catch (err) {
       const message = err instanceof Error ? err.message : "\u062E\u0637\u0627\u06CC \u063A\u06CC\u0631\u0645\u0646\u062A\u0638\u0631\u0647 \u062F\u0631 \u067E\u0631\u062F\u0627\u0632\u0634 \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0631\u062E \u062F\u0627\u062F.";
+      console.error(`[apiRoutes] unhandled error on ${req.method} ${req.originalUrl}:`, message);
       if (!res.headersSent) {
         res.status(500).json({ error: message });
       }
     }
   };
 }
-async function startServer() {
-  const app = express();
-  app.set("trust proxy", true);
-  app.use("/api", express.raw({ type: () => true, limit: "25mb" }));
-  app.get("/api/health", adapt(() => GET2()));
-  app.post("/api/auth/register", adapt((req) => POST24(req)));
-  app.post("/api/auth/login", adapt((req) => POST22(req)));
-  app.post("/api/auth/logout", adapt((req) => POST23(req)));
-  app.get("/api/auth/me", adapt((req) => GET(req)));
-  app.get("/api/user/projects", adapt((req) => GET15(req)));
-  app.put("/api/user/projects", adapt((req) => PUT2(req)));
-  app.get("/api/repos", adapt(() => GET3()));
-  app.post("/api/repos/clone", adapt((req) => POST25(req)));
-  app.post("/api/repos/scratch", adapt((req) => POST26(req)));
-  app.get("/api/repos/:repoId/backend-scan", adapt((req, ctx) => GET4(req, ctx)));
-  app.get("/api/repos/:repoId/check-updates", adapt((req, ctx) => GET5(req, ctx)));
-  app.get("/api/repos/:repoId/commits", adapt((req, ctx) => GET8(req, ctx)));
-  app.get("/api/repos/:repoId/commit-file", adapt((req, ctx) => GET7(req, ctx)));
-  app.get("/api/repos/:repoId/commit-archive", adapt((req, ctx) => GET6(req, ctx)));
-  app.get("/api/repos/:repoId/diff", adapt((req, ctx) => GET9(req, ctx)));
-  app.get("/api/repos/:repoId/download", adapt((req, ctx) => GET10(req, ctx)));
-  app.get("/api/repos/:repoId/file", adapt((req, ctx) => GET11(req, ctx)));
-  app.put("/api/repos/:repoId/file", adapt((req, ctx) => PUT(req, ctx)));
-  app.get("/api/repos/:repoId/raw", adapt((req, ctx) => GET13(req, ctx)));
-  app.get("/api/repos/:repoId/preview", adapt((req, ctx) => GET12(req, ctx)));
-  app.post("/api/repos/:repoId/preview", adapt((req, ctx) => POST27(req, ctx)));
-  app.delete("/api/repos/:repoId/preview", adapt((req, ctx) => DELETE(req, ctx)));
-  app.post("/api/repos/:repoId/pull", adapt((req, ctx) => POST28(req, ctx)));
-  app.post("/api/repos/:repoId/revert", adapt((req, ctx) => POST29(req, ctx)));
-  app.get("/api/repos/:repoId/tree", adapt((req, ctx) => GET14(req, ctx)));
-  const PREVIEW_MONITOR_SCRIPT = `<script>(function(){function send(level,msg){try{window.parent.postMessage({type:'masirsaz-preview-log',level:level,message:String(msg||'').slice(0,500)},'*');}catch(e){}}window.addEventListener('error',function(e){send('error',(e.message||'Runtime error')+(e.filename?' ('+e.filename.split('/').pop()+':'+(e.lineno||0)+')':''));});window.addEventListener('unhandledrejection',function(e){send('error','Unhandled rejection: '+(e.reason&&e.reason.message?e.reason.message:String(e.reason)));});var origErr=console.error;console.error=function(){try{send('error',Array.prototype.slice.call(arguments).map(function(a){return typeof a==='object'?JSON.stringify(a):String(a);}).join(' '));}catch(e){}return origErr.apply(console,arguments);};var origWarn=console.warn;console.warn=function(){try{send('warn',Array.prototype.slice.call(arguments).join(' '));}catch(e){}return origWarn.apply(console,arguments);};})();</script>`;
+function registerApiRoutes(app) {
+  app.get("/api/health", adaptRoute(() => GET2()));
+  app.post("/api/auth/register", adaptRoute((req) => POST24(req)));
+  app.post("/api/auth/login", adaptRoute((req) => POST22(req)));
+  app.post("/api/auth/logout", adaptRoute((req) => POST23(req)));
+  app.get("/api/auth/me", adaptRoute((req) => GET(req)));
+  app.get("/api/user/projects", adaptRoute((req) => GET15(req)));
+  app.put("/api/user/projects", adaptRoute((req) => PUT2(req)));
+  app.get("/api/repos", adaptRoute(() => GET3()));
+  app.post("/api/repos/clone", adaptRoute((req) => POST25(req)));
+  app.post("/api/repos/scratch", adaptRoute((req) => POST26(req)));
+  app.get("/api/repos/:repoId/backend-scan", adaptRoute((req, ctx) => GET4(req, ctx)));
+  app.get("/api/repos/:repoId/check-updates", adaptRoute((req, ctx) => GET5(req, ctx)));
+  app.get("/api/repos/:repoId/commits", adaptRoute((req, ctx) => GET8(req, ctx)));
+  app.get("/api/repos/:repoId/commit-file", adaptRoute((req, ctx) => GET7(req, ctx)));
+  app.get("/api/repos/:repoId/commit-archive", adaptRoute((req, ctx) => GET6(req, ctx)));
+  app.get("/api/repos/:repoId/diff", adaptRoute((req, ctx) => GET9(req, ctx)));
+  app.get("/api/repos/:repoId/download", adaptRoute((req, ctx) => GET10(req, ctx)));
+  app.get("/api/repos/:repoId/file", adaptRoute((req, ctx) => GET11(req, ctx)));
+  app.put("/api/repos/:repoId/file", adaptRoute((req, ctx) => PUT(req, ctx)));
+  app.get("/api/repos/:repoId/raw", adaptRoute((req, ctx) => GET13(req, ctx)));
+  app.get("/api/repos/:repoId/preview", adaptRoute((req, ctx) => GET12(req, ctx)));
+  app.post("/api/repos/:repoId/preview", adaptRoute((req, ctx) => POST27(req, ctx)));
+  app.delete("/api/repos/:repoId/preview", adaptRoute((req, ctx) => DELETE(req, ctx)));
+  app.post("/api/repos/:repoId/pull", adaptRoute((req, ctx) => POST28(req, ctx)));
+  app.post("/api/repos/:repoId/revert", adaptRoute((req, ctx) => POST29(req, ctx)));
+  app.get("/api/repos/:repoId/tree", adaptRoute((req, ctx) => GET14(req, ctx)));
+  app.post("/api/ai/analyze-backend", adaptRoute((req) => POST(req)));
+  app.post("/api/ai/analyze-monetization", adaptRoute((req) => POST2(req)));
+  app.post("/api/ai/brainstorm-idea", adaptRoute((req) => POST3(req)));
+  app.post("/api/ai/browser-test", adaptRoute((req) => POST4(req)));
+  app.post("/api/ai/chat", adaptRoute((req) => POST5(req)));
+  app.post("/api/ai/code-editor", adaptRoute((req) => POST6(req)));
+  app.post("/api/ai/final-audit", adaptRoute((req) => POST7(req)));
+  app.post("/api/ai/generate-image", adaptRoute((req) => POST8(req)));
+  app.post("/api/ai/generate-roadmap", adaptRoute((req) => POST9(req)));
+  app.post("/api/ai/goal-advisor", adaptRoute((req) => POST10(req)));
+  app.post("/api/ai/ideas-chat", adaptRoute((req) => POST11(req)));
+  app.post("/api/ai/link-ideas-roadmap", adaptRoute((req) => POST12(req)));
+  app.post("/api/ai/monetization-chat", adaptRoute((req) => POST13(req)));
+  app.post("/api/ai/refine-idea", adaptRoute((req) => POST14(req)));
+  app.post("/api/ai/refine-issue", adaptRoute((req) => POST15(req)));
+  app.post("/api/ai/refine-stage", adaptRoute((req) => POST16(req)));
+  app.post("/api/ai/review-chat", adaptRoute((req) => POST17(req)));
+  app.post("/api/ai/review-component", adaptRoute((req) => POST18(req)));
+  app.post("/api/ai/review-project", adaptRoute((req) => POST19(req)));
+  app.post("/api/ai/sync-after-pull", adaptRoute((req) => POST20(req)));
+  app.post("/api/ai/test", adaptRoute((req) => POST21(req)));
+  app.get("/downloads/masirsaz-nextjs.zip", adaptRoute(() => GET16()));
+}
+
+// src/lib/server/previewProxy.ts
+import fs10 from "node:fs";
+import http2 from "node:http";
+var PREVIEW_MONITOR_SCRIPT = `<script>(function(){function send(level,msg){try{window.parent.postMessage({type:'masirsaz-preview-log',level:level,message:String(msg||'').slice(0,500)},'*');}catch(e){window.console&&window.console.warn&&origWarn.call(window.console,'[preview-monitor] postMessage failed:',e);}}window.addEventListener('error',function(e){send('error',(e.message||'Runtime error')+(e.filename?' ('+e.filename.split('/').pop()+':'+(e.lineno||0)+')':''));});window.addEventListener('unhandledrejection',function(e){send('error','Unhandled rejection: '+(e.reason&&e.reason.message?e.reason.message:String(e.reason)));});var origErr=console.error;console.error=function(){try{send('error',Array.prototype.slice.call(arguments).map(function(a){return typeof a==='object'?JSON.stringify(a):String(a);}).join(' '));}catch(e){origWarn.call(console,'[preview-monitor] error serialize failed:',e);}return origErr.apply(console,arguments);};var origWarn=console.warn;console.warn=function(){try{send('warn',Array.prototype.slice.call(arguments).join(' '));}catch(e){origWarn.call(console,'[preview-monitor] warn serialize failed:',e);}return origWarn.apply(console,arguments);};})();</script>`;
+function injectPreviewHead(html, injection) {
+  const headRe = /<head(?:\s[^>]*)?>/i;
+  return headRe.test(html) ? html.replace(headRe, (m) => `${m}${injection}`) : `${injection}${html}`;
+}
+function registerPreviewProxyRoutes(app) {
   app.get("/api/repos/:repoId/preview-static/*", async (req, res) => {
     try {
       const repoId = String(req.params.repoId || "");
@@ -10099,18 +10220,20 @@ async function startServer() {
       if (resolved.isHtml) {
         const html = await fs10.promises.readFile(resolved.filePath, "utf-8");
         const baseTag = `<base href="/api/repos/${encodeURIComponent(repoId)}/preview-static/">`;
-        const headRe = /<head(?:\s[^>]*)?>/i;
-        const injected = headRe.test(html) ? html.replace(headRe, (m) => `${m}${baseTag}${PREVIEW_MONITOR_SCRIPT}`) : `${baseTag}${PREVIEW_MONITOR_SCRIPT}${html}`;
-        res.send(injected);
+        res.send(injectPreviewHead(html, `${baseTag}${PREVIEW_MONITOR_SCRIPT}`));
         return;
       }
       res.sendFile(resolved.filePath);
-    } catch {
+    } catch (err) {
+      console.error("[previewProxy] static preview failed:", err instanceof Error ? err.message : err);
       res.status(500).send("\u062E\u0637\u0627 \u062F\u0631 \u0628\u0627\u0631\u06AF\u0630\u0627\u0631\u06CC \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634.");
     }
   });
   app.get("/api/repos/:repoId/preview-static", (req, res) => {
-    res.redirect(302, `/api/repos/${encodeURIComponent(String(req.params.repoId || ""))}/preview-static/`);
+    res.redirect(
+      302,
+      `/api/repos/${encodeURIComponent(String(req.params.repoId || ""))}/preview-static/`
+    );
   });
   app.use("/api/preview-proxy/:repoId", (req, res) => {
     const repoId = String(req.params.repoId || "");
@@ -10162,20 +10285,20 @@ async function startServer() {
           proxyRes.on("data", (c) => chunks.push(c));
           proxyRes.on("end", () => {
             const rawHtml = Buffer.concat(chunks).toString("utf-8");
-            const headRe = /<head(?:\s[^>]*)?>/i;
-            const injected = headRe.test(rawHtml) ? rawHtml.replace(headRe, (m) => `${m}${PREVIEW_MONITOR_SCRIPT}`) : `${PREVIEW_MONITOR_SCRIPT}${rawHtml}`;
-            res.end(injected);
+            res.end(injectPreviewHead(rawHtml, PREVIEW_MONITOR_SCRIPT));
           });
         } else {
           proxyRes.pipe(res);
         }
       }
     );
-    proxyReq.on("error", () => {
+    proxyReq.on("error", (err) => {
+      console.warn(`[previewProxy] upstream error for ${repoId}:`, err.message);
       if (!res.headersSent) res.status(502).send("\u067E\u0627\u0633\u062E\u06CC \u0627\u0632 \u0633\u0631\u0648\u0631 \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u062F\u0631\u06CC\u0627\u0641\u062A \u0646\u0634\u062F.");
     });
     proxyReq.on("timeout", () => {
       proxyReq.destroy();
+      console.warn(`[previewProxy] upstream timeout for ${repoId}`);
       if (!res.headersSent) res.status(504).send("\u0632\u0645\u0627\u0646 \u067E\u0627\u0633\u062E\u200C\u062F\u0647\u06CC \u0633\u0631\u0648\u0631 \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0628\u0647 \u067E\u0627\u06CC\u0627\u0646 \u0631\u0633\u06CC\u062F.");
     });
     if (forwardBody) {
@@ -10183,28 +10306,15 @@ async function startServer() {
     }
     proxyReq.end();
   });
-  app.post("/api/ai/analyze-backend", adapt((req) => POST(req)));
-  app.post("/api/ai/analyze-monetization", adapt((req) => POST2(req)));
-  app.post("/api/ai/brainstorm-idea", adapt((req) => POST3(req)));
-  app.post("/api/ai/browser-test", adapt((req) => POST4(req)));
-  app.post("/api/ai/chat", adapt((req) => POST5(req)));
-  app.post("/api/ai/code-editor", adapt((req) => POST6(req)));
-  app.post("/api/ai/final-audit", adapt((req) => POST7(req)));
-  app.post("/api/ai/generate-image", adapt((req) => POST8(req)));
-  app.post("/api/ai/generate-roadmap", adapt((req) => POST9(req)));
-  app.post("/api/ai/goal-advisor", adapt((req) => POST10(req)));
-  app.post("/api/ai/ideas-chat", adapt((req) => POST11(req)));
-  app.post("/api/ai/link-ideas-roadmap", adapt((req) => POST12(req)));
-  app.post("/api/ai/monetization-chat", adapt((req) => POST13(req)));
-  app.post("/api/ai/refine-idea", adapt((req) => POST14(req)));
-  app.post("/api/ai/refine-issue", adapt((req) => POST15(req)));
-  app.post("/api/ai/refine-stage", adapt((req) => POST16(req)));
-  app.post("/api/ai/review-chat", adapt((req) => POST17(req)));
-  app.post("/api/ai/review-component", adapt((req) => POST18(req)));
-  app.post("/api/ai/review-project", adapt((req) => POST19(req)));
-  app.post("/api/ai/sync-after-pull", adapt((req) => POST20(req)));
-  app.post("/api/ai/test", adapt((req) => POST21(req)));
-  app.get("/downloads/masirsaz-nextjs.zip", adapt(() => GET16()));
+}
+
+// server.ts
+async function startServer() {
+  const app = express();
+  app.set("trust proxy", true);
+  app.use("/api", express.raw({ type: () => true, limit: "25mb" }));
+  registerApiRoutes(app);
+  registerPreviewProxyRoutes(app);
   app.use("/sw.js", (_req, res, next) => {
     res.setHeader("Content-Type", "application/javascript; charset=utf-8");
     res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
@@ -10221,7 +10331,7 @@ async function startServer() {
   });
   const isProd = process.env.NODE_ENV === "production";
   const distDir = path12.resolve(process.cwd(), "dist");
-  if (isProd && fs10.existsSync(distDir)) {
+  if (isProd && fs11.existsSync(distDir)) {
     app.use(express.static(distDir));
     app.get("*", (_req, res) => {
       res.sendFile(path12.join(distDir, "index.html"));

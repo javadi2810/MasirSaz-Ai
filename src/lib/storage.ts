@@ -107,7 +107,8 @@ export function loadProjects(): ProjectData[] {
         p.designReviews && typeof p.designReviews === 'object' ? p.designReviews : {},
       lastSyncReport: p.lastSyncReport || null,
     }));
-  } catch {
+  } catch (err) {
+    console.warn('[storage] loadProjects failed:', err);
     return [createDefaultProject()];
   }
 }
@@ -215,8 +216,8 @@ export function loadActiveProjectId(projects: ProjectData[]): string {
   try {
     const saved = localStorage.getItem(ACTIVE_PROJECT_KEY);
     if (saved && projects.some((p) => p.id === saved)) return saved;
-  } catch {
-    // ignore
+  } catch (err) {
+    console.warn('[storage] loadActiveProjectId failed:', err);
   }
   return projects[0]?.id || '';
 }
@@ -224,8 +225,8 @@ export function loadActiveProjectId(projects: ProjectData[]): string {
 export function saveActiveProjectId(id: string): void {
   try {
     localStorage.setItem(ACTIVE_PROJECT_KEY, id);
-  } catch {
-    // ignore
+  } catch (err) {
+    console.warn('[storage] saveActiveProjectId failed:', err);
   }
 }
 
@@ -235,7 +236,8 @@ export function loadAISettings(): AISettings {
     if (!raw) return { ...DEFAULT_AI_SETTINGS, providerConfigs: {} };
     const parsed = JSON.parse(raw) as Partial<AISettings>;
     return normalizeAISettings(parsed);
-  } catch {
+  } catch (err) {
+    console.warn('[storage] loadAISettings failed:', err);
     return { ...DEFAULT_AI_SETTINGS, providerConfigs: {} };
   }
 }
@@ -244,7 +246,8 @@ export function saveAISettings(settings: AISettings): boolean {
   try {
     localStorage.setItem(AI_SETTINGS_KEY, JSON.stringify(normalizeAISettings(settings)));
     return true;
-  } catch {
+  } catch (err) {
+    console.warn('[storage] saveAISettings failed:', err);
     return false;
   }
 }
@@ -253,7 +256,8 @@ export function loadTheme(): 'dark' | 'light' {
   try {
     const saved = localStorage.getItem(THEME_KEY);
     return saved === 'light' ? 'light' : 'dark';
-  } catch {
+  } catch (err) {
+    console.warn('[storage] loadTheme failed:', err);
     return 'dark';
   }
 }
@@ -261,8 +265,8 @@ export function loadTheme(): 'dark' | 'light' {
 export function saveTheme(theme: 'dark' | 'light'): void {
   try {
     localStorage.setItem(THEME_KEY, theme);
-  } catch {
-    // ignore
+  } catch (err) {
+    console.warn('[storage] saveTheme failed:', err);
   }
 }
 
@@ -271,7 +275,8 @@ export function loadAutoPullEnabled(): boolean {
     const saved = localStorage.getItem(AUTO_PULL_KEY);
     if (saved === 'false') return false;
     return true;
-  } catch {
+  } catch (err) {
+    console.warn('[storage] loadAutoPullEnabled failed:', err);
     return true;
   }
 }
@@ -279,8 +284,8 @@ export function loadAutoPullEnabled(): boolean {
 export function saveAutoPullEnabled(enabled: boolean): void {
   try {
     localStorage.setItem(AUTO_PULL_KEY, enabled ? 'true' : 'false');
-  } catch {
-    // ignore
+  } catch (err) {
+    console.warn('[storage] saveAutoPullEnabled failed:', err);
   }
 }
 
