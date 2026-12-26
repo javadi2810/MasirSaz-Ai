@@ -11,6 +11,8 @@ interface PullRiskModalProps {
   repoName?: string;
   modifiedFiles: CommitChangedFile[];
   busy?: boolean;
+  actionLabel?: string;
+  triggerLabel?: string;
   onCancel: () => void;
   onConfirmOverwrite: () => void;
 }
@@ -28,6 +30,8 @@ export function PullRiskModal({
   repoName,
   modifiedFiles,
   busy = false,
+  actionLabel = 'بپذیر و Pull کن',
+  triggerLabel = 'Pull',
   onCancel,
   onConfirmOverwrite,
 }: PullRiskModalProps) {
@@ -79,21 +83,21 @@ export function PullRiskModal({
 
         <div className="p-5 space-y-4 text-xs leading-6">
           <p className="text-zinc-200">
-            دستور <strong>Pull</strong> همیشه ریپازیتوری را دقیقاً با نسخه موجود در{' '}
+            دستور <strong>{triggerLabel}</strong> همیشه ریپازیتوری را دقیقاً با نسخه موجود در{' '}
             <strong>گیت‌هاب</strong> جایگزین می‌کند. تغییراتی که اینجا ادیت کرده‌اید هنوز روی گیت‌هاب
-            نیستند؛ پس اگر الان Pull بزنید <strong>کاملاً از بین می‌روند</strong>.
+            نیستند؛ پس اگر الان {triggerLabel} بزنید <strong>کاملاً از بین می‌روند</strong>.
           </p>
 
           <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/[0.08] p-3 text-emerald-200 text-[11.5px] leading-6">
             <strong>روش امن:</strong> ابتدا نسخه ویرایش‌شده را دانلود کنید، فایل‌های جدید را در
             پروژه محلی خود جایگزین و روی گیت‌هابتان <strong>Push</strong> کنید، بعد دوباره{' '}
-            <strong>Pull</strong> بزنید.
+            <strong>{triggerLabel}</strong> بزنید.
           </div>
 
           {modifiedFiles.length > 0 && (
             <div className="space-y-1.5">
               <div className="text-[11px] font-semibold text-zinc-400">
-                فایل‌هایی که با Pull از بین می‌روند ({modifiedFiles.length}):
+                فایل‌هایی که با {triggerLabel} از بین می‌روند ({modifiedFiles.length}):
               </div>
               <div className="max-h-36 overflow-y-auto rounded-xl border border-white/[0.08] bg-[#09090b] divide-y divide-white/[0.06]">
                 {modifiedFiles.map((file) => {
@@ -126,7 +130,7 @@ export function PullRiskModal({
               className="mt-1 w-4 h-4 accent-rose-500 cursor-pointer shrink-0"
             />
             <span className="text-[11.5px] text-rose-200 leading-5">
-              متوجهم که با این Pull، همه تغییرات ویرایش‌شده محلی حذف می‌شوند و ریسک از بین رفتن
+              متوجهم که با این {triggerLabel}، همه تغییرات ویرایش‌شده محلی حذف می‌شوند و ریسک از بین رفتن
               آن‌ها را می‌پذیرم.
             </span>
           </label>
@@ -158,7 +162,7 @@ export function PullRiskModal({
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold cursor-pointer whitespace-nowrap"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
-              <span>بپذیر و Pull کن</span>
+              <span>{actionLabel}</span>
             </button>
           </div>
         </div>

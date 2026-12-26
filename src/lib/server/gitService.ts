@@ -442,11 +442,61 @@ async function cloneIntoDir(
   }
 }
 
+export class LocalChangesProtectedError extends Error {
+  code = 'LOCAL_CHANGES_PRESENT' as const;
+  repoId: string;
+  modifiedFiles: CommitChangedFile[];
+
+  constructor(repoId: string, modifiedFiles: CommitChangedFile[]) {
+    super(
+      'این ریپازیتوری دارای تغییرات ویرایش‌شده محلی است. برای جلوگیری از پاک‌شدن کدهای شما، Pull یا بازنویسی خودکار متوقف شد. ابتدا فایل‌های تغییریافته را دانلود کنید.'
+    );
+    this.name = 'LocalChangesProtectedError';
+    this.repoId = repoId;
+    this.modifiedFiles = modifiedFiles;
+  }
+}
+
+async function listWorkingTreeModifiedFiles(repoDir: string): Promise<CommitChangedFile[]> {
+  const hasGit = await hasGitDirectory(repoDir);
+  if (!hasGit) return [];
+  const raw = await runReadOnlyGit(
+    ['-c', 'core.quotepath=false', 'status', '--porcelain', '-uall'],
+    { cwd: repoDir, timeoutMs: 10_000 }
+  ).catch(() => '');
+  const files: CommitChangedFile[] = [];
+  for (const line of raw.split('\n')) {
+    if (line.length < 4) continue;
+    const statusCode = line.slice(0, 2);
+    let filePath = line.slice(3).trim();
+    if (filePath.includes(' -> ')) {
+      filePath = filePath.split(' -> ').pop()?.trim() || filePath;
+    }
+    const normalized = filePath.replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!normalized || normalized === '.masirsaz-meta.json' || normalized.startsWith('.git/')) {
+      continue;
+    }
+    let status: CommitFileChangeStatus = 'modified';
+    if (statusCode.includes('?') || statusCode.includes('A')) status = 'added';
+    else if (statusCode.includes('D')) status = 'deleted';
+    else if (statusCode.includes('R')) status = 'renamed';
+    files.push({ path: normalized, status });
+  }
+  return files;
+}
+
 async function pullOrResetReadOnlyClone(
   repoDir: string,
   githubToken?: string,
-  opts?: { forceReset?: boolean }
+  opts?: { forceReset?: boolean; repoId?: string }
 ): Promise<{ tokenIgnored: boolean }> {
+  if (!opts?.forceReset) {
+    const dirtyFiles = await listWorkingTreeModifiedFiles(repoDir);
+    if (dirtyFiles.length > 0) {
+      throw new LocalChangesProtectedError(opts?.repoId || path.basename(repoDir), dirtyFiles);
+    }
+  }
+
   const forceSyncToRemote = async (token?: string) => {
     const branch = await runReadOnlyGit(['rev-parse', '--abbrev-ref', 'HEAD'], {
       cwd: repoDir,
@@ -484,13 +534,17 @@ async function pullOrResetReadOnlyClone(
     } catch (err) {
       const raw = getRawGitErrorText(err);
 
-      // If history diverged / force-pushed on remote, re-sync this read-only server mirror cleanly
+      // If history diverged / force-pushed on remote, re-sync ONLY when no local edits exist
       if (
         raw.includes('not possible to fast-forward') ||
         raw.includes('divergent branches') ||
         raw.includes('fatal: refusing to merge unrelated') ||
         raw.includes("couldn't find remote ref")
       ) {
+        const dirtyFiles = await listWorkingTreeModifiedFiles(repoDir);
+        if (dirtyFiles.length > 0) {
+          throw new LocalChangesProtectedError(opts?.repoId || path.basename(repoDir), dirtyFiles);
+        }
         await forceSyncToRemote(token);
         return;
       }
@@ -620,7 +674,8 @@ async function syncViaGitHubArchiveAtomically(
 
 export async function cloneOrPullRepo(
   rawUrl: string,
-  githubToken?: string
+  githubToken?: string,
+  opts?: { forceReset?: boolean }
 ): Promise<{ summary: RepoSummary; action: 'cloned' | 'pulled'; tokenIgnored?: boolean }> {
   const parsed = parseAndValidateGitHubUrl(rawUrl);
   await ensureWritableReposBaseDir();
@@ -649,9 +704,15 @@ export async function cloneOrPullRepo(
     if (hasGitDir) {
       action = 'pulled';
       try {
-        const pullRes = await pullOrResetReadOnlyClone(repoDir, githubToken);
+        const pullRes = await pullOrResetReadOnlyClone(repoDir, githubToken, {
+          forceReset: opts?.forceReset,
+          repoId: parsed.id,
+        });
         tokenIgnored = pullRes.tokenIgnored;
       } catch (pullErr) {
+        if (pullErr instanceof LocalChangesProtectedError) {
+          throw pullErr;
+        }
         if (isGitUnavailableError(pullErr)) {
           cachedHasGitBinary = false;
           const { summary, tokenIgnored: archIgnored } = await syncViaGitHubArchiveAtomically(
@@ -662,8 +723,14 @@ export async function cloneOrPullRepo(
           );
           return { summary, action: 'pulled', ...(archIgnored ? { tokenIgnored: true } : {}) };
         }
-        // Recover cleanly from corrupted local clones / deleted refs instead of failing forever
+        // Recover cleanly from corrupted local clones ONLY when no local edits exist (or forceReset was explicitly confirmed)
         if (!isAuthOrNotFoundGitError(pullErr)) {
+          if (!opts?.forceReset) {
+            const dirtyFiles = await listWorkingTreeModifiedFiles(repoDir);
+            if (dirtyFiles.length > 0) {
+              throw new LocalChangesProtectedError(parsed.id, dirtyFiles);
+            }
+          }
           try {
             const recloneRes = await recloneAtomically(parsed.url, repoDir, githubToken);
             action = 'cloned';
@@ -741,9 +808,13 @@ export async function pullExistingRepoDetailed(
     try {
       const pullRes = await pullOrResetReadOnlyClone(repoDir, githubToken, {
         forceReset: opts?.forceReset,
+        repoId: meta.id,
       });
       tokenIgnored = pullRes.tokenIgnored;
     } catch (err) {
+      if (err instanceof LocalChangesProtectedError) {
+        throw err;
+      }
       if (isGitUnavailableError(err)) {
         cachedHasGitBinary = false;
         const { summary, tokenIgnored: archIgnored } = await syncViaGitHubArchiveAtomically(
@@ -779,8 +850,13 @@ export interface RemoteUpdateStatus {
   localHash: string;
   remoteHash: string | null;
   hasUpdates: boolean;
+  localModifiedCount?: number;
+  localModifiedFiles?: CommitChangedFile[];
   checkedAt: string;
 }
+
+const REMOTE_UPDATE_CACHE_TTL_MS = 15_000;
+const remoteUpdateCache = new Map<string, { expiresAt: number; value: RemoteUpdateStatus }>();
 
 /**
  * Strictly read-only remote check via `git ls-remote` (or GitHub API fallback on serverless)
@@ -788,11 +864,21 @@ export interface RemoteUpdateStatus {
  */
 export async function checkRepoRemoteUpdates(
   repoId: string,
-  githubToken?: string
+  githubToken?: string,
+  opts?: { forceRefresh?: boolean }
 ): Promise<RemoteUpdateStatus> {
   await ensureWritableReposBaseDir();
   const repoDir = resolveSafeRepoDir(repoId);
   const hadToken = Boolean(githubToken && githubToken.trim());
+  const cacheKey = `${repoId}:${hadToken ? 'auth' : 'anon'}`;
+
+  if (!opts?.forceRefresh) {
+    const cached = remoteUpdateCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.value;
+    }
+  }
+
   const meta = await readStoredRepoMeta(repoDir);
   if (!meta) {
     throw new Error('این ریپازیتوری روی سرور یافت نشد. لطفاً دوباره کلون کنید.');
@@ -821,7 +907,7 @@ export async function checkRepoRemoteUpdates(
       branch,
       githubToken
     );
-    return {
+    const result: RemoteUpdateStatus = {
       repoId: meta.id,
       url: meta.url,
       branch,
@@ -834,17 +920,23 @@ export async function checkRepoRemoteUpdates(
       ),
       checkedAt: new Date().toISOString(),
     };
+    remoteUpdateCache.set(cacheKey, {
+      expiresAt: Date.now() + REMOTE_UPDATE_CACHE_TTL_MS,
+      value: result,
+    });
+    return result;
   }
 
-  const branch = await runReadOnlyGit(['rev-parse', '--abbrev-ref', 'HEAD'], {
-    cwd: repoDir,
-    timeoutMs: 8_000,
-  }).catch(() => 'main');
-
-  const localHash = await runReadOnlyGit(['rev-parse', 'HEAD'], {
-    cwd: repoDir,
-    timeoutMs: 8_000,
-  });
+  const [branch, localHash] = await Promise.all([
+    runReadOnlyGit(['rev-parse', '--abbrev-ref', 'HEAD'], {
+      cwd: repoDir,
+      timeoutMs: 8_000,
+    }).catch(() => 'main'),
+    runReadOnlyGit(['rev-parse', 'HEAD'], {
+      cwd: repoDir,
+      timeoutMs: 8_000,
+    }),
+  ]);
 
   let remoteRaw: string;
   try {
@@ -878,7 +970,7 @@ export async function checkRepoRemoteUpdates(
     }
   }
 
-  return {
+  const result: RemoteUpdateStatus = {
     repoId: meta.id,
     url: meta.url,
     branch,
@@ -887,6 +979,11 @@ export async function checkRepoRemoteUpdates(
     hasUpdates: Boolean(remoteHash && localHash && remoteHash.toLowerCase() !== localHash.toLowerCase()),
     checkedAt: new Date().toISOString(),
   };
+  remoteUpdateCache.set(cacheKey, {
+    expiresAt: Date.now() + REMOTE_UPDATE_CACHE_TTL_MS,
+    value: result,
+  });
+  return result;
 }
 
 export async function listClonedRepos(): Promise<RepoSummary[]> {
@@ -903,23 +1000,30 @@ export async function listClonedRepos(): Promise<RepoSummary[]> {
   });
   const results: RepoSummary[] = [];
 
-  for (const entry of entries) {
-    if (!entry.isDirectory() || entry.name.startsWith('.tmp_')) continue;
-    try {
-      const repoDir = resolveSafeRepoDir(entry.name);
-      const meta = await readStoredRepoMeta(repoDir);
-      if (!meta) continue;
-      const summary = await buildRepoSummary(
-        meta.id,
-        meta.url,
-        meta.owner,
-        meta.repo,
-        meta.lastSyncedAt
-      );
-      results.push(summary);
-    } catch (err) {
-      console.warn(`[gitService] skipped incomplete repo dir ${entry.name}:`, err instanceof Error ? err.message : err);
-    }
+  const candidateEntries = entries.filter(
+    (entry) => entry.isDirectory() && !entry.name.startsWith('.tmp_')
+  );
+  const settled = await Promise.all(
+    candidateEntries.map(async (entry): Promise<RepoSummary | null> => {
+      try {
+        const repoDir = resolveSafeRepoDir(entry.name);
+        const meta = await readStoredRepoMeta(repoDir);
+        if (!meta) return null;
+        return await buildRepoSummary(
+          meta.id,
+          meta.url,
+          meta.owner,
+          meta.repo,
+          meta.lastSyncedAt
+        );
+      } catch (err) {
+        console.warn(`[gitService] skipped incomplete repo dir ${entry.name}:`, err instanceof Error ? err.message : err);
+        return null;
+      }
+    })
+  );
+  for (const item of settled) {
+    if (item) results.push(item);
   }
 
   return results.sort((a, b) => b.lastSyncedAt.localeCompare(a.lastSyncedAt));
@@ -941,11 +1045,26 @@ export async function getRepoTree(
       return a.name.localeCompare(b.name);
     });
 
+    const fileBatch: Array<{ entryName: string; full: string; rel: string }> = [];
     for (const entry of entries) {
-      if (collected.length >= maxEntries) break;
+      if (collected.length + fileBatch.length >= maxEntries) break;
       if (entry.name === '.masirsaz-meta.json') continue;
       if (entry.isDirectory()) {
         if (IGNORED_DIRS.has(entry.name)) continue;
+        if (fileBatch.length > 0) {
+          const stats = await Promise.all(
+            fileBatch.map((f) => fs.stat(f.full).catch(() => null))
+          );
+          for (let i = 0; i < fileBatch.length; i++) {
+            collected.push({
+              path: fileBatch[i].rel,
+              name: fileBatch[i].entryName,
+              type: 'file',
+              size: stats[i]?.size,
+            });
+          }
+          fileBatch.length = 0;
+        }
         const full = path.join(currentDir, entry.name);
         const rel = path.relative(repoDir, full).replace(/\\/g, '/');
         collected.push({ path: rel, name: entry.name, type: 'dir' });
@@ -953,12 +1072,20 @@ export async function getRepoTree(
       } else if (entry.isFile()) {
         const full = path.join(currentDir, entry.name);
         const rel = path.relative(repoDir, full).replace(/\\/g, '/');
-        const st = await fs.stat(full).catch(() => null);
+        fileBatch.push({ entryName: entry.name, full, rel });
+      }
+    }
+    if (fileBatch.length > 0) {
+      const stats = await Promise.all(
+        fileBatch.map((f) => fs.stat(f.full).catch(() => null))
+      );
+      for (let i = 0; i < fileBatch.length; i++) {
+        if (collected.length >= maxEntries) break;
         collected.push({
-          path: rel,
-          name: entry.name,
+          path: fileBatch[i].rel,
+          name: fileBatch[i].entryName,
           type: 'file',
-          size: st?.size,
+          size: stats[i]?.size,
         });
       }
     }
@@ -1128,15 +1255,21 @@ async function buildRepoSummary(
   let commits: StoredCommitEntry[] = meta?.commits || [];
   let latestCommitFiles: CommitChangedFile[] = meta?.latestCommitFiles || [];
 
+  let fileCount = 0;
   if (hasGitDir && meta?.mode !== 'github_api') {
-    branch = await runReadOnlyGit(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: repoDir }).catch(
-      () => 'main'
-    );
-    const logRaw = await runReadOnlyGit(
-      ['log', '-n', '10', '--pretty=format:%h||%cs||%s'],
-      { cwd: repoDir }
-    ).catch(() => '');
-
+    const [resolvedBranch, logRaw, latestChanges, tree] = await Promise.all([
+      runReadOnlyGit(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: repoDir }).catch(
+        () => 'main'
+      ),
+      runReadOnlyGit(['log', '-n', '10', '--pretty=format:%h||%cs||%s'], {
+        cwd: repoDir,
+      }).catch(() => ''),
+      getLatestCommitChanges(id).catch(() => ({
+        files: [] as CommitChangedFile[],
+      })),
+      getRepoTree(id, 5000).catch(() => []),
+    ]);
+    branch = resolvedBranch;
     commits = logRaw
       .split('\n')
       .filter(Boolean)
@@ -1144,14 +1277,12 @@ async function buildRepoSummary(
         const [hash = '', date = '', ...msgParts] = line.split('||');
         return { hash, date, message: msgParts.join('||').trim() };
       });
-    const latestChanges = await getLatestCommitChanges(id).catch(() => ({
-      files: [] as CommitChangedFile[],
-    }));
     latestCommitFiles = latestChanges.files;
+    fileCount = tree.filter((t) => t.type === 'file').length;
+  } else {
+    const tree = await getRepoTree(id, 5000).catch(() => []);
+    fileCount = tree.filter((t) => t.type === 'file').length;
   }
-
-  const tree = await getRepoTree(id, 5000).catch(() => []);
-  const fileCount = tree.filter((t) => t.type === 'file').length;
 
   return {
     id,
@@ -1222,11 +1353,17 @@ const repoContextCache = new Map<string, CachedContextEntry>();
 export function invalidateRepoContextCache(repoId?: string): void {
   if (!repoId) {
     repoContextCache.clear();
+    remoteUpdateCache.clear();
     return;
   }
   for (const [key, entry] of repoContextCache.entries()) {
     if (entry.repoId === repoId) {
       repoContextCache.delete(key);
+    }
+  }
+  for (const key of remoteUpdateCache.keys()) {
+    if (key.startsWith(`${repoId}:`)) {
+      remoteUpdateCache.delete(key);
     }
   }
 }

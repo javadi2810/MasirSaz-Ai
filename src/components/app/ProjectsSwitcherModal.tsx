@@ -166,13 +166,34 @@ export const ProjectsSwitcherModal = memo(function ProjectsSwitcherModal({
                   const isPullingThis = Boolean(pullingProjectIds[p.id]);
                   const hasGitSource = Boolean(p.repoId || p.repoUrl);
                   const repoLabel = p.repoMeta ? `${p.repoMeta.owner}/${p.repoMeta.repo}` : '';
+                  const localModifiedCount = syncInfo?.status?.localModifiedCount ?? 0;
+                  const hasRemoteUpdates = Boolean(syncInfo?.status?.hasUpdates);
+                  const hasLocalEdits = localModifiedCount > 0;
+                  const isError = syncInfo?.state === 'error';
+                  const isOutOfSync =
+                    syncInfo?.state === 'needs_pull' || hasRemoteUpdates || hasLocalEdits || isError;
+                  const isVerifiedSynced =
+                    syncInfo?.state === 'synced' && !hasRemoteUpdates && !hasLocalEdits;
+                  const statusText = hasLocalEdits
+                    ? `${localModifiedCount} تغییر محلی`
+                    : hasRemoteUpdates || syncInfo?.state === 'needs_pull'
+                    ? 'نیاز به Pull'
+                    : isError
+                    ? 'نیاز به بررسی'
+                    : isVerifiedSynced
+                    ? 'همگام'
+                    : '';
                   return (
                     <div
                       key={p.id}
                       data-active-project={isActive ? 'true' : undefined}
                       className={`relative flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-xs transition-colors border ${
                         isActive
-                          ? 'bg-emerald-500/[0.08] dark:bg-[#00d294]/[0.07] text-zinc-900 dark:text-[#f4f4f5] border-emerald-500/35 dark:border-[#00d294]/35 font-semibold'
+                          ? isOutOfSync
+                            ? 'bg-amber-500/[0.08] dark:bg-amber-500/[0.08] text-zinc-900 dark:text-[#f4f4f5] border-amber-500/45 font-semibold'
+                            : 'bg-emerald-500/[0.08] dark:bg-[#00d294]/[0.07] text-zinc-900 dark:text-[#f4f4f5] border-emerald-500/35 dark:border-[#00d294]/35 font-semibold'
+                          : isOutOfSync
+                          ? 'text-zinc-800 dark:text-amber-100 border-amber-500/25 bg-amber-500/[0.04] hover:bg-amber-500/[0.08]'
                           : 'text-zinc-700 dark:text-[#a1a1aa] border-transparent hover:bg-zinc-100 dark:hover:bg-white/[0.04] hover:dark:text-[#f4f4f5]'
                       }`}
                     >
@@ -183,27 +204,33 @@ export const ProjectsSwitcherModal = memo(function ProjectsSwitcherModal({
                       >
                         <span className="mt-1 shrink-0">
                           {p.repoId ? (
-                            syncInfo?.state === 'needs_pull' ? (
+                            syncInfo?.state === 'checking' || isPullingThis ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600 dark:text-[#00d294]" />
+                            ) : isOutOfSync ? (
                               <span
-                                title="تغییر جدید روی گیت‌هاب ثبت شده — نیاز به Pull"
-                                className="block w-2 h-2 rounded-full bg-amber-500 animate-pulse"
+                                title={
+                                  hasLocalEdits
+                                    ? 'فایل‌های محلی ویرایش شده‌اند — قبل از Pull دانلود کنید'
+                                    : hasRemoteUpdates || syncInfo?.state === 'needs_pull'
+                                    ? 'تغییر جدید روی گیت‌هاب ثبت شده — نیاز به Pull'
+                                    : syncInfo?.error || 'وضعیت نامشخص — دوباره Pull کنید'
+                                }
+                                className="block w-2.5 h-2.5 rounded-full bg-amber-400 ring-2 ring-amber-500/30 animate-pulse"
                               />
-                            ) : syncInfo?.state === 'synced' ? (
+                            ) : isVerifiedSynced ? (
                               <CheckCircle2
                                 className="w-4 h-4 text-emerald-600 dark:text-[#00d294]"
                                 aria-label="گیت‌هاب و فایل کلون‌شده کاملاً یکی و به‌روز هستند"
                               />
-                            ) : syncInfo?.state === 'checking' || isPullingThis ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600 dark:text-[#00d294]" />
                             ) : (
-                              <GitBranch
-                                className="w-3.5 h-3.5 text-zinc-400 dark:text-[#a1a1aa]"
-                                aria-label={syncInfo?.error || 'متصل به گیت‌هاب'}
+                              <span
+                                title="در انتظار بررسی با گیت‌هاب"
+                                className="block w-2 h-2 rounded-full bg-amber-400/70"
                               />
                             )
                           ) : p.repoUrl ? (
                             <GitBranch
-                              className="w-3.5 h-3.5 text-zinc-400 dark:text-[#a1a1aa]"
+                              className="w-3.5 h-3.5 text-amber-500"
                               aria-label="دارای لینک گیت‌هاب — آماده Pull/کلون"
                             />
                           ) : (
@@ -214,7 +241,20 @@ export const ProjectsSwitcherModal = memo(function ProjectsSwitcherModal({
                           )}
                         </span>
                         <span className="min-w-0 flex-1 space-y-0.5">
-                          <span className="block truncate">{p.name}</span>
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            <span className="truncate">{p.name}</span>
+                            {statusText && (
+                              <span
+                                className={`shrink-0 px-1.5 py-0.5 rounded-md text-[9.5px] font-semibold ${
+                                  isOutOfSync
+                                    ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                    : 'bg-emerald-500/15 text-emerald-700 dark:text-[#00d294]'
+                                }`}
+                              >
+                                {statusText}
+                              </span>
+                            )}
+                          </span>
                           {repoLabel && (
                             <span
                               dir="ltr"
@@ -237,7 +277,11 @@ export const ProjectsSwitcherModal = memo(function ProjectsSwitcherModal({
                             }}
                             title={p.repoId ? 'Pull سریع از گیت‌هاب' : 'کلون مخزن'}
                             aria-label={`Pull ${p.name}`}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-emerald-500/30 dark:border-[#00d294]/30 bg-emerald-500/10 text-emerald-700 dark:text-[#00d294] hover:bg-emerald-500/20 disabled:opacity-45 text-[11px] font-medium cursor-pointer transition-colors"
+                            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border disabled:opacity-45 text-[11px] font-medium cursor-pointer transition-colors ${
+                              isOutOfSync
+                                ? 'border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300 hover:bg-amber-500/25'
+                                : 'border-emerald-500/30 dark:border-[#00d294]/30 bg-emerald-500/10 text-emerald-700 dark:text-[#00d294] hover:bg-emerald-500/20'
+                            }`}
                           >
                             {isPullingThis ? (
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />

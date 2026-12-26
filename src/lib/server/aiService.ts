@@ -261,7 +261,9 @@ export function extractAIConfigFromRequest(
     : typeof apiKeyHeader === 'string'
     ? apiKeyHeader
     : undefined;
-  const cleanedApiKey = rawApiKey ? sanitizeApiKey(rawApiKey) : '';
+  const bodyApiKey =
+    typeof bodyConfig?.apiKey === 'string' ? bodyConfig.apiKey : undefined;
+  const cleanedApiKey = sanitizeApiKey(rawApiKey || bodyApiKey || '');
   const apiKey = cleanedApiKey || undefined;
 
   const model = typeof bodyConfig?.model === 'string' ? bodyConfig.model.trim() : undefined;

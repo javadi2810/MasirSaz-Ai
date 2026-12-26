@@ -116,10 +116,14 @@ function buildAIConfigBody(
     useForCoding: entry.useForCoding !== false,
   }));
 
+  const cleanedActiveKey =
+    settings.provider !== 'server_gemini' ? sanitizeApiKey(settings.apiKey) : '';
+
   return {
     provider: settings.provider,
     model: settings.model.trim() || undefined,
     baseUrl: settings.baseUrl.trim() || undefined,
+    ...(cleanedActiveKey ? { apiKey: cleanedActiveKey } : {}),
     multiModelMode: effectiveMode,
     taskProfile: effectiveProfile,
     keyPool,
@@ -199,8 +203,14 @@ export async function createScratchWorkspaceApi(params: {
 
 export async function cloneRepoApi(
   url: string,
-  settings: AISettings
-): Promise<{ repo: RepoSummary; action: 'cloned' | 'pulled'; tokenIgnored?: boolean }> {
+  settings: AISettings,
+  opts?: { confirmOverwriteLocalChanges?: boolean }
+): Promise<{
+  repo: RepoSummary;
+  action: 'cloned' | 'pulled';
+  tokenIgnored?: boolean;
+  discardedLocalChanges?: boolean;
+}> {
   const normalizedUrl = normalizeGitHubRepoUrl(url);
   const { headers, skippedInvalidToken } = buildRepoHeaders(settings);
   const res = await fetchWithTimeout(
@@ -208,15 +218,34 @@ export async function cloneRepoApi(
     {
       method: 'POST',
       headers,
-      body: JSON.stringify({ url: normalizedUrl }),
+      body: JSON.stringify({
+        url: normalizedUrl,
+        confirmOverwriteLocalChanges: opts?.confirmOverwriteLocalChanges === true,
+      }),
       cache: 'no-store',
     },
     90_000
   );
+  if (res.status === 409) {
+    const conflict = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      code?: string;
+      repoId?: string;
+      modifiedFiles?: import('../types').CommitChangedFile[];
+    };
+    if (conflict.code === 'LOCAL_CHANGES_PRESENT') {
+      throw new PullBlockedByLocalChangesError(
+        conflict.error || 'تغییرات محلی وجود دارد و قبل از کلون/Pull باید تأیید شود.',
+        conflict.repoId || '',
+        Array.isArray(conflict.modifiedFiles) ? conflict.modifiedFiles : []
+      );
+    }
+  }
   const data = await parseResponse<{
     repo: RepoSummary;
     action: 'cloned' | 'pulled';
     tokenIgnored?: boolean;
+    discardedLocalChanges?: boolean;
   }>(res);
   return {
     ...data,
@@ -1038,19 +1067,23 @@ export interface RemoteUpdateStatus {
   localHash: string;
   remoteHash: string | null;
   hasUpdates: boolean;
+  localModifiedCount?: number;
+  localModifiedFiles?: import('../types').CommitChangedFile[];
   checkedAt: string;
 }
 
 export async function checkRepoUpdatesApi(
   repoId: string,
-  settings: AISettings
+  settings: AISettings,
+  opts?: { force?: boolean }
 ): Promise<RemoteUpdateStatus> {
   const headers: Record<string, string> = {};
   const cleanedGh = sanitizeApiKey(settings.githubToken);
   if (cleanedGh && !validateHeaderSafeToken(cleanedGh, 'توکن گیت‌هاب')) {
     headers['x-github-token'] = cleanedGh;
   }
-  const res = await fetch(`/api/repos/${encodeURIComponent(repoId)}/check-updates`, {
+  const qs = opts?.force ? '?force=1' : '';
+  const res = await fetch(`/api/repos/${encodeURIComponent(repoId)}/check-updates${qs}`, {
     method: 'GET',
     headers,
     cache: 'no-store',

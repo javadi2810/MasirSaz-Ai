@@ -2,6 +2,7 @@ import type { Express } from 'express';
 import { GET as reposGet } from '@/app-api/repos/route';
 import { POST as reposClone } from '@/app-api/repos/clone/route';
 import { POST as reposScratch } from '@/app-api/repos/scratch/route';
+import { DELETE as repoDelete } from '@/app-api/repos/[repoId]/route';
 import { GET as repoBackendScan } from '@/app-api/repos/[repoId]/backend-scan/route';
 import { GET as repoCheckUpdates } from '@/app-api/repos/[repoId]/check-updates/route';
 import { GET as repoCommitArchive } from '@/app-api/repos/[repoId]/commit-archive/route';
@@ -28,6 +29,7 @@ export function registerRepoRoutes(app: Express): void {
   app.post('/api/repos/clone', adaptRoute((req) => reposClone(req)));
   app.post('/api/repos/scratch', adaptRoute((req) => reposScratch(req)));
 
+  app.delete('/api/repos/:repoId', adaptRoute<RepoParams>((req, ctx) => repoDelete(req, ctx)));
   app.get('/api/repos/:repoId/backend-scan', adaptRoute<RepoParams>((req, ctx) => repoBackendScan(req, ctx)));
   app.get('/api/repos/:repoId/check-updates', adaptRoute<RepoParams>((req, ctx) => repoCheckUpdates(req, ctx)));
   app.get('/api/repos/:repoId/commits', adaptRoute<RepoParams>((req, ctx) => repoCommits(req, ctx)));

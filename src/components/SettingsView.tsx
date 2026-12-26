@@ -1006,17 +1006,17 @@ export function SettingsView({
               <SectionHelpButton sectionId="settings_downloads" size="xs" />
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              دریافت نسخه به‌روز سورس کامل پروژه Next.js (App Router) بدون فایل‌های محیطی محرمانه
+              دریافت نسخه به‌روز سورس کامل پروژه (Vite + React + Express) بدون فایل‌های محیطی محرمانه
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0 flex-wrap">
             <a
               href="/downloads/masirsaz-nextjs.zip"
-              download="masirsaz-nextjs.zip"
+              download="masirsaz-source.zip"
               className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg border border-emerald-500/35 dark:border-[#00d294]/35 bg-emerald-50/70 dark:bg-[#00d294]/10 hover:bg-emerald-100 dark:hover:bg-[#00d294]/15 text-emerald-700 dark:text-[#00d294] text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>دانلود سورس Next.js</span>
+              <span>دانلود سورس کامل</span>
             </a>
           </div>
         </div>

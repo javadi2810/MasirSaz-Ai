@@ -170,6 +170,12 @@ export function RepoView({
   const [notice, setNotice] = useState('');
   const [tokenWarning, setTokenWarning] = useState('');
   const [pullRiskFiles, setPullRiskFiles] = useState<CommitChangedFile[] | null>(null);
+  const [pendingCloneRisk, setPendingCloneRisk] = useState<{
+    url: string;
+    repoId: string;
+    modifiedFiles: CommitChangedFile[];
+    allowAttachToOrigin: boolean;
+  } | null>(null);
   const syncingRef = useRef(false);
   const urlInputRef = useRef<HTMLInputElement | null>(null);
   const lastAutoCloneRef = useRef<string | null>(null);
@@ -297,7 +303,11 @@ export function RepoView({
 
   const selectedFileStatus = selectedFile ? changeStatusMap.get(selectedFile.path) : undefined;
 
-  const executeClone = async (rawTarget: string, allowAttachToOrigin = false) => {
+  const executeClone = async (
+    rawTarget: string,
+    allowAttachToOrigin = false,
+    confirmOverwriteLocalChanges = false
+  ) => {
     const cleaned = normalizeGitHubRepoUrl(rawTarget);
     if (!cleaned || syncingRef.current) return;
     const originProjectId = project.id;
@@ -308,7 +318,10 @@ export function RepoView({
     setTokenWarning('');
     setSyncing('clone');
     try {
-      const res = await cloneRepoApi(cleaned, settings);
+      const res = await cloneRepoApi(cleaned, settings, {
+        confirmOverwriteLocalChanges,
+      });
+      setPendingCloneRisk(null);
       onRepoSynced(res.repo, res.repo.url, originProjectId, { allowAttachToOrigin });
       setAddingNew(false);
       setNotice(
@@ -322,6 +335,15 @@ export function RepoView({
         );
       }
     } catch (err) {
+      if (err instanceof PullBlockedByLocalChangesError) {
+        setPendingCloneRisk({
+          url: cleaned,
+          repoId: err.repoId || project.repoId || '',
+          modifiedFiles: err.modifiedFiles,
+          allowAttachToOrigin,
+        });
+        return;
+      }
       setError(err instanceof Error ? err.message : 'خطا در کلون کردن ریپازیتوری.');
     } finally {
       syncingRef.current = false;
@@ -367,19 +389,45 @@ export function RepoView({
           }
           const fallbackUrl = normalizeGitHubRepoUrl(project.repoUrl || urlInput);
           if (parseGitHubRepoUrl(fallbackUrl)) {
-            const cloned = await cloneRepoApi(fallbackUrl, settings);
-            repo = cloned.repo;
-            tokenIgnored = Boolean(cloned.tokenIgnored);
+            try {
+              const cloned = await cloneRepoApi(fallbackUrl, settings, {
+                confirmOverwriteLocalChanges,
+              });
+              repo = cloned.repo;
+              tokenIgnored = Boolean(cloned.tokenIgnored);
+            } catch (cloneErr) {
+              if (cloneErr instanceof PullBlockedByLocalChangesError) {
+                setPullRiskFiles(cloneErr.modifiedFiles);
+                return;
+              }
+              throw cloneErr;
+            }
           } else {
             throw pullErr;
           }
         }
       } else {
-        const cloned = await cloneRepoApi(project.repoUrl || urlInput, settings);
-        repo = cloned.repo;
-        tokenIgnored = Boolean(cloned.tokenIgnored);
+        try {
+          const cloned = await cloneRepoApi(project.repoUrl || urlInput, settings, {
+            confirmOverwriteLocalChanges,
+          });
+          repo = cloned.repo;
+          tokenIgnored = Boolean(cloned.tokenIgnored);
+        } catch (cloneErr) {
+          if (cloneErr instanceof PullBlockedByLocalChangesError) {
+            setPendingCloneRisk({
+              url: project.repoUrl || urlInput,
+              repoId: cloneErr.repoId || '',
+              modifiedFiles: cloneErr.modifiedFiles,
+              allowAttachToOrigin: true,
+            });
+            return;
+          }
+          throw cloneErr;
+        }
       }
       setPullRiskFiles(null);
+      setPendingCloneRisk(null);
       onRepoSynced(repo, repo.url, originProjectId, { allowAttachToOrigin: true });
       setNotice('آخرین تغییرات با Pull دریافت شد.');
       if (tokenIgnored) {
@@ -670,7 +718,22 @@ export function RepoView({
             const syncEntry = p.repoId ? repoSyncStatuses[p.repoId] : undefined;
             const isMenuOpen = openRepoMenuId === p.id;
             const latestHash = p.repoMeta?.commits?.[0]?.hash || '';
-            const needsPull = syncEntry?.state === 'needs_pull';
+            const localModifiedCount = syncEntry?.status?.localModifiedCount ?? 0;
+            const hasRemoteUpdates = Boolean(syncEntry?.status?.hasUpdates);
+            const hasLocalEdits = localModifiedCount > 0;
+            const isOutOfSync = Boolean(
+              p.repoId &&
+                (syncEntry?.state === 'needs_pull' ||
+                  syncEntry?.state === 'error' ||
+                  hasRemoteUpdates ||
+                  hasLocalEdits)
+            );
+            const isVerifiedSynced = Boolean(
+              p.repoId &&
+                syncEntry?.state === 'synced' &&
+                !hasRemoteUpdates &&
+                !hasLocalEdits
+            );
 
             return (
               <div
@@ -688,24 +751,38 @@ export function RepoView({
                 }}
                 className={`relative w-[248px] sm:w-[272px] shrink-0 snap-start rounded-2xl border p-3.5 transition-all flex flex-col justify-between gap-2.5 text-right cursor-pointer ${
                   isActive
-                    ? 'border-emerald-500/50 dark:border-[#00d294]/50 bg-emerald-50/60 dark:bg-[#00d294]/[0.07] ring-1 ring-emerald-500/20 dark:ring-[#00d294]/20'
+                    ? isOutOfSync
+                      ? 'border-amber-500/60 bg-amber-500/[0.08] ring-1 ring-amber-500/25'
+                      : 'border-emerald-500/50 dark:border-[#00d294]/50 bg-emerald-50/60 dark:bg-[#00d294]/[0.07] ring-1 ring-emerald-500/20 dark:ring-[#00d294]/20'
+                    : isOutOfSync
+                    ? 'border-amber-500/40 bg-amber-500/[0.05] hover:bg-amber-500/[0.09]'
                     : 'border-slate-200 dark:border-white/[0.08] bg-slate-50/60 dark:bg-[#09090b]/60 hover:border-emerald-400/40 dark:hover:border-[#00d294]/35 hover:bg-white dark:hover:bg-[#09090b]'
                 }`}
               >
                 <div className="space-y-1.5 min-w-0">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-1.5 min-w-0 flex-1 pt-0.5">
-                      <span
-                        className={`w-2 h-2 rounded-full shrink-0 ${
-                          needsPull
-                            ? 'bg-amber-400'
-                            : p.repoId
-                            ? isActive
-                              ? 'bg-emerald-500 dark:bg-[#00d294]'
-                              : 'bg-emerald-500/60'
-                            : 'bg-slate-300 dark:bg-slate-600'
-                        }`}
-                      />
+                      {p.repoId ? (
+                        isOutOfSync ? (
+                          <span
+                            title={
+                              hasLocalEdits
+                                ? `${localModifiedCount} فایل محلی ویرایش شده — قبل از Pull دانلود کنید`
+                                : 'با آخرین کامیت گیت‌هاب یکی نیست — حتماً Pull کنید'
+                            }
+                            className="w-2.5 h-2.5 rounded-full bg-amber-400 ring-2 ring-amber-500/30 animate-pulse shrink-0"
+                          />
+                        ) : isVerifiedSynced ? (
+                          <CheckCircle2
+                            className="w-3.5 h-3.5 text-emerald-600 dark:text-[#00d294] shrink-0"
+                            aria-label="همگام با آخرین کامیت گیت‌هاب"
+                          />
+                        ) : (
+                          <span className="w-2 h-2 rounded-full bg-amber-400/60 shrink-0" />
+                        )
+                      ) : (
+                        <span className="w-2 h-2 rounded-full bg-slate-300 dark:bg-slate-600 shrink-0" />
+                      )}
                       <span
                         dir="ltr"
                         className="font-mono text-xs sm:text-[13px] font-semibold text-slate-900 dark:text-slate-100 truncate"
@@ -773,15 +850,26 @@ export function RepoView({
                     <span className="text-[10.5px] text-slate-400">پروژه متنی</span>
                   )}
 
-                  {isActive ? (
-                    <span className="inline-flex items-center gap-1 rounded-md bg-emerald-600 dark:bg-[#00d294] px-2 py-0.5 text-[10px] font-semibold text-white dark:text-[#09090b] shrink-0">
-                      فعال
-                    </span>
-                  ) : needsPull ? (
-                    <span className="inline-flex items-center rounded-md bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300 shrink-0">
-                      نیاز به Pull
-                    </span>
-                  ) : null}
+                  <div className="flex items-center gap-1 shrink-0">
+                    {isOutOfSync ? (
+                      <span className="inline-flex items-center rounded-md bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300 shrink-0">
+                        {hasLocalEdits
+                          ? `${localModifiedCount} تغییر محلی`
+                          : hasRemoteUpdates || syncEntry?.state === 'needs_pull'
+                          ? 'نیاز به Pull'
+                          : 'بررسی مجدد'}
+                      </span>
+                    ) : isVerifiedSynced ? (
+                      <span className="inline-flex items-center rounded-md bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-[#00d294] shrink-0">
+                        همگام
+                      </span>
+                    ) : null}
+                    {isActive && !isOutOfSync && (
+                      <span className="inline-flex items-center gap-1 rounded-md bg-emerald-600 dark:bg-[#00d294] px-2 py-0.5 text-[10px] font-semibold text-white dark:text-[#09090b] shrink-0">
+                        فعال
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
             );
@@ -1311,6 +1399,28 @@ export function RepoView({
             if (syncing !== 'pull') setPullRiskFiles(null);
           }}
           onConfirmOverwrite={() => void handlePull(true)}
+        />
+      )}
+
+      {pendingCloneRisk && (
+        <PullRiskModal
+          open={true}
+          repoId={pendingCloneRisk.repoId || project.repoId || ''}
+          repoName={project.name}
+          modifiedFiles={pendingCloneRisk.modifiedFiles}
+          busy={syncing === 'clone'}
+          actionLabel="بپذیر و کلون/Pull کن"
+          triggerLabel="کلون / Pull"
+          onCancel={() => {
+            if (syncing !== 'clone') setPendingCloneRisk(null);
+          }}
+          onConfirmOverwrite={() =>
+            void executeClone(
+              pendingCloneRisk.url,
+              pendingCloneRisk.allowAttachToOrigin,
+              true
+            )
+          }
         />
       )}
     </div>

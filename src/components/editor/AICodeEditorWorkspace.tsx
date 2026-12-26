@@ -113,6 +113,11 @@ interface AICodeEditorWorkspaceProps {
   onSyncAfterPull?: () => void;
   onRunReview?: () => void;
   onNotify: (text: string, tone?: 'ok' | 'err') => void;
+  onLocalFilesChanged?: (
+    repoId: string,
+    modifiedCount: number,
+    modifiedFiles: CommitChangedFile[]
+  ) => void;
   pendingPrompt?: { title: string; prompt: string } | null;
   onPendingPromptConsumed?: () => void;
 }
@@ -164,6 +169,7 @@ export function AICodeEditorWorkspace({
   onSyncAfterPull,
   onRunReview,
   onNotify,
+  onLocalFilesChanged,
   pendingPrompt,
   onPendingPromptConsumed,
 }: AICodeEditorWorkspaceProps) {
@@ -241,10 +247,18 @@ export function AICodeEditorWorkspace({
     onNotifyRef.current = onNotify;
   }, [onNotify]);
 
+  const onLocalFilesChangedRef = useRef(onLocalFilesChanged);
+  useEffect(() => {
+    onLocalFilesChangedRef.current = onLocalFilesChanged;
+  }, [onLocalFilesChanged]);
+
+  const loadedChangesRepoIdRef = useRef<string | null>(null);
+
   const refreshRepoState = useCallback(async () => {
     if (!repoId) {
       setTree([]);
       setModifiedFiles([]);
+      loadedChangesRepoIdRef.current = null;
       return;
     }
     setTreeLoading(true);
@@ -265,6 +279,7 @@ export function AICodeEditorWorkspace({
       const nextTree = treeRes.tree || [];
       setTree(nextTree);
       setModifiedFiles(changesRes.modifiedFiles || []);
+      loadedChangesRepoIdRef.current = repoId;
       void saveRepoFileTreeAsync(repoId, nextTree, project.id);
     } catch (err) {
       onNotifyRef.current(
@@ -285,11 +300,28 @@ export function AICodeEditorWorkspace({
     setPreviewOpen(false);
     setSplitPreviewOpen(false);
     setPreviewRefreshNonce(0);
+    loadedChangesRepoIdRef.current = null;
   }, [repoId]);
 
   useEffect(() => {
     void refreshRepoState();
   }, [repoId, project.repoMeta?.lastSyncedAt, refreshRepoState]);
+
+  const mergedModifiedFiles = useMemo<CommitChangedFile[]>(() => {
+    const unsavedTabs = openTabs
+      .filter((t) => (t.kind === 'text' || t.kind === 'svg') && t.content !== t.savedContent)
+      .map((t) => ({ path: t.path, status: 'modified' as const }));
+    const unsavedSet = new Set(unsavedTabs.map((t) => t.path));
+    return [
+      ...unsavedTabs,
+      ...modifiedFiles.filter((m) => !unsavedSet.has(m.path)),
+    ];
+  }, [openTabs, modifiedFiles]);
+
+  useEffect(() => {
+    if (!repoId || loadedChangesRepoIdRef.current !== repoId) return;
+    onLocalFilesChangedRef.current?.(repoId, mergedModifiedFiles.length, mergedModifiedFiles);
+  }, [repoId, mergedModifiedFiles]);
 
   // Smooth drag resizing on RTL right-side AI Code Editor panel
   useEffect(() => {

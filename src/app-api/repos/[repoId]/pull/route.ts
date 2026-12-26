@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from '@/lib/server/nextServerShim';
-import { pullExistingRepoDetailed } from '@/lib/server/gitService';
+import {
+  LocalChangesProtectedError,
+  pullExistingRepoDetailed,
+} from '@/lib/server/gitService';
 import { getRepoWorkingTreeChanges } from '@/lib/server/repoEditorService';
 import { jsonError, readGitHubToken } from '@/lib/server/http';
 
@@ -45,6 +48,17 @@ export async function POST(
       ...(tokenIgnored ? { tokenIgnored: true } : {}),
     });
   } catch (err) {
+    if (err instanceof LocalChangesProtectedError) {
+      return NextResponse.json(
+        {
+          error: err.message,
+          code: err.code,
+          repoId: err.repoId,
+          modifiedFiles: err.modifiedFiles,
+        },
+        { status: 409 }
+      );
+    }
     return jsonError(400, err);
   }
 }

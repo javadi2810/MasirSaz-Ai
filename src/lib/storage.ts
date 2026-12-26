@@ -304,13 +304,12 @@ export function saveTheme(theme: 'dark' | 'light'): void {
 
 export function loadAutoPullEnabled(): boolean {
   try {
-    if (typeof localStorage === 'undefined') return true;
+    if (typeof localStorage === 'undefined') return false;
     const saved = localStorage.getItem(AUTO_PULL_KEY);
-    if (saved === 'false') return false;
-    return true;
+    return saved === 'true';
   } catch (err) {
     console.warn('[storage] loadAutoPullEnabled failed:', err);
-    return true;
+    return false;
   }
 }
 

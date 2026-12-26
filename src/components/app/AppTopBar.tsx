@@ -34,9 +34,23 @@ export const AppTopBar = memo(function AppTopBar({
   onOpenLogin,
   onQuickPull,
 }: AppTopBarProps) {
-  const syncState = activeProject.repoId
-    ? repoSyncStatuses[activeProject.repoId]?.state
+  const syncInfo = activeProject.repoId
+    ? repoSyncStatuses[activeProject.repoId]
     : undefined;
+  const localModifiedCount = syncInfo?.status?.localModifiedCount ?? 0;
+  const isOutOfSync = Boolean(
+    activeProject.repoId &&
+      (syncInfo?.state === 'needs_pull' ||
+        syncInfo?.state === 'error' ||
+        syncInfo?.status?.hasUpdates ||
+        localModifiedCount > 0)
+  );
+  const isVerifiedSynced = Boolean(
+    activeProject.repoId &&
+      syncInfo?.state === 'synced' &&
+      !syncInfo?.status?.hasUpdates &&
+      localModifiedCount === 0
+  );
 
   return (
     <header className="sticky top-0 z-30 safe-top bg-white/90 dark:bg-[#09090b]/90 backdrop-blur-md border-b border-zinc-200 dark:border-white/[0.08]">
@@ -80,20 +94,28 @@ export const AppTopBar = memo(function AppTopBar({
             {activeProject.repoMeta && (
               <span
                 dir="ltr"
-                title="ریپازیتوری فعال که هوش مصنوعی و همه ابزارها روی آن تنظیم هستند"
+                title={
+                  localModifiedCount > 0
+                    ? `${localModifiedCount} فایل محلی با گیت‌هاب تفاوت دارد — قبل از Pull دانلود کنید`
+                    : isOutOfSync
+                    ? 'با آخرین کامیت گیت‌هاب همگام نیست — حتماً Pull کنید'
+                    : isVerifiedSynced
+                    ? 'کلون کامل و همگام با آخرین کامیت گیت‌هاب'
+                    : 'ریپازیتوری فعال که هوش مصنوعی و همه ابزارها روی آن تنظیم هستند'
+                }
                 className={`hidden md:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[11px] font-mono whitespace-nowrap shrink-0 ${
-                  syncState === 'needs_pull'
-                    ? 'border-amber-500/40 bg-amber-500/10 text-emerald-700 dark:text-[#00d294]'
-                    : syncState === 'synced'
+                  isOutOfSync
+                    ? 'border-amber-500/45 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                    : isVerifiedSynced
                     ? 'border-[#10b981]/30 bg-[#10b981]/10 text-emerald-700 dark:text-[#10b981]'
                     : 'border-zinc-200 dark:border-white/[0.08] bg-zinc-100 dark:bg-[#18181b] text-zinc-600 dark:text-[#a1a1aa]'
                 }`}
               >
                 <span
                   className={`w-1.5 h-1.5 rounded-full ${
-                    syncState === 'needs_pull'
-                      ? 'bg-amber-500 animate-pulse'
-                      : syncState === 'synced'
+                    isOutOfSync
+                      ? 'bg-amber-400 animate-pulse'
+                      : isVerifiedSynced
                       ? 'bg-[#10b981]'
                       : 'bg-zinc-500'
                   }`}
@@ -146,7 +168,11 @@ export const AppTopBar = memo(function AppTopBar({
             type="button"
             onClick={onQuickPull}
             disabled={quickPulling}
-            className="inline-flex items-center gap-1.5 px-3.5 sm:px-5 py-2 rounded-xl bg-emerald-600 dark:bg-[#00d294] hover:opacity-90 text-white dark:text-[#09090b] text-xs font-semibold transition-opacity cursor-pointer whitespace-nowrap shrink-0"
+            className={`inline-flex items-center gap-1.5 px-3.5 sm:px-5 py-2 rounded-xl hover:opacity-90 text-xs font-semibold transition-opacity cursor-pointer whitespace-nowrap shrink-0 ${
+              isOutOfSync
+                ? 'bg-amber-500 text-zinc-950'
+                : 'bg-emerald-600 dark:bg-[#00d294] text-white dark:text-[#09090b]'
+            }`}
           >
             {quickPulling ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />

@@ -218,7 +218,10 @@ export async function saveRepoFile(
   };
 }
 
-export async function getRepoWorkingTreeChanges(repoId: string): Promise<{
+export async function getRepoWorkingTreeChanges(
+  repoId: string,
+  opts?: { skipHeadHash?: boolean }
+): Promise<{
   modifiedFiles: CommitChangedFile[];
   headHash?: string;
   isGitRepo: boolean;
@@ -229,8 +232,15 @@ export async function getRepoWorkingTreeChanges(repoId: string): Promise<{
     return { modifiedFiles: [], isGitRepo: false };
   }
 
-  const headHash = (await runGitText(repoDir, ['rev-parse', '--short', 'HEAD']).catch(() => '')).trim() || undefined;
-  const raw = await runGitText(repoDir, ['-c', 'core.quotepath=false', 'status', '--porcelain', '-uall']).catch(() => '');
+  const [headHashRaw, raw] = await Promise.all([
+    opts?.skipHeadHash
+      ? Promise.resolve('')
+      : runGitText(repoDir, ['rev-parse', '--short', 'HEAD']).catch(() => ''),
+    runGitText(repoDir, ['-c', 'core.quotepath=false', 'status', '--porcelain', '-uall']).catch(
+      () => ''
+    ),
+  ]);
+  const headHash = headHashRaw.trim() || undefined;
 
   const files: CommitChangedFile[] = [];
   for (const line of raw.split('\n')) {

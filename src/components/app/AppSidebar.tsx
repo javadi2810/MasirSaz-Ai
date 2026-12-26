@@ -184,13 +184,32 @@ export const AppSidebar = memo(function AppSidebar({
             const isPullingThis = Boolean(pullingProjectIds[p.id]);
             const hasGitSource = Boolean(p.repoId || p.repoUrl);
             const repoLabel = p.repoMeta ? `${p.repoMeta.owner}/${p.repoMeta.repo}` : '';
+            const localModifiedCount = syncInfo?.status?.localModifiedCount ?? 0;
+            const hasRemoteUpdates = Boolean(syncInfo?.status?.hasUpdates);
+            const hasLocalEdits = localModifiedCount > 0;
+            const isError = syncInfo?.state === 'error';
+            const isOutOfSync =
+              syncInfo?.state === 'needs_pull' || hasRemoteUpdates || hasLocalEdits || isError;
+            const isVerifiedSynced =
+              syncInfo?.state === 'synced' && !hasRemoteUpdates && !hasLocalEdits;
+            const outOfSyncTitle = hasLocalEdits
+              ? `${localModifiedCount} فایل محلی با گیت‌هاب تفاوت دارد — قبل از Pull فایل‌ها را دانلود کنید`
+              : hasRemoteUpdates || syncInfo?.state === 'needs_pull'
+              ? 'فایل‌های این پروژه با آخرین کامیت گیت‌هاب یکی نیست — حتماً Pull کنید'
+              : syncInfo?.error
+              ? `وضعیت همگام‌سازی نامشخص (${syncInfo.error}) — برای اطمینان Pull کنید`
+              : 'نیاز به بررسی و Pull از گیت‌هاب';
             return (
               <div
                 key={p.id}
                 data-active-project={isActive ? 'true' : undefined}
                 className={`flex items-center justify-between gap-1.5 rounded-xl px-2.5 py-2 text-xs transition-colors border ${
                   isActive
-                    ? 'bg-emerald-500/[0.07] dark:bg-[#00d294]/[0.06] text-zinc-900 dark:text-[#f4f4f5] border-emerald-500/35 dark:border-[#00d294]/35 font-semibold'
+                    ? isOutOfSync
+                      ? 'bg-amber-500/[0.08] dark:bg-amber-500/[0.08] text-zinc-900 dark:text-[#f4f4f5] border-amber-500/45 font-semibold'
+                      : 'bg-emerald-500/[0.07] dark:bg-[#00d294]/[0.06] text-zinc-900 dark:text-[#f4f4f5] border-emerald-500/35 dark:border-[#00d294]/35 font-semibold'
+                    : isOutOfSync
+                    ? 'text-zinc-800 dark:text-amber-100 border-amber-500/25 bg-amber-500/[0.04] hover:bg-amber-500/[0.08]'
                     : 'text-zinc-700 dark:text-[#a1a1aa] border-transparent hover:bg-zinc-100 dark:hover:bg-white/[0.04] hover:dark:text-[#f4f4f5]'
                 }`}
               >
@@ -201,23 +220,27 @@ export const AppSidebar = memo(function AppSidebar({
                 >
                   <span className="mt-1 shrink-0">
                     {p.repoId ? (
-                      syncInfo?.state === 'needs_pull' ? (
+                      syncInfo?.state === 'checking' || isPullingThis ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600 dark:text-[#00d294]" />
+                      ) : isOutOfSync ? (
                         <span
-                          title="تغییر جدید روی گیت‌هاب ثبت شده — نیاز به Pull"
-                          className="block w-2 h-2 rounded-full bg-amber-500 animate-pulse"
+                          title={outOfSyncTitle}
+                          aria-label={outOfSyncTitle}
+                          className="block w-2.5 h-2.5 rounded-full bg-amber-400 ring-2 ring-amber-500/30 animate-pulse"
                         />
-                      ) : syncInfo?.state === 'synced' ? (
+                      ) : isVerifiedSynced ? (
                         <CheckCircle2
                           className="w-3.5 h-3.5 text-emerald-600 dark:text-[#00d294]"
-                          aria-label="به‌روز"
+                          aria-label="کلون کامل و همگام با آخرین کامیت گیت‌هاب"
                         />
-                      ) : syncInfo?.state === 'checking' || isPullingThis ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600 dark:text-[#00d294]" />
                       ) : (
-                        <GitBranch className="w-3.5 h-3.5 text-zinc-400 dark:text-[#a1a1aa]" />
+                        <span
+                          title="در حال انتظار برای بررسی همگام‌سازی با گیت‌هاب"
+                          className="block w-2 h-2 rounded-full bg-amber-400/70"
+                        />
                       )
                     ) : p.repoUrl ? (
-                      <GitBranch className="w-3.5 h-3.5 text-zinc-400 dark:text-[#a1a1aa]" />
+                      <GitBranch className="w-3.5 h-3.5 text-amber-500" />
                     ) : (
                       <span className="block w-2 h-2 rounded-full bg-zinc-300 dark:bg-zinc-700" />
                     )}
@@ -232,6 +255,15 @@ export const AppSidebar = memo(function AppSidebar({
                         {repoLabel}
                       </span>
                     )}
+                    {isOutOfSync && !isPullingThis && syncInfo?.state !== 'checking' && (
+                      <span className="block text-[9.5px] font-semibold text-amber-700 dark:text-amber-300 truncate">
+                        {hasLocalEdits
+                          ? `${localModifiedCount} فایل ویرایش‌شده (نیاز به Pull)`
+                          : hasRemoteUpdates || syncInfo?.state === 'needs_pull'
+                          ? 'تفاوت با گیت‌هاب — Pull کنید'
+                          : 'عدم اطمینان — Pull کنید'}
+                      </span>
+                    )}
                   </span>
                 </button>
 
@@ -244,9 +276,19 @@ export const AppSidebar = memo(function AppSidebar({
                         e.stopPropagation();
                         onPullProject(p);
                       }}
-                      title={p.repoId ? 'Pull سریع از گیت‌هاب' : 'کلون مخزن'}
+                      title={
+                        isOutOfSync
+                          ? outOfSyncTitle
+                          : p.repoId
+                          ? 'Pull سریع از گیت‌هاب'
+                          : 'کلون مخزن'
+                      }
                       aria-label={`Pull ${p.name}`}
-                      className="p-1.5 rounded-lg text-emerald-600 dark:text-[#00d294] hover:bg-emerald-500/15 disabled:opacity-45 cursor-pointer transition-colors"
+                      className={`p-1.5 rounded-lg disabled:opacity-45 cursor-pointer transition-colors ${
+                        isOutOfSync
+                          ? 'text-amber-600 dark:text-amber-400 bg-amber-500/10 hover:bg-amber-500/20'
+                          : 'text-emerald-600 dark:text-[#00d294] hover:bg-emerald-500/15'
+                      }`}
                     >
                       {isPullingThis ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
