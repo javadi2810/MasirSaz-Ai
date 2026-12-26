@@ -19,6 +19,7 @@ import { SectionHelpButton } from './SectionHelpButton';
 interface FinalAuditCardProps {
   audit: ProjectAudit;
   latestCommit?: string;
+  lastEditedAt?: string;
   currentRepoId?: string;
   existingIdeaTitles: Set<string>;
   onAddIdea: (idea: AuditSuggestedIdea) => void;
@@ -53,6 +54,7 @@ function StarRow({ score, size = 'sm' }: { score: number; size?: 'sm' | 'lg' }) 
 export function FinalAuditCard({
   audit,
   latestCommit,
+  lastEditedAt,
   currentRepoId,
   existingIdeaTitles,
   onAddIdea,
@@ -68,10 +70,12 @@ export function FinalAuditCard({
     audit.verdict === 'ready'
       ? 'border-emerald-500/40 bg-emerald-50/40 dark:bg-emerald-950/15'
       : audit.verdict === 'almost_ready'
-      ? 'border-amber-500/40 bg-amber-50/40 dark:bg-amber-950/15'
+      ? 'border-emerald-500/35 bg-emerald-50/25 dark:bg-emerald-950/10'
       : 'border-red-500/35 bg-red-50/35 dark:bg-red-950/15';
 
+  const hasNewLocalEdits = Boolean(lastEditedAt && audit.auditedAt && lastEditedAt > audit.auditedAt);
   const isSynced =
+    !hasNewLocalEdits &&
     Boolean(latestCommit && audit.commitHash === latestCommit) &&
     (!audit.repoId || !currentRepoId || audit.repoId === currentRepoId);
 
@@ -108,7 +112,7 @@ export function FinalAuditCard({
               <>
                 <span aria-hidden="true">·</span>
                 <span className="text-emerald-700 dark:text-emerald-400 font-medium">
-                  همگام با آخرین کلون
+                  همگام با آخرین تغییرات کد
                 </span>
               </>
             )}

@@ -76,6 +76,7 @@ export interface RepoSummary {
   repo: string;
   branch: string;
   lastSyncedAt: string;
+  lastEditedAt?: string;
   fileCount: number;
   lastCommit: string;
   commits: RepoCommit[];

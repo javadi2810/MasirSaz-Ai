@@ -2,7 +2,13 @@ import { NextRequest, NextResponse } from '@/lib/server/nextServerShim';
 import { buildRepoContext } from '@/lib/server/gitService';
 import { extractAIConfigFromRequest, parseJsonFromAI, runAIText } from '@/lib/server/aiService';
 import { headersToRecord, jsonError } from '@/lib/server/http';
-import { formatFullGoalsContext } from '@/lib/server/projectContext';
+import {
+  formatBackendAnalysisContext,
+  formatDesignReviewsContext,
+  formatFullGoalsContext,
+  formatFullReviewContext,
+  formatMonetizationContext,
+} from '@/lib/server/projectContext';
 
 export const runtime = 'nodejs';
 
@@ -19,6 +25,10 @@ export async function POST(req: NextRequest) {
     const repoId = typeof body?.repoId === 'string' ? body.repoId : undefined;
     const mode = body?.mode === 'update' ? 'update' : 'create';
     const currentRoadmap = body?.currentRoadmap || null;
+    const review = body?.review || null;
+    const monetization = body?.monetization || review?.monetization || null;
+    const backendAnalysis = body?.backendAnalysis || review?.backendAnalysis || null;
+    const designReviews = body?.designReviews || null;
 
     if (!mainGoal.trim() && !ideas.trim() && goals.length === 0 && ideaItems.length === 0 && !repoId) {
       return NextResponse.json({ error: 'لطفاً حداقل هدف اصلی سایت، یک ایده یا یک ریپازیتوری کلون‌شده وارد کنید.' }, { status: 400 });
@@ -158,17 +168,26 @@ ${isFromScratch ? '\nحالت ساخت از صفر: هنوز ریپازیتور�
 9. برای هر مرحله حتماً \`commitMessage\` کوتاه، واضح و استاندارد انگلیسی (Conventional Commits) بنویس.
 10. بین ۳ تا ۶ فاز بساز و هر فاز ۲ تا ۴ مرحله باکیفیت و واقعی داشته باشد.`;
 
+    const fullReviewCtx = review ? formatFullReviewContext(review).slice(0, 6_000) : '';
+    const monetizationCtx = monetization ? formatMonetizationContext(monetization).slice(0, 3_500) : '';
+    const backendCtx = backendAnalysis ? formatBackendAnalysisContext(backendAnalysis).slice(0, 3_500) : '';
+    const designCtx = designReviews ? formatDesignReviewsContext(designReviews).slice(0, 3_000) : '';
+
     const userPrompt = [
-      `حالت درخواست: ${mode === 'update' ? 'به‌روزرسانی نقشه راه فعلی بر اساس هدف اصلی و ایده‌های جدید (با حفظ مراحل انجام‌شده)' : isFromScratch ? 'ساخت نقشه راه کامل وب‌سایت از صفر بر اساس هدف اصلی و ایده‌ها' : 'ساخت نقشه راه کامل و حرفه‌ای جدید'}`,
+      `حالت درخواست: ${mode === 'update' ? 'به‌روزرسانی نقشه راه فعلی بر اساس آخرین تغییرات کد، هدف اصلی، ایده‌ها، نقدها و وضعیت کل بخش‌های پروژه (با حفظ مراحل انجام‌شده)' : isFromScratch ? 'ساخت نقشه راه کامل وب‌سایت از صفر بر اساس هدف اصلی و ایده‌ها' : 'ساخت نقشه راه کامل و حرفه‌ای جدید'}`,
       mainGoal.trim() ? `هدف اصلی وب‌سایت:\n${mainGoal.trim()}` : '',
       `اهداف کلیدی:\n${goalsContext}`,
       `ایده‌ها و استراتژی کاربر:\n${combinedIdeasText || '(هنوز ایده‌ای نوشته نشده؛ بر اساس اهداف یا خود ریپازیتوری یک نقشه راه حرفه‌ای بساز)'}`,
+      fullReviewCtx ? `وضعیت نقد، بررسی و ایرادات فعلی پروژه:\n${fullReviewCtx}` : '',
+      monetizationCtx ? `وضعیت تحلیل درآمدزایی:\n${monetizationCtx}` : '',
+      backendCtx ? `وضعیت اتصالات بک‌اند و API:\n${backendCtx}` : '',
+      designCtx ? `نقدهای بخش طراحی و استایل:\n${designCtx}` : '',
       currentRoadmap && mode === 'update'
         ? `نقشه راه فعلی (مراحل done: true حفظ شوند):\n${JSON.stringify(currentRoadmap).slice(0, 14000)}`
         : '',
       isFromScratch
         ? 'وضعیت کد: هنوز هیچ ریپازیتوری گیت‌هابی وجود ندارد — پروژه از صفر ساخته می‌شود.'
-        : `اطلاعات واقعی ریپازیتوری:\n${repoCtx.text}`,
+        : `آخرین کد و تغییرات محلی ریپازیتوری روی دیسک:\n${repoCtx.text}`,
     ]
       .filter(Boolean)
       .join('\n\n==================\n\n');

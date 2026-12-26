@@ -174,6 +174,7 @@ export interface RepoSummary {
   repo: string;
   branch: string;
   lastSyncedAt: string;
+  lastEditedAt?: string;
   fileCount: number;
   lastCommit: string;
   commits: Array<{ hash: string; date: string; message: string }>;
@@ -473,7 +474,12 @@ async function listWorkingTreeModifiedFiles(repoDir: string): Promise<CommitChan
       filePath = filePath.split(' -> ').pop()?.trim() || filePath;
     }
     const normalized = filePath.replace(/\\/g, '/').replace(/^\/+/, '');
-    if (!normalized || normalized === '.masirsaz-meta.json' || normalized.startsWith('.git/')) {
+    if (
+      !normalized ||
+      normalized === '.masirsaz-meta.json' ||
+      normalized.endsWith('/.masirsaz-meta.json') ||
+      normalized.startsWith('.git/')
+    ) {
       continue;
     }
     let status: CommitFileChangeStatus = 'modified';
@@ -1220,7 +1226,12 @@ export async function getLatestCommitChanges(
     }
 
     const normalized = filePath.replace(/\\/g, '/').replace(/^\/+/, '');
-    if (!normalized || normalized === '.masirsaz-meta.json' || normalized.startsWith('.git/')) {
+    if (
+      !normalized ||
+      normalized === '.masirsaz-meta.json' ||
+      normalized.endsWith('/.masirsaz-meta.json') ||
+      normalized.startsWith('.git/')
+    ) {
       continue;
     }
     seen.set(normalized, status);
@@ -1291,6 +1302,7 @@ async function buildRepoSummary(
     repo,
     branch,
     lastSyncedAt: fallbackSyncedAt || new Date().toISOString(),
+    lastEditedAt: meta?.lastEditedAt,
     fileCount,
     lastCommit:
       meta?.mode === 'local_scratch' || meta?.isLocalScratch
@@ -1903,8 +1915,9 @@ export async function buildRepoContext(
     };
   }
 
-  // Strictly read the local cloned repository on disk unless caller explicitly opts into autoSync.
-  let autoSyncNote = 'خوانده‌شده فقط از نسخه محلی ریپازیتوری (بدون دسترسی مستقیم به گیت‌هاب).';
+  // Strictly read the latest local code on disk unless caller explicitly opts into autoSync.
+  let autoSyncNote =
+    'خوانده‌شده مستقیم از آخرین کد و تغییرات محلی پروژه روی دیسک (بدون Pull خودکار از گیت‌هاب).';
   if (opts.autoSync === true) {
     const prevSync = lastAutoSyncAt.get(repoId) || 0;
     if (Date.now() - prevSync > AUTO_SYNC_INTERVAL_MS) {
@@ -1948,7 +1961,11 @@ export async function buildRepoContext(
     ? storedMeta.headSha.slice(0, 7)
     : storedMeta?.commits?.[0]?.hash;
 
-  const cacheVersionKey = `${headCommitHash || 'nohead'}::${storedMeta?.lastSyncedAt || ''}::${storedMeta?.lastEditedAt || ''}`;
+  const localModifiedFiles = useGitHistory
+    ? await listWorkingTreeModifiedFiles(repoDir).catch(() => [])
+    : [];
+  const localEditSig = localModifiedFiles.map((f) => `${f.status}:${f.path}`).join('|');
+  const cacheVersionKey = `${headCommitHash || 'nohead'}::${storedMeta?.lastSyncedAt || ''}::${storedMeta?.lastEditedAt || ''}::${localEditSig}`;
   const cacheKey = buildContextCacheKey({
     mode: 'full',
     repoId,
@@ -2004,6 +2021,11 @@ export async function buildRepoContext(
   for (const tf of opts.targetFiles || []) {
     const clean = tf.replace(/\\/g, '/').replace(/^\/+/, '').trim();
     if (clean) tryAdd(clean);
+  }
+
+  // 1b. Locally edited / uncommitted working-tree files (highest priority after explicit targets)
+  for (const lf of localModifiedFiles) {
+    if (lf.status !== 'deleted') tryAdd(lf.path);
   }
 
   // 2. Exact path / basename matches mentioned in the user's prompt/query
@@ -2203,6 +2225,11 @@ export async function buildRepoContext(
     omittedFiles.length > 0
       ? `Omitted readable files (tree-only): ${omittedFiles.slice(0, 25).join(', ')}`
       : '',
+    localModifiedFiles.length > 0
+      ? `Latest local working-tree edits on disk (PRIORITIZE these over old commit history):\n${localModifiedFiles
+          .map((f) => `- [${f.status}] ${f.path}`)
+          .join('\n')}`
+      : '',
     `Recent commits:\n${commitsRaw || 'N/A'}`,
     recentChangedRaw ? `Recently modified files in latest commits:\n${recentChangedRaw.slice(0, 6_000)}` : '',
     `Full file tree:\n${files.slice(0, budget.treeShowLimit).join('\n')}`,
@@ -2378,7 +2405,9 @@ export async function buildCompactRepoContext(
   const maxTotalChars = opts.maxTotalChars ?? 28_000;
 
   const headCommitHash = storedMeta?.headSha?.slice(0, 7) || storedMeta?.commits?.[0]?.hash;
-  const cacheVersionKey = `${headCommitHash || 'nohead'}::${storedMeta?.lastSyncedAt || ''}::${storedMeta?.lastEditedAt || ''}`;
+  const localModifiedFiles = await listWorkingTreeModifiedFiles(repoDir).catch(() => []);
+  const localEditSig = localModifiedFiles.map((f) => `${f.status}:${f.path}`).join('|');
+  const cacheVersionKey = `${headCommitHash || 'nohead'}::${storedMeta?.lastSyncedAt || ''}::${storedMeta?.lastEditedAt || ''}::${localEditSig}`;
   const cacheKey = buildContextCacheKey({
     mode: 'compact',
     repoId,
@@ -2410,6 +2439,11 @@ export async function buildCompactRepoContext(
     if (picked.length >= maxSnippets || picked.includes(rel)) return;
     if (files.includes(rel) && isUsefulSourceFile(rel)) picked.push(rel);
   };
+
+  // Locally edited files first so AI always sees latest changes immediately
+  for (const lf of localModifiedFiles) {
+    if (lf.status !== 'deleted') tryPick(lf.path);
+  }
 
   // Core metadata & entry points first
   for (const core of [
@@ -2472,7 +2506,10 @@ export async function buildCompactRepoContext(
     storedMeta?.owner && storedMeta?.repo ? `${storedMeta.owner}/${storedMeta.repo}` : repoId;
 
   const text = [
-    `ریپازیتوری فعال (خلاصه بهینه‌شده توکن): ${identityLabel} (${files.length} فایل)`,
+    `ریپازیتوری فعال (خوانده‌شده مستقیم از آخرین تغییرات کد محلی): ${identityLabel} (${files.length} فایل)`,
+    localModifiedFiles.length > 0
+      ? `فایل‌های ویرایش‌شده محلی (آخرین تغییرات روی دیسک): ${localModifiedFiles.map((f) => `[${f.status}] ${f.path}`).join(', ')}`
+      : '',
     commits ? `آخرین کامیت‌ها: ${commits}` : '',
     `درخت فایل‌ها (ساختار کامل):\n${files.slice(0, 600).join('\n')}`,
     snippets.length > 0 ? `نمونه کدهای کلیدی و مرتبط:\n${snippets.join('\n\n')}` : '',

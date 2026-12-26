@@ -124,19 +124,26 @@ export function ReviewView({
     [project.ideaItems]
   );
   const latestCommit = project.repoMeta?.commits?.[0]?.hash || '';
+  const lastEditedAt = project.repoMeta?.lastEditedAt || '';
   const reviewedCommit = review.lastReviewedCommit || critique?.commitHash || '';
+  const hasNewLocalEdits = Boolean(
+    lastEditedAt && critique?.reviewedAt && lastEditedAt > critique.reviewedAt
+  );
   const isDifferentRepo = Boolean(
     project.repoId && review.lastReviewedRepoId && review.lastReviewedRepoId !== project.repoId
   );
   const isOutdated = Boolean(
     critique &&
       project.repoId &&
-      (isDifferentRepo || (latestCommit && reviewedCommit !== latestCommit))
+      (isDifferentRepo ||
+        hasNewLocalEdits ||
+        (latestCommit && reviewedCommit !== latestCommit))
   );
   const isUpToDate = Boolean(
     critique &&
       project.repoId &&
       !isDifferentRepo &&
+      !hasNewLocalEdits &&
       latestCommit &&
       reviewedCommit === latestCommit
   );
@@ -207,8 +214,8 @@ export function ReviewView({
                 {!project.repoId
                   ? 'اتصال ریپو برای بررسی تغییرات'
                   : subTab === 'monetization'
-                  ? 'بررسی تیک‌های پول‌سازی بعد از Pull'
-                  : 'چک حل شدن ایرادات بعد از Pull'}
+                  ? 'بررسی تیک‌های پول‌سازی با تغییرات کد'
+                  : 'چک حل شدن ایرادات با تغییرات کد'}
               </span>
             </button>
 
@@ -507,6 +514,7 @@ export function ReviewView({
         <FinalAuditCard
           audit={audit}
           latestCommit={latestCommit}
+          lastEditedAt={lastEditedAt}
           currentRepoId={project.repoId}
           existingIdeaTitles={existingIdeaTitles}
           onAddIdea={onAddSuggestedIdea}
@@ -523,7 +531,7 @@ export function ReviewView({
         <div className="rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.04] px-4 py-3 flex items-center gap-2.5 text-xs text-slate-700 dark:text-zinc-200">
           <Loader2 className="w-4 h-4 animate-spin shrink-0" />
           <span>
-            در حال به‌روزرسانی نقد و بررسی با آخرین کلون
+            در حال به‌روزرسانی نقد و بررسی با آخرین تغییرات کد
             {latestCommit ? (
               <span dir="ltr" className="font-mono mr-1">
                 ({latestCommit})
@@ -553,7 +561,9 @@ export function ReviewView({
             <span>
               {isDifferentRepo
                 ? `هشدار ایزولاسیون: این نقد مربوط به ریپازیتوری دیگری است (${review.lastReviewedRepoId}) و به ریپازیتوری فعال (${project.repoMeta ? `${project.repoMeta.owner}/${project.repoMeta.repo}` : project.repoId}) تعلق ندارد. برای دریافت نقد دقیق این مخزن، دوباره بررسی را اجرا کنید.`
-                : `این نقد برای کامیت قبلی (${reviewedCommit || 'نامشخص'}) است؛ آخرین کلون روی کامیت ${latestCommit} قرار دارد.`}
+                : hasNewLocalEdits
+                ? 'کد محلی پروژه بعد از آخرین نقد تغییر کرده است؛ برای تحلیل آخرین تغییرات کد دوباره به‌روزرسانی کنید.'
+                : `این نقد برای کامیت قبلی (${reviewedCommit || 'نامشخص'}) است؛ کد فعلی پروژه روی کامیت ${latestCommit} قرار دارد.`}
             </span>
           </div>
           <button
@@ -566,7 +576,7 @@ export function ReviewView({
             }`}
           >
             <RefreshCw className="w-3.5 h-3.5" />
-            <span>{isDifferentRepo ? 'نقد دوباره همین ریپازیتوری' : 'به‌روزرسانی با آخرین کلون'}</span>
+            <span>{isDifferentRepo ? 'نقد دوباره همین ریپازیتوری' : 'به‌روزرسانی با آخرین تغییرات کد'}</span>
           </button>
         </div>
       )}
@@ -614,7 +624,7 @@ export function ReviewView({
                   <>
                     <span aria-hidden="true">·</span>
                     <span className="text-emerald-700 dark:text-emerald-400 font-medium">
-                      همگام با آخرین کلون
+                      همگام با آخرین تغییرات کد
                     </span>
                   </>
                 )}

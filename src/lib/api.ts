@@ -795,6 +795,8 @@ export async function generateRoadmapApi(params: {
   repoId?: string;
   mode: 'create' | 'update';
   currentRoadmap?: ProjectRoadmap;
+  review?: import('../types').ProjectReview | null;
+  designReviews?: Record<string, import('../types').ComponentDesignReview>;
 }): Promise<{
   roadmap: Omit<ProjectRoadmap, 'updatedAt'>;
   referencedFiles: string[];
@@ -813,6 +815,23 @@ export async function generateRoadmapApi(params: {
       repoId: params.repoId,
       mode: params.mode,
       currentRoadmap: params.currentRoadmap,
+      review: params.review || null,
+      monetization: params.review?.monetization || null,
+      backendAnalysis: params.review?.backendAnalysis || null,
+      designReviews: params.designReviews
+        ? Object.fromEntries(
+            Object.entries(params.designReviews).map(([k, v]) => [
+              k,
+              {
+                filePath: v.filePath,
+                mode: v.mode,
+                score: v.score,
+                summary: v.summary,
+                styleIssues: v.styleIssues,
+              },
+            ])
+          )
+        : null,
     }),
   });
   return parseResponse(res);
@@ -945,10 +964,12 @@ export async function reviewProjectApi(params: {
   settings: AISettings;
   projectName: string;
   mainGoal?: string;
+  goals?: import('../types').GoalItem[];
   ideas: string;
   ideaItems?: IdeaItem[];
   roadmap?: ProjectRoadmap;
   monetization?: import('../types').MonetizationAnalysis | null;
+  backendAnalysis?: import('../types').BackendAnalysis | null;
   designReviews?: Record<string, import('../types').ComponentDesignReview>;
   lastSyncReport?: SyncReport | null;
   repoId?: string;
@@ -969,10 +990,12 @@ export async function reviewProjectApi(params: {
       aiConfig: buildAIConfigBody(params.settings, 'coding'),
       projectName: params.projectName,
       mainGoal: params.mainGoal || '',
+      goals: params.goals || [],
       ideas: params.ideas,
       ideaItems: params.ideaItems || [],
       roadmap: params.roadmap || null,
       monetization: params.monetization || null,
+      backendAnalysis: params.backendAnalysis || null,
       designReviews: params.designReviews
         ? Object.fromEntries(
             Object.entries(params.designReviews).map(([k, v]) => [

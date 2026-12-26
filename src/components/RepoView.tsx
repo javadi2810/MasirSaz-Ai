@@ -1403,7 +1403,10 @@ export function RepoView({
           onCancel={() => {
             if (syncing !== 'pull') setPullRiskFiles(null);
           }}
-          onConfirmOverwrite={() => void handlePull(true)}
+          onConfirmOverwrite={() => {
+            setPullRiskFiles(null);
+            void handlePull(true);
+          }}
         />
       )}
 
@@ -1419,13 +1422,15 @@ export function RepoView({
           onCancel={() => {
             if (syncing !== 'clone') setPendingCloneRisk(null);
           }}
-          onConfirmOverwrite={() =>
+          onConfirmOverwrite={() => {
+            const pending = pendingCloneRisk;
+            setPendingCloneRisk(null);
             void executeClone(
-              pendingCloneRisk.url,
-              pendingCloneRisk.allowAttachToOrigin,
+              pending.url,
+              pending.allowAttachToOrigin,
               true
-            )
-          }
+            );
+          }}
         />
       )}
     </div>

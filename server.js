@@ -966,7 +966,7 @@ async function listWorkingTreeModifiedFiles(repoDir) {
       filePath = filePath.split(" -> ").pop()?.trim() || filePath;
     }
     const normalized = filePath.replace(/\\/g, "/").replace(/^\/+/, "");
-    if (!normalized || normalized === ".masirsaz-meta.json" || normalized.startsWith(".git/")) {
+    if (!normalized || normalized === ".masirsaz-meta.json" || normalized.endsWith("/.masirsaz-meta.json") || normalized.startsWith(".git/")) {
       continue;
     }
     let status = "modified";
@@ -1605,7 +1605,7 @@ async function getLatestCommitChanges(repoId) {
       filePath = (parts[1] || "").trim();
     }
     const normalized = filePath.replace(/\\/g, "/").replace(/^\/+/, "");
-    if (!normalized || normalized === ".masirsaz-meta.json" || normalized.startsWith(".git/")) {
+    if (!normalized || normalized === ".masirsaz-meta.json" || normalized.endsWith("/.masirsaz-meta.json") || normalized.startsWith(".git/")) {
       continue;
     }
     seen.set(normalized, status);
@@ -1658,6 +1658,7 @@ async function buildRepoSummary(id, url, owner, repo, fallbackSyncedAt) {
     repo,
     branch,
     lastSyncedAt: fallbackSyncedAt || (/* @__PURE__ */ new Date()).toISOString(),
+    lastEditedAt: meta?.lastEditedAt,
     fileCount,
     lastCommit: meta?.mode === "local_scratch" || meta?.isLocalScratch ? "\u0641\u0636\u0627\u06CC \u06A9\u0627\u0631\u06CC \u0645\u062D\u0644\u06CC (\u0634\u0631\u0648\u0639 \u0627\u0632 \u0635\u0641\u0631)" : commits[0] ? `${commits[0].hash} \u2014 ${commits[0].message}` : "\u0628\u062F\u0648\u0646 \u06A9\u0627\u0645\u06CC\u062A",
     commits,
@@ -2084,7 +2085,7 @@ async function buildRepoContext(repoId, opts = {}) {
       repoIdentity: { repoId }
     };
   }
-  let autoSyncNote = "\u062E\u0648\u0627\u0646\u062F\u0647\u200C\u0634\u062F\u0647 \u0641\u0642\u0637 \u0627\u0632 \u0646\u0633\u062E\u0647 \u0645\u062D\u0644\u06CC \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC (\u0628\u062F\u0648\u0646 \u062F\u0633\u062A\u0631\u0633\u06CC \u0645\u0633\u062A\u0642\u06CC\u0645 \u0628\u0647 \u06AF\u06CC\u062A\u200C\u0647\u0627\u0628).";
+  let autoSyncNote = "\u062E\u0648\u0627\u0646\u062F\u0647\u200C\u0634\u062F\u0647 \u0645\u0633\u062A\u0642\u06CC\u0645 \u0627\u0632 \u0622\u062E\u0631\u06CC\u0646 \u06A9\u062F \u0648 \u062A\u063A\u06CC\u06CC\u0631\u0627\u062A \u0645\u062D\u0644\u06CC \u067E\u0631\u0648\u0698\u0647 \u0631\u0648\u06CC \u062F\u06CC\u0633\u06A9 (\u0628\u062F\u0648\u0646 Pull \u062E\u0648\u062F\u06A9\u0627\u0631 \u0627\u0632 \u06AF\u06CC\u062A\u200C\u0647\u0627\u0628).";
   if (opts.autoSync === true) {
     const prevSync = lastAutoSyncAt.get(repoId) || 0;
     if (Date.now() - prevSync > AUTO_SYNC_INTERVAL_MS) {
@@ -2115,7 +2116,9 @@ async function buildRepoContext(repoId, opts = {}) {
   const headCommitHash = useGitHistory ? await runReadOnlyGit(["rev-parse", "--short", "HEAD"], { cwd: repoDir }).catch(
     () => void 0
   ) : storedMeta?.headSha ? storedMeta.headSha.slice(0, 7) : storedMeta?.commits?.[0]?.hash;
-  const cacheVersionKey = `${headCommitHash || "nohead"}::${storedMeta?.lastSyncedAt || ""}::${storedMeta?.lastEditedAt || ""}`;
+  const localModifiedFiles = useGitHistory ? await listWorkingTreeModifiedFiles(repoDir).catch(() => []) : [];
+  const localEditSig = localModifiedFiles.map((f) => `${f.status}:${f.path}`).join("|");
+  const cacheVersionKey = `${headCommitHash || "nohead"}::${storedMeta?.lastSyncedAt || ""}::${storedMeta?.lastEditedAt || ""}::${localEditSig}`;
   const cacheKey = buildContextCacheKey({
     mode: "full",
     repoId,
@@ -2153,6 +2156,9 @@ async function buildRepoContext(repoId, opts = {}) {
   for (const tf of opts.targetFiles || []) {
     const clean = tf.replace(/\\/g, "/").replace(/^\/+/, "").trim();
     if (clean) tryAdd(clean);
+  }
+  for (const lf of localModifiedFiles) {
+    if (lf.status !== "deleted") tryAdd(lf.path);
   }
   const query = String(opts.queryText || "").toLowerCase();
   if (query) {
@@ -2290,6 +2296,8 @@ ${chunkResult.content}${diskTruncatedNote}`
     `Coverage: ${files.length} files discovered${tree.length >= budget.treeFetchLimit ? " (tree capped)" : ""} | ${referencedFiles.length} readable source files loaded (${totalChars.toLocaleString("en-US")} chars, ~${estimateTokensFromChars(totalChars).toLocaleString("en-US")} code tokens)${omittedFiles.length > 0 ? ` | ${omittedFiles.length} readable files NOT loaded in body` : " | 100% of readable source files loaded"}`,
     smartChunkedFiles.length > 0 ? `Smart-chunked large files (${smartChunkedFiles.length}): ${smartChunkedFiles.slice(0, 20).join(", ")} (head + relevant middle + tail + symbol outline preserved)` : truncatedFiles.length > 0 ? `Truncated large files (${truncatedFiles.length}): ${truncatedFiles.slice(0, 20).join(", ")}` : "Truncation: NONE \u2014 every loaded file is 100% verbatim.",
     omittedFiles.length > 0 ? `Omitted readable files (tree-only): ${omittedFiles.slice(0, 25).join(", ")}` : "",
+    localModifiedFiles.length > 0 ? `Latest local working-tree edits on disk (PRIORITIZE these over old commit history):
+${localModifiedFiles.map((f) => `- [${f.status}] ${f.path}`).join("\n")}` : "",
     `Recent commits:
 ${commitsRaw || "N/A"}`,
     recentChangedRaw ? `Recently modified files in latest commits:
@@ -2429,7 +2437,9 @@ async function buildCompactRepoContext(repoId, opts = {}) {
   const maxCharsPerSnippet = opts.maxCharsPerSnippet ?? 3200;
   const maxTotalChars = opts.maxTotalChars ?? 28e3;
   const headCommitHash = storedMeta?.headSha?.slice(0, 7) || storedMeta?.commits?.[0]?.hash;
-  const cacheVersionKey = `${headCommitHash || "nohead"}::${storedMeta?.lastSyncedAt || ""}::${storedMeta?.lastEditedAt || ""}`;
+  const localModifiedFiles = await listWorkingTreeModifiedFiles(repoDir).catch(() => []);
+  const localEditSig = localModifiedFiles.map((f) => `${f.status}:${f.path}`).join("|");
+  const cacheVersionKey = `${headCommitHash || "nohead"}::${storedMeta?.lastSyncedAt || ""}::${storedMeta?.lastEditedAt || ""}::${localEditSig}`;
   const cacheKey = buildContextCacheKey({
     mode: "compact",
     repoId,
@@ -2451,6 +2461,9 @@ async function buildCompactRepoContext(repoId, opts = {}) {
     if (picked.length >= maxSnippets || picked.includes(rel)) return;
     if (files.includes(rel) && isUsefulSourceFile(rel)) picked.push(rel);
   };
+  for (const lf of localModifiedFiles) {
+    if (lf.status !== "deleted") tryPick(lf.path);
+  }
   for (const core of [
     "package.json",
     "README.md",
@@ -2503,7 +2516,8 @@ ${chunkResult.content}`);
   }
   const identityLabel = storedMeta?.owner && storedMeta?.repo ? `${storedMeta.owner}/${storedMeta.repo}` : repoId;
   const text = [
-    `\u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u0641\u0639\u0627\u0644 (\u062E\u0644\u0627\u0635\u0647 \u0628\u0647\u06CC\u0646\u0647\u200C\u0634\u062F\u0647 \u062A\u0648\u06A9\u0646): ${identityLabel} (${files.length} \u0641\u0627\u06CC\u0644)`,
+    `\u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u0641\u0639\u0627\u0644 (\u062E\u0648\u0627\u0646\u062F\u0647\u200C\u0634\u062F\u0647 \u0645\u0633\u062A\u0642\u06CC\u0645 \u0627\u0632 \u0622\u062E\u0631\u06CC\u0646 \u062A\u063A\u06CC\u06CC\u0631\u0627\u062A \u06A9\u062F \u0645\u062D\u0644\u06CC): ${identityLabel} (${files.length} \u0641\u0627\u06CC\u0644)`,
+    localModifiedFiles.length > 0 ? `\u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0648\u06CC\u0631\u0627\u06CC\u0634\u200C\u0634\u062F\u0647 \u0645\u062D\u0644\u06CC (\u0622\u062E\u0631\u06CC\u0646 \u062A\u063A\u06CC\u06CC\u0631\u0627\u062A \u0631\u0648\u06CC \u062F\u06CC\u0633\u06A9): ${localModifiedFiles.map((f) => `[${f.status}] ${f.path}`).join(", ")}` : "",
     commits ? `\u0622\u062E\u0631\u06CC\u0646 \u06A9\u0627\u0645\u06CC\u062A\u200C\u0647\u0627: ${commits}` : "",
     `\u062F\u0631\u062E\u062A \u0641\u0627\u06CC\u0644\u200C\u0647\u0627 (\u0633\u0627\u062E\u062A\u0627\u0631 \u06A9\u0627\u0645\u0644):
 ${files.slice(0, 600).join("\n")}`,
@@ -6915,6 +6929,10 @@ async function POST9(req) {
     const repoId = typeof body?.repoId === "string" ? body.repoId : void 0;
     const mode = body?.mode === "update" ? "update" : "create";
     const currentRoadmap = body?.currentRoadmap || null;
+    const review = body?.review || null;
+    const monetization = body?.monetization || review?.monetization || null;
+    const backendAnalysis = body?.backendAnalysis || review?.backendAnalysis || null;
+    const designReviews = body?.designReviews || null;
     if (!mainGoal.trim() && !ideas.trim() && goals.length === 0 && ideaItems.length === 0 && !repoId) {
       return NextResponse.json({ error: "\u0644\u0637\u0641\u0627\u064B \u062D\u062F\u0627\u0642\u0644 \u0647\u062F\u0641 \u0627\u0635\u0644\u06CC \u0633\u0627\u06CC\u062A\u060C \u06CC\u06A9 \u0627\u06CC\u062F\u0647 \u06CC\u0627 \u06CC\u06A9 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u06A9\u0644\u0648\u0646\u200C\u0634\u062F\u0647 \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F." }, { status: 400 });
     }
@@ -7023,17 +7041,29 @@ ${isFromScratch ? "\n\u062D\u0627\u0644\u062A \u0633\u0627\u062E\u062A \u0627\u0
 8. \u0627\u06AF\u0631 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u06A9\u0644\u0648\u0646 \u0634\u062F\u0647\u060C \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \`targetFiles\` \u0631\u0627 \u0641\u0642\u0637 \u0627\u0632 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC \u062F\u0631\u062E\u062A \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646 (\u06CC\u0627 \u0635\u0631\u06CC\u062D \u0628\u0631\u0627\u06CC \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u062C\u062F\u06CC\u062F \u0645\u0633\u06CC\u0631 \u0627\u0633\u062A\u0627\u0646\u062F\u0627\u0631\u062F \u0628\u062F\u0647).
 9. \u0628\u0631\u0627\u06CC \u0647\u0631 \u0645\u0631\u062D\u0644\u0647 \u062D\u062A\u0645\u0627\u064B \`commitMessage\` \u06A9\u0648\u062A\u0627\u0647\u060C \u0648\u0627\u0636\u062D \u0648 \u0627\u0633\u062A\u0627\u0646\u062F\u0627\u0631\u062F \u0627\u0646\u06AF\u0644\u06CC\u0633\u06CC (Conventional Commits) \u0628\u0646\u0648\u06CC\u0633.
 10. \u0628\u06CC\u0646 \u06F3 \u062A\u0627 \u06F6 \u0641\u0627\u0632 \u0628\u0633\u0627\u0632 \u0648 \u0647\u0631 \u0641\u0627\u0632 \u06F2 \u062A\u0627 \u06F4 \u0645\u0631\u062D\u0644\u0647 \u0628\u0627\u06A9\u06CC\u0641\u06CC\u062A \u0648 \u0648\u0627\u0642\u0639\u06CC \u062F\u0627\u0634\u062A\u0647 \u0628\u0627\u0634\u062F.`;
+    const fullReviewCtx = review ? formatFullReviewContext(review).slice(0, 6e3) : "";
+    const monetizationCtx = monetization ? formatMonetizationContext(monetization).slice(0, 3500) : "";
+    const backendCtx = backendAnalysis ? formatBackendAnalysisContext(backendAnalysis).slice(0, 3500) : "";
+    const designCtx = designReviews ? formatDesignReviewsContext(designReviews).slice(0, 3e3) : "";
     const userPrompt = [
-      `\u062D\u0627\u0644\u062A \u062F\u0631\u062E\u0648\u0627\u0633\u062A: ${mode === "update" ? "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u0641\u0639\u0644\u06CC \u0628\u0631 \u0627\u0633\u0627\u0633 \u0647\u062F\u0641 \u0627\u0635\u0644\u06CC \u0648 \u0627\u06CC\u062F\u0647\u200C\u0647\u0627\u06CC \u062C\u062F\u06CC\u062F (\u0628\u0627 \u062D\u0641\u0638 \u0645\u0631\u0627\u062D\u0644 \u0627\u0646\u062C\u0627\u0645\u200C\u0634\u062F\u0647)" : isFromScratch ? "\u0633\u0627\u062E\u062A \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u06A9\u0627\u0645\u0644 \u0648\u0628\u200C\u0633\u0627\u06CC\u062A \u0627\u0632 \u0635\u0641\u0631 \u0628\u0631 \u0627\u0633\u0627\u0633 \u0647\u062F\u0641 \u0627\u0635\u0644\u06CC \u0648 \u0627\u06CC\u062F\u0647\u200C\u0647\u0627" : "\u0633\u0627\u062E\u062A \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u06A9\u0627\u0645\u0644 \u0648 \u062D\u0631\u0641\u0647\u200C\u0627\u06CC \u062C\u062F\u06CC\u062F"}`,
+      `\u062D\u0627\u0644\u062A \u062F\u0631\u062E\u0648\u0627\u0633\u062A: ${mode === "update" ? "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u0641\u0639\u0644\u06CC \u0628\u0631 \u0627\u0633\u0627\u0633 \u0622\u062E\u0631\u06CC\u0646 \u062A\u063A\u06CC\u06CC\u0631\u0627\u062A \u06A9\u062F\u060C \u0647\u062F\u0641 \u0627\u0635\u0644\u06CC\u060C \u0627\u06CC\u062F\u0647\u200C\u0647\u0627\u060C \u0646\u0642\u062F\u0647\u0627 \u0648 \u0648\u0636\u0639\u06CC\u062A \u06A9\u0644 \u0628\u062E\u0634\u200C\u0647\u0627\u06CC \u067E\u0631\u0648\u0698\u0647 (\u0628\u0627 \u062D\u0641\u0638 \u0645\u0631\u0627\u062D\u0644 \u0627\u0646\u062C\u0627\u0645\u200C\u0634\u062F\u0647)" : isFromScratch ? "\u0633\u0627\u062E\u062A \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u06A9\u0627\u0645\u0644 \u0648\u0628\u200C\u0633\u0627\u06CC\u062A \u0627\u0632 \u0635\u0641\u0631 \u0628\u0631 \u0627\u0633\u0627\u0633 \u0647\u062F\u0641 \u0627\u0635\u0644\u06CC \u0648 \u0627\u06CC\u062F\u0647\u200C\u0647\u0627" : "\u0633\u0627\u062E\u062A \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u06A9\u0627\u0645\u0644 \u0648 \u062D\u0631\u0641\u0647\u200C\u0627\u06CC \u062C\u062F\u06CC\u062F"}`,
       mainGoal.trim() ? `\u0647\u062F\u0641 \u0627\u0635\u0644\u06CC \u0648\u0628\u200C\u0633\u0627\u06CC\u062A:
 ${mainGoal.trim()}` : "",
       `\u0627\u0647\u062F\u0627\u0641 \u06A9\u0644\u06CC\u062F\u06CC:
 ${goalsContext}`,
       `\u0627\u06CC\u062F\u0647\u200C\u0647\u0627 \u0648 \u0627\u0633\u062A\u0631\u0627\u062A\u0698\u06CC \u06A9\u0627\u0631\u0628\u0631:
 ${combinedIdeasText || "(\u0647\u0646\u0648\u0632 \u0627\u06CC\u062F\u0647\u200C\u0627\u06CC \u0646\u0648\u0634\u062A\u0647 \u0646\u0634\u062F\u0647\u061B \u0628\u0631 \u0627\u0633\u0627\u0633 \u0627\u0647\u062F\u0627\u0641 \u06CC\u0627 \u062E\u0648\u062F \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u06CC\u06A9 \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u062D\u0631\u0641\u0647\u200C\u0627\u06CC \u0628\u0633\u0627\u0632)"}`,
+      fullReviewCtx ? `\u0648\u0636\u0639\u06CC\u062A \u0646\u0642\u062F\u060C \u0628\u0631\u0631\u0633\u06CC \u0648 \u0627\u06CC\u0631\u0627\u062F\u0627\u062A \u0641\u0639\u0644\u06CC \u067E\u0631\u0648\u0698\u0647:
+${fullReviewCtx}` : "",
+      monetizationCtx ? `\u0648\u0636\u0639\u06CC\u062A \u062A\u062D\u0644\u06CC\u0644 \u062F\u0631\u0622\u0645\u062F\u0632\u0627\u06CC\u06CC:
+${monetizationCtx}` : "",
+      backendCtx ? `\u0648\u0636\u0639\u06CC\u062A \u0627\u062A\u0635\u0627\u0644\u0627\u062A \u0628\u06A9\u200C\u0627\u0646\u062F \u0648 API:
+${backendCtx}` : "",
+      designCtx ? `\u0646\u0642\u062F\u0647\u0627\u06CC \u0628\u062E\u0634 \u0637\u0631\u0627\u062D\u06CC \u0648 \u0627\u0633\u062A\u0627\u06CC\u0644:
+${designCtx}` : "",
       currentRoadmap && mode === "update" ? `\u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u0641\u0639\u0644\u06CC (\u0645\u0631\u0627\u062D\u0644 done: true \u062D\u0641\u0638 \u0634\u0648\u0646\u062F):
 ${JSON.stringify(currentRoadmap).slice(0, 14e3)}` : "",
-      isFromScratch ? "\u0648\u0636\u0639\u06CC\u062A \u06A9\u062F: \u0647\u0646\u0648\u0632 \u0647\u06CC\u0686 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u06AF\u06CC\u062A\u200C\u0647\u0627\u0628\u06CC \u0648\u062C\u0648\u062F \u0646\u062F\u0627\u0631\u062F \u2014 \u067E\u0631\u0648\u0698\u0647 \u0627\u0632 \u0635\u0641\u0631 \u0633\u0627\u062E\u062A\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F." : `\u0627\u0637\u0644\u0627\u0639\u0627\u062A \u0648\u0627\u0642\u0639\u06CC \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC:
+      isFromScratch ? "\u0648\u0636\u0639\u06CC\u062A \u06A9\u062F: \u0647\u0646\u0648\u0632 \u0647\u06CC\u0686 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u06AF\u06CC\u062A\u200C\u0647\u0627\u0628\u06CC \u0648\u062C\u0648\u062F \u0646\u062F\u0627\u0631\u062F \u2014 \u067E\u0631\u0648\u0698\u0647 \u0627\u0632 \u0635\u0641\u0631 \u0633\u0627\u062E\u062A\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F." : `\u0622\u062E\u0631\u06CC\u0646 \u06A9\u062F \u0648 \u062A\u063A\u06CC\u06CC\u0631\u0627\u062A \u0645\u062D\u0644\u06CC \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u0631\u0648\u06CC \u062F\u06CC\u0633\u06A9:
 ${repoCtx.text}`
     ].filter(Boolean).join("\n\n==================\n\n");
     const raw = await runAIText({
@@ -8694,7 +8724,7 @@ async function getRepoWorkingTreeChanges(repoId, opts) {
       filePath = filePath.split(" -> ").pop()?.trim() || filePath;
     }
     const normalized = filePath.replace(/\\/g, "/").replace(/^\/+/, "");
-    if (!normalized || normalized === ".masirsaz-meta.json" || normalized.startsWith(".git/")) {
+    if (!normalized || normalized === ".masirsaz-meta.json" || normalized.endsWith("/.masirsaz-meta.json") || normalized.startsWith(".git/")) {
       continue;
     }
     let status = "modified";
@@ -9094,16 +9124,20 @@ async function POST19(req) {
     const projectName = String(body?.projectName || "\u067E\u0631\u0648\u0698\u0647").slice(0, 120);
     const mainGoal = String(body?.mainGoal || "").slice(0, 4e3);
     const ideas = String(body?.ideas || "").slice(0, 1e4);
+    const goals = Array.isArray(body?.goals) ? body.goals.slice(0, 40) : [];
     const ideaItems = Array.isArray(body?.ideaItems) ? body.ideaItems.slice(0, 100) : [];
     const roadmap = body?.roadmap || null;
     const monetization = body?.monetization || null;
+    const backendAnalysis = body?.backendAnalysis || null;
     const designReviews = body?.designReviews || null;
     const lastSyncReport = body?.lastSyncReport || null;
     const repoId = typeof body?.repoId === "string" && body.repoId.trim() ? body.repoId.trim() : void 0;
     const existingIssues = Array.isArray(body?.existingIssues) ? body.existingIssues.slice(0, 50) : [];
+    const fullGoals = formatFullGoalsContext(goals);
     const fullIdeas = formatFullIdeasContext(ideaItems);
     const fullRoadmap = formatFullRoadmapContext(roadmap);
     const fullMonetization = formatMonetizationContext(monetization);
+    const fullBackendAnalysis = backendAnalysis ? formatBackendAnalysisContext(backendAnalysis) : "";
     const fullDesignReviews = formatDesignReviewsContext(designReviews);
     const syncSummary = formatSyncReportContext(lastSyncReport);
     let hasCodeContext = false;
@@ -9222,6 +9256,8 @@ ${localChanges.modifiedFiles.map((f) => `- [${f.status}] ${f.path}`).join("\n")}
       hasCodeContext ? `\u062D\u0627\u0644\u062A \u0646\u0642\u062F: \u0646\u0642\u062F \u062A\u0631\u06A9\u06CC\u0628\u06CC (\u06A9\u062F + \u0647\u062F\u0641 + \u0627\u06CC\u062F\u0647\u200C\u0647\u0627 + \u0646\u0642\u0634\u0647 \u0631\u0627\u0647) \u2014 \u0647\u0648\u06CC\u062A: ${identityLabel}` : "\u062D\u0627\u0644\u062A \u0646\u0642\u062F: \u0646\u0642\u062F \u0637\u0631\u062D \u0627\u0632 \u0635\u0641\u0631 (\u0647\u062F\u0641 + \u0627\u06CC\u062F\u0647\u200C\u0647\u0627 + \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u2014 \u0628\u062F\u0648\u0646 \u0646\u06CC\u0627\u0632 \u0628\u0647 \u06AF\u06CC\u062A\u200C\u0647\u0627\u0628)",
       mainGoal.trim() ? `\u0647\u062F\u0641 \u0627\u0635\u0644\u06CC \u067E\u0631\u0648\u0698\u0647:
 ${mainGoal}` : "\u0647\u062F\u0641 \u0627\u0635\u0644\u06CC \u0647\u0646\u0648\u0632 \u0648\u0627\u0631\u062F \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.",
+      `\u0627\u0647\u062F\u0627\u0641 \u06A9\u0644\u06CC\u062F\u06CC \u067E\u0631\u0648\u0698\u0647:
+${fullGoals}`,
       localEditsSummary,
       codeAuditReport,
       ideas.trim() ? `\u06CC\u0627\u062F\u062F\u0627\u0634\u062A \u0648 \u0627\u0633\u062A\u0631\u0627\u062A\u0698\u06CC \u06A9\u0644\u06CC \u06A9\u0627\u0631\u0628\u0631:
@@ -9232,6 +9268,8 @@ ${fullIdeas}`,
 ${fullRoadmap}`,
       `\u0648\u0636\u0639\u06CC\u062A \u062A\u062D\u0644\u06CC\u0644 \u062F\u0631\u0622\u0645\u062F\u0632\u0627\u06CC\u06CC \u0648 \u067E\u0648\u0644\u200C\u0633\u0627\u0632\u06CC:
 ${fullMonetization}`,
+      fullBackendAnalysis ? `\u0648\u0636\u0639\u06CC\u062A \u0627\u062A\u0635\u0627\u0644\u0627\u062A \u0628\u06A9\u200C\u0627\u0646\u062F \u0648 API:
+${fullBackendAnalysis}` : "",
       `\u0646\u0642\u062F\u0647\u0627 \u0648 \u067E\u06CC\u0634\u200C\u0646\u0648\u06CC\u0633\u200C\u0647\u0627\u06CC \u0628\u062E\u0634 \u0637\u0631\u0627\u062D\u06CC \u0648 \u0627\u0633\u062A\u0627\u06CC\u0644:
 ${fullDesignReviews}`,
       syncSummary,

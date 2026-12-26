@@ -252,7 +252,12 @@ export async function getRepoWorkingTreeChanges(
       filePath = filePath.split(' -> ').pop()?.trim() || filePath;
     }
     const normalized = filePath.replace(/\\/g, '/').replace(/^\/+/, '');
-    if (!normalized || normalized === '.masirsaz-meta.json' || normalized.startsWith('.git/')) {
+    if (
+      !normalized ||
+      normalized === '.masirsaz-meta.json' ||
+      normalized.endsWith('/.masirsaz-meta.json') ||
+      normalized.startsWith('.git/')
+    ) {
       continue;
     }
     let status: CommitFileChangeStatus = 'modified';

@@ -612,8 +612,9 @@ export function MasirSazApp() {
     if (reviewInFlightSetRef.current.has(inFlightKey)) return;
 
     const latestCommit = targetProject.repoMeta?.commits?.[0]?.hash || '';
+    const lastEditedAt = targetProject.repoMeta?.lastEditedAt || '';
     if (repoId) {
-      autoReviewAttemptSetRef.current.add(`${targetProject.id}:${repoId}:${latestCommit}`);
+      autoReviewAttemptSetRef.current.add(`${targetProject.id}:${repoId}:${latestCommit}:${lastEditedAt}`);
     }
     reviewInFlightSetRef.current.add(inFlightKey);
     setReviewLoadingIds((prev) => ({ ...prev, [targetProject.id]: true }));
@@ -630,10 +631,12 @@ export function MasirSazApp() {
         settings: aiSettingsRef.current,
         projectName: targetProject.name,
         mainGoal: targetProject.mainGoal || '',
+        goals: targetProject.goals || [],
         ideas: targetProject.ideas,
         ideaItems: targetProject.ideaItems || [],
         roadmap: targetProject.roadmap,
         monetization: targetProject.review?.monetization || null,
+        backendAnalysis: targetProject.review?.backendAnalysis || null,
         designReviews: targetProject.designReviews || {},
         lastSyncReport: targetProject.lastSyncReport || null,
         repoId,
@@ -675,7 +678,7 @@ export function MasirSazApp() {
       const resolvedCommitHash = res.headCommitHash || latestCommit || undefined;
       if (repoId) {
         autoReviewAttemptSetRef.current.add(
-          `${targetProject.id}:${repoId}:${resolvedCommitHash || latestCommit}`
+          `${targetProject.id}:${repoId}:${resolvedCommitHash || latestCommit}:${lastEditedAt}`
         );
       }
       handleReviewCompleted(
@@ -866,6 +869,8 @@ export function MasirSazApp() {
         repoId: targetProject.repoId,
         mode,
         currentRoadmap: mode === 'update' ? targetProject.roadmap : undefined,
+        review: targetProject.review || null,
+        designReviews: targetProject.designReviews || {},
       });
       const nextRoadmap: ProjectRoadmap = {
         summary: res.roadmap.summary || targetProject.roadmap.summary,
@@ -1579,7 +1584,7 @@ export function MasirSazApp() {
       );
       void runProjectReview(updatedSnapshot, { silent: true });
     } else if (needsFreshReview) {
-      showToast('در حال همگام‌سازی نقد و بررسی با آخرین کلون...');
+      showToast('در حال همگام‌سازی نقد و بررسی با آخرین تغییرات کد...');
       void runProjectReview(updatedSnapshot, { silent: true });
     }
   };
@@ -1590,30 +1595,37 @@ export function MasirSazApp() {
     const repoId = activeProject.repoId;
     if (!repoId) return;
     const latestCommit = activeProject.repoMeta?.commits?.[0]?.hash || '';
+    const lastEditedAt = activeProject.repoMeta?.lastEditedAt || '';
     const reviewedRepo = activeProject.review?.lastReviewedRepoId;
+    const reviewedAt = activeProject.review?.critique?.reviewedAt || '';
     const reviewedCommit =
       activeProject.review?.lastReviewedCommit ||
       activeProject.review?.critique?.commitHash ||
       '';
+    const hasNewLocalEdits = Boolean(lastEditedAt && reviewedAt && lastEditedAt > reviewedAt);
 
     const isStale =
       !activeProject.review?.critique ||
       (reviewedRepo && reviewedRepo !== repoId) ||
-      (latestCommit && reviewedCommit !== latestCommit);
+      (latestCommit && reviewedCommit !== latestCommit) ||
+      hasNewLocalEdits;
 
     if (!isStale) return;
-    const attemptKey = `${activeProject.id}:${repoId}:${latestCommit}`;
+    const attemptKey = `${activeProject.id}:${repoId}:${latestCommit}:${lastEditedAt}`;
     if (autoReviewAttemptSetRef.current.has(attemptKey)) return;
     if (reviewInFlightSetRef.current.has(`${activeProject.id}:${repoId}`)) return;
 
+    autoReviewAttemptSetRef.current.add(attemptKey);
     void runProjectReview(activeProject, { silent: true });
   }, [
     activeTab,
     activeProject.id,
     activeProject.repoId,
     activeProject.repoMeta?.commits?.[0]?.hash,
+    activeProject.repoMeta?.lastEditedAt,
     activeProject.review?.lastReviewedRepoId,
     activeProject.review?.lastReviewedCommit,
+    activeProject.review?.critique?.reviewedAt,
   ]);
 
   const handleQuickPull = async (confirmOverwriteLocalChanges = false) => {
@@ -1922,8 +1934,25 @@ export function MasirSazApp() {
     [projects, repoSyncStatuses]
   );
 
+  const prevLocalFilesSigRef = useRef<Map<string, string>>(new Map());
   const handleLocalFilesChanged = useCallback(
     (repoId: string, modifiedCount: number, modifiedFiles: CommitChangedFile[]) => {
+      const nextSig = modifiedFiles.map((f) => `${f.status}:${f.path}`).sort().join('|');
+      const hadPrev = prevLocalFilesSigRef.current.has(repoId);
+      const prevSig = prevLocalFilesSigRef.current.get(repoId) || '';
+      prevLocalFilesSigRef.current.set(repoId, nextSig);
+
+      if (hadPrev && prevSig !== nextSig) {
+        const editedNow = new Date().toISOString();
+        setProjects((prev) =>
+          prev.map((p) =>
+            p.repoId === repoId && p.repoMeta
+              ? { ...p, repoMeta: { ...p.repoMeta, lastEditedAt: editedNow } }
+              : p
+          )
+        );
+      }
+
       setRepoSyncStatuses((prev) => {
         const curr = prev[repoId];
         const prevCount = curr?.status?.localModifiedCount ?? 0;
@@ -1975,7 +2004,7 @@ export function MasirSazApp() {
         };
       });
     },
-    []
+    [setProjects]
   );
   const activeProjectSyncInfo = activeProject.repoId
     ? repoSyncStatuses[activeProject.repoId]
@@ -2546,7 +2575,9 @@ export function MasirSazApp() {
         onConfirmOverwrite={() => {
           const risk = pendingPullRisk;
           if (!risk || confirmingPullRisk) return;
+          setPendingPullRisk(null);
           setConfirmingPullRisk(true);
+          showToast('در حال دریافت آخرین تغییرات از گیت‌هاب (Pull)...');
           const task =
             risk.source === 'quick'
               ? handleQuickPull(true)
@@ -2556,7 +2587,6 @@ export function MasirSazApp() {
                 });
           void task.finally(() => {
             setConfirmingPullRisk(false);
-            setPendingPullRisk(null);
           });
         }}
       />
