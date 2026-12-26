@@ -1,11 +1,11 @@
 import 'dotenv/config';
 import express from 'express';
 import { registerAllRoutes } from '@/lib/server/routes';
+import { registerFrontendServing } from '@/lib/server/services/frontendServing';
 import {
   registerApiNotFoundHandler,
   registerCoreMiddlewares,
   registerErrorHandler,
-  registerFrontendServing,
 } from '@/lib/server/services/middleware';
 
 async function startServer(): Promise<void> {

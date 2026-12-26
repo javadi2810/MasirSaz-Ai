@@ -99,6 +99,8 @@ export function adaptRoute<T extends Record<string, string> = Record<string, str
           body = new Uint8Array(req.body);
         } else if (typeof req.body === 'string' && req.body.length > 0) {
           body = req.body;
+        } else if (req.body && typeof req.body === 'object' && Object.keys(req.body).length > 0) {
+          body = JSON.stringify(req.body);
         }
       }
 
