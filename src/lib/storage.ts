@@ -303,20 +303,13 @@ export function saveTheme(theme: 'dark' | 'light'): void {
 }
 
 export function loadAutoPullEnabled(): boolean {
-  try {
-    if (typeof localStorage === 'undefined') return false;
-    const saved = localStorage.getItem(AUTO_PULL_KEY);
-    return saved === 'true';
-  } catch (err) {
-    console.warn('[storage] loadAutoPullEnabled failed:', err);
-    return false;
-  }
+  return false;
 }
 
-export function saveAutoPullEnabled(enabled: boolean): void {
+export function saveAutoPullEnabled(_enabled: boolean): void {
   try {
     if (typeof localStorage === 'undefined') return;
-    localStorage.setItem(AUTO_PULL_KEY, enabled ? 'true' : 'false');
+    localStorage.setItem(AUTO_PULL_KEY, 'false');
   } catch (err) {
     console.warn('[storage] saveAutoPullEnabled failed:', err);
   }
@@ -383,7 +376,7 @@ export async function migrateLegacyLocalStorageToIDB(): Promise<void> {
 
       const legacyAutoPull = localStorage.getItem(AUTO_PULL_KEY);
       if (legacyAutoPull !== null && (await idbGetMeta<boolean>(META_AUTO_PULL)) === undefined) {
-        await idbSetMeta(META_AUTO_PULL, legacyAutoPull !== 'false');
+        await idbSetMeta(META_AUTO_PULL, false);
       }
 
       const legacyEditorWidth = localStorage.getItem(EDITOR_WIDTH_KEY);
@@ -494,20 +487,13 @@ export async function saveThemeAsync(theme: 'dark' | 'light'): Promise<void> {
 }
 
 export async function loadAutoPullEnabledAsync(): Promise<boolean> {
-  try {
-    await migrateLegacyLocalStorageToIDB();
-    const saved = await idbGetMeta<boolean>(META_AUTO_PULL);
-    if (typeof saved === 'boolean') return saved;
-  } catch (err) {
-    console.warn('[storage] loadAutoPullEnabledAsync failed:', err);
-  }
-  return loadAutoPullEnabled();
+  return false;
 }
 
-export async function saveAutoPullEnabledAsync(enabled: boolean): Promise<void> {
-  const ok = await idbSetMeta(META_AUTO_PULL, enabled);
+export async function saveAutoPullEnabledAsync(_enabled: boolean): Promise<void> {
+  const ok = await idbSetMeta(META_AUTO_PULL, false);
   if (!ok) {
-    saveAutoPullEnabled(enabled);
+    saveAutoPullEnabled(false);
   }
 }
 

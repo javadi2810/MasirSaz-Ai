@@ -229,7 +229,7 @@ export function ReviewChatSection({
                 )}
 
                 {!isUser && suggested && (
-                  <div className="rounded-xl border border-amber-500/30 bg-emerald-50/70 dark:bg-[#00d294]/[0.08] p-3 space-y-2">
+                  <div className="rounded-xl border border-emerald-500/30 dark:border-[#00d294]/30 bg-emerald-50/70 dark:bg-[#00d294]/[0.08] p-3 space-y-2">
                     <div className="flex items-start justify-between gap-3">
                       <div className="space-y-0.5 min-w-0">
                         <div className="text-[11px] font-medium text-emerald-700 dark:text-[#00d294]">
@@ -268,7 +268,7 @@ export function ReviewChatSection({
         {loading && (
           <div className="flex justify-start">
             <div className="inline-flex items-center gap-2 rounded-2xl rounded-bl-sm bg-slate-50 dark:bg-[#09090b]/80 border border-slate-200 dark:border-white/[0.08] px-4 py-2.5 text-xs text-slate-600 dark:text-slate-400">
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-500" />
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600 dark:text-[#00d294]" />
               <span>در حال بررسی آخرین کد پروژه و تحلیل پاسخ...</span>
             </div>
           </div>

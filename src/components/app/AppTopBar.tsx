@@ -104,20 +104,14 @@ export const AppTopBar = memo(function AppTopBar({
                     : 'ریپازیتوری فعال که هوش مصنوعی و همه ابزارها روی آن تنظیم هستند'
                 }
                 className={`hidden md:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[11px] font-mono whitespace-nowrap shrink-0 ${
-                  isOutOfSync
-                    ? 'border-amber-500/45 bg-amber-500/10 text-amber-700 dark:text-amber-300'
-                    : isVerifiedSynced
+                  isVerifiedSynced
                     ? 'border-[#10b981]/30 bg-[#10b981]/10 text-emerald-700 dark:text-[#10b981]'
                     : 'border-zinc-200 dark:border-white/[0.08] bg-zinc-100 dark:bg-[#18181b] text-zinc-600 dark:text-[#a1a1aa]'
                 }`}
               >
                 <span
                   className={`w-1.5 h-1.5 rounded-full ${
-                    isOutOfSync
-                      ? 'bg-amber-400 animate-pulse'
-                      : isVerifiedSynced
-                      ? 'bg-[#10b981]'
-                      : 'bg-zinc-500'
+                    isVerifiedSynced ? 'bg-[#10b981]' : 'bg-zinc-500'
                   }`}
                 />
                 <span>
@@ -168,11 +162,7 @@ export const AppTopBar = memo(function AppTopBar({
             type="button"
             onClick={onQuickPull}
             disabled={quickPulling}
-            className={`inline-flex items-center gap-1.5 px-3.5 sm:px-5 py-2 rounded-xl hover:opacity-90 text-xs font-semibold transition-opacity cursor-pointer whitespace-nowrap shrink-0 ${
-              isOutOfSync
-                ? 'bg-amber-500 text-zinc-950'
-                : 'bg-emerald-600 dark:bg-[#00d294] text-white dark:text-[#09090b]'
-            }`}
+            className="inline-flex items-center gap-1.5 px-3.5 sm:px-5 py-2 rounded-xl hover:opacity-90 text-xs font-semibold transition-opacity cursor-pointer whitespace-nowrap shrink-0 bg-emerald-600 dark:bg-[#00d294] text-white dark:text-[#09090b]"
           >
             {quickPulling ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />

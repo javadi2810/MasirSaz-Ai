@@ -51,9 +51,7 @@ export const ActiveRepoBar = memo(function ActiveRepoBar({
         <div className="flex items-center gap-2 min-w-0">
           <span
             className={`w-2 h-2 rounded-full shrink-0 ${
-              activeOutOfSync
-                ? 'bg-amber-400 animate-pulse'
-                : activeVerifiedSynced
+              activeVerifiedSynced
                 ? 'bg-emerald-500 dark:bg-[#00d294]'
                 : 'bg-zinc-400 dark:bg-zinc-500'
             }`}
@@ -104,22 +102,16 @@ export const ActiveRepoBar = memo(function ActiveRepoBar({
                 }}
                 className={`snap-start inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   isCurrent
-                    ? isOutOfSync
-                      ? 'bg-amber-500/10 border-amber-500/45 text-amber-800 dark:text-amber-300'
-                      : 'bg-emerald-50 dark:bg-[#00d294]/[0.12] border-emerald-500/40 dark:border-[#00d294]/40 text-emerald-800 dark:text-[#00d294]'
-                    : isOutOfSync
-                    ? 'bg-amber-500/[0.06] border-amber-500/30 text-amber-800 dark:text-amber-300'
+                    ? 'bg-emerald-50 dark:bg-[#00d294]/[0.12] border-emerald-500/40 dark:border-[#00d294]/40 text-emerald-800 dark:text-[#00d294]'
                     : 'bg-white dark:bg-[#18181b] border-zinc-200 dark:border-white/[0.08] text-zinc-600 dark:text-[#a1a1aa] hover:text-zinc-900 dark:hover:text-[#f4f4f5]'
                 }`}
               >
                 <span
                   className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                    isOutOfSync
-                      ? 'bg-amber-400 animate-pulse'
-                      : isVerifiedSynced
+                    isVerifiedSynced
                       ? 'bg-emerald-500 dark:bg-[#00d294]'
-                      : p.repoId
-                      ? 'bg-amber-400/60'
+                      : isOutOfSync
+                      ? 'bg-zinc-400 dark:bg-zinc-500'
                       : 'bg-zinc-300 dark:bg-zinc-600'
                   }`}
                 />

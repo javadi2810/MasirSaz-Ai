@@ -1,6 +1,6 @@
 // server.ts
 import "dotenv/config";
-import express2 from "express";
+import express3 from "express";
 
 // src/lib/server/nextServerShim.ts
 var NextRequest = class extends Request {
@@ -376,6 +376,7 @@ async function downloadRepoViaGitHubApi(owner, repo, targetDir, githubToken, con
         const firstLine = String(c.commit?.message || "").split("\n")[0]?.trim() || "";
         return {
           hash: String(c.sha || "").slice(0, 7),
+          fullHash: String(c.sha || "").trim() || void 0,
           date: shortDate,
           message: firstLine
         };
@@ -418,6 +419,25 @@ async function fetchGitHubRemoteHeadSha(owner, repo, branch, githubToken) {
   }
   const sha = (await res.text()).trim();
   return /^[0-9a-f]{7,40}$/i.test(sha) ? sha : null;
+}
+async function fetchCommitZipballViaGitHubApi(owner, repo, commitRef, githubToken) {
+  const hadToken = Boolean(githubToken && githubToken.trim());
+  const { res, tokenIgnored } = await fetchGitHubWithTokenFallback(
+    `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/zipball/${encodeURIComponent(commitRef)}`,
+    {
+      githubToken,
+      accept: "application/vnd.github+json",
+      timeoutMs: 45e3
+    }
+  );
+  if (!res.ok) {
+    throw formatGitHubApiError(res.status, hadToken && !tokenIgnored, "clone");
+  }
+  const buffer = Buffer.from(await res.arrayBuffer());
+  if (buffer.length > MAX_TOTAL_BYTES) {
+    throw new Error("\u062D\u062C\u0645 \u0622\u0631\u0634\u06CC\u0648 \u0627\u06CC\u0646 \u06A9\u0627\u0645\u06CC\u062A \u0628\u06CC\u0634 \u0627\u0632 \u0633\u0642\u0641 \u0645\u062C\u0627\u0632 (\u06F4\u06F5 \u0645\u06AF\u0627\u0628\u0627\u06CC\u062A) \u0627\u0633\u062A.");
+  }
+  return { buffer, tokenIgnored };
 }
 
 // src/lib/server/fileTypes.ts
@@ -919,7 +939,51 @@ async function cloneIntoDir(url, targetDir, githubToken) {
     throw err;
   }
 }
+var LocalChangesProtectedError = class extends Error {
+  constructor(repoId, modifiedFiles) {
+    super(
+      "\u0627\u06CC\u0646 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u062F\u0627\u0631\u0627\u06CC \u062A\u063A\u06CC\u06CC\u0631\u0627\u062A \u0648\u06CC\u0631\u0627\u06CC\u0634\u200C\u0634\u062F\u0647 \u0645\u062D\u0644\u06CC \u0627\u0633\u062A. \u0628\u0631\u0627\u06CC \u062C\u0644\u0648\u06AF\u06CC\u0631\u06CC \u0627\u0632 \u067E\u0627\u06A9\u200C\u0634\u062F\u0646 \u06A9\u062F\u0647\u0627\u06CC \u0634\u0645\u0627\u060C Pull \u06CC\u0627 \u0628\u0627\u0632\u0646\u0648\u06CC\u0633\u06CC \u062E\u0648\u062F\u06A9\u0627\u0631 \u0645\u062A\u0648\u0642\u0641 \u0634\u062F. \u0627\u0628\u062A\u062F\u0627 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u062A\u063A\u06CC\u06CC\u0631\u06CC\u0627\u0641\u062A\u0647 \u0631\u0627 \u062F\u0627\u0646\u0644\u0648\u062F \u06A9\u0646\u06CC\u062F."
+    );
+    this.code = "LOCAL_CHANGES_PRESENT";
+    this.name = "LocalChangesProtectedError";
+    this.repoId = repoId;
+    this.modifiedFiles = modifiedFiles;
+  }
+};
+async function listWorkingTreeModifiedFiles(repoDir) {
+  const hasGit = await hasGitDirectory(repoDir);
+  if (!hasGit) return [];
+  const raw = await runReadOnlyGit(
+    ["-c", "core.quotepath=false", "status", "--porcelain", "-uall"],
+    { cwd: repoDir, timeoutMs: 1e4 }
+  ).catch(() => "");
+  const files = [];
+  for (const line of raw.split("\n")) {
+    if (line.length < 4) continue;
+    const statusCode = line.slice(0, 2);
+    let filePath = line.slice(3).trim();
+    if (filePath.includes(" -> ")) {
+      filePath = filePath.split(" -> ").pop()?.trim() || filePath;
+    }
+    const normalized = filePath.replace(/\\/g, "/").replace(/^\/+/, "");
+    if (!normalized || normalized === ".masirsaz-meta.json" || normalized.startsWith(".git/")) {
+      continue;
+    }
+    let status = "modified";
+    if (statusCode.includes("?") || statusCode.includes("A")) status = "added";
+    else if (statusCode.includes("D")) status = "deleted";
+    else if (statusCode.includes("R")) status = "renamed";
+    files.push({ path: normalized, status });
+  }
+  return files;
+}
 async function pullOrResetReadOnlyClone(repoDir, githubToken, opts) {
+  if (!opts?.forceReset) {
+    const dirtyFiles = await listWorkingTreeModifiedFiles(repoDir);
+    if (dirtyFiles.length > 0) {
+      throw new LocalChangesProtectedError(opts?.repoId || path3.basename(repoDir), dirtyFiles);
+    }
+  }
   const forceSyncToRemote = async (token) => {
     const branch = await runReadOnlyGit(["rev-parse", "--abbrev-ref", "HEAD"], {
       cwd: repoDir,
@@ -956,6 +1020,10 @@ async function pullOrResetReadOnlyClone(repoDir, githubToken, opts) {
     } catch (err) {
       const raw = getRawGitErrorText(err);
       if (raw.includes("not possible to fast-forward") || raw.includes("divergent branches") || raw.includes("fatal: refusing to merge unrelated") || raw.includes("couldn't find remote ref")) {
+        const dirtyFiles = await listWorkingTreeModifiedFiles(repoDir);
+        if (dirtyFiles.length > 0) {
+          throw new LocalChangesProtectedError(opts?.repoId || path3.basename(repoDir), dirtyFiles);
+        }
         await forceSyncToRemote(token);
         return;
       }
@@ -1062,7 +1130,7 @@ async function syncViaGitHubArchiveAtomically(parsed, repoDir, githubToken, cont
     throw err;
   }
 }
-async function cloneOrPullRepo(rawUrl, githubToken) {
+async function cloneOrPullRepo(rawUrl, githubToken, opts) {
   const parsed = parseAndValidateGitHubUrl(rawUrl);
   await ensureWritableReposBaseDir();
   const repoDir = resolveSafeRepoDir(parsed.id);
@@ -1086,9 +1154,15 @@ async function cloneOrPullRepo(rawUrl, githubToken) {
     if (hasGitDir2) {
       action = "pulled";
       try {
-        const pullRes = await pullOrResetReadOnlyClone(repoDir, githubToken);
+        const pullRes = await pullOrResetReadOnlyClone(repoDir, githubToken, {
+          forceReset: opts?.forceReset,
+          repoId: parsed.id
+        });
         tokenIgnored = pullRes.tokenIgnored;
       } catch (pullErr) {
+        if (pullErr instanceof LocalChangesProtectedError) {
+          throw pullErr;
+        }
         if (isGitUnavailableError(pullErr)) {
           cachedHasGitBinary = false;
           const { summary: summary2, tokenIgnored: archIgnored } = await syncViaGitHubArchiveAtomically(
@@ -1100,6 +1174,12 @@ async function cloneOrPullRepo(rawUrl, githubToken) {
           return { summary: summary2, action: "pulled", ...archIgnored ? { tokenIgnored: true } : {} };
         }
         if (!isAuthOrNotFoundGitError(pullErr)) {
+          if (!opts?.forceReset) {
+            const dirtyFiles = await listWorkingTreeModifiedFiles(repoDir);
+            if (dirtyFiles.length > 0) {
+              throw new LocalChangesProtectedError(parsed.id, dirtyFiles);
+            }
+          }
           try {
             const recloneRes = await recloneAtomically(parsed.url, repoDir, githubToken);
             action = "cloned";
@@ -1165,10 +1245,14 @@ async function pullExistingRepoDetailed(repoId, githubToken, opts) {
     let tokenIgnored = false;
     try {
       const pullRes = await pullOrResetReadOnlyClone(repoDir, githubToken, {
-        forceReset: opts?.forceReset
+        forceReset: opts?.forceReset,
+        repoId: meta.id
       });
       tokenIgnored = pullRes.tokenIgnored;
     } catch (err) {
+      if (err instanceof LocalChangesProtectedError) {
+        throw err;
+      }
       if (isGitUnavailableError(err)) {
         cachedHasGitBinary = false;
         const { summary: summary2, tokenIgnored: archIgnored } = await syncViaGitHubArchiveAtomically(
@@ -1191,10 +1275,19 @@ async function pullExistingRepo(repoId, githubToken) {
   const { summary } = await pullExistingRepoDetailed(repoId, githubToken);
   return summary;
 }
-async function checkRepoRemoteUpdates(repoId, githubToken) {
+var REMOTE_UPDATE_CACHE_TTL_MS = 15e3;
+var remoteUpdateCache = /* @__PURE__ */ new Map();
+async function checkRepoRemoteUpdates(repoId, githubToken, opts) {
   await ensureWritableReposBaseDir();
   const repoDir = resolveSafeRepoDir(repoId);
   const hadToken = Boolean(githubToken && githubToken.trim());
+  const cacheKey = `${repoId}:${hadToken ? "auth" : "anon"}`;
+  if (!opts?.forceRefresh) {
+    const cached = remoteUpdateCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.value;
+    }
+  }
   const meta = await readStoredRepoMeta(repoDir);
   if (!meta) {
     throw new Error("\u0627\u06CC\u0646 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F. \u0644\u0637\u0641\u0627\u064B \u062F\u0648\u0628\u0627\u0631\u0647 \u06A9\u0644\u0648\u0646 \u06A9\u0646\u06CC\u062F.");
@@ -1222,7 +1315,7 @@ async function checkRepoRemoteUpdates(repoId, githubToken) {
       branch2,
       githubToken
     );
-    return {
+    const result2 = {
       repoId: meta.id,
       url: meta.url,
       branch: branch2,
@@ -1233,15 +1326,22 @@ async function checkRepoRemoteUpdates(repoId, githubToken) {
       ),
       checkedAt: (/* @__PURE__ */ new Date()).toISOString()
     };
+    remoteUpdateCache.set(cacheKey, {
+      expiresAt: Date.now() + REMOTE_UPDATE_CACHE_TTL_MS,
+      value: result2
+    });
+    return result2;
   }
-  const branch = await runReadOnlyGit(["rev-parse", "--abbrev-ref", "HEAD"], {
-    cwd: repoDir,
-    timeoutMs: 8e3
-  }).catch(() => "main");
-  const localHash = await runReadOnlyGit(["rev-parse", "HEAD"], {
-    cwd: repoDir,
-    timeoutMs: 8e3
-  });
+  const [branch, localHash] = await Promise.all([
+    runReadOnlyGit(["rev-parse", "--abbrev-ref", "HEAD"], {
+      cwd: repoDir,
+      timeoutMs: 8e3
+    }).catch(() => "main"),
+    runReadOnlyGit(["rev-parse", "HEAD"], {
+      cwd: repoDir,
+      timeoutMs: 8e3
+    })
+  ]);
   let remoteRaw;
   try {
     remoteRaw = await runReadOnlyGit(["ls-remote", "--heads", "origin", branch], {
@@ -1272,7 +1372,7 @@ async function checkRepoRemoteUpdates(repoId, githubToken) {
       remoteHash = candidate;
     }
   }
-  return {
+  const result = {
     repoId: meta.id,
     url: meta.url,
     branch,
@@ -1281,6 +1381,11 @@ async function checkRepoRemoteUpdates(repoId, githubToken) {
     hasUpdates: Boolean(remoteHash && localHash && remoteHash.toLowerCase() !== localHash.toLowerCase()),
     checkedAt: (/* @__PURE__ */ new Date()).toISOString()
   };
+  remoteUpdateCache.set(cacheKey, {
+    expiresAt: Date.now() + REMOTE_UPDATE_CACHE_TTL_MS,
+    value: result
+  });
+  return result;
 }
 async function listClonedRepos() {
   let baseDir;
@@ -1295,23 +1400,30 @@ async function listClonedRepos() {
     return [];
   });
   const results = [];
-  for (const entry of entries) {
-    if (!entry.isDirectory() || entry.name.startsWith(".tmp_")) continue;
-    try {
-      const repoDir = resolveSafeRepoDir(entry.name);
-      const meta = await readStoredRepoMeta(repoDir);
-      if (!meta) continue;
-      const summary = await buildRepoSummary(
-        meta.id,
-        meta.url,
-        meta.owner,
-        meta.repo,
-        meta.lastSyncedAt
-      );
-      results.push(summary);
-    } catch (err) {
-      console.warn(`[gitService] skipped incomplete repo dir ${entry.name}:`, err instanceof Error ? err.message : err);
-    }
+  const candidateEntries = entries.filter(
+    (entry) => entry.isDirectory() && !entry.name.startsWith(".tmp_")
+  );
+  const settled = await Promise.all(
+    candidateEntries.map(async (entry) => {
+      try {
+        const repoDir = resolveSafeRepoDir(entry.name);
+        const meta = await readStoredRepoMeta(repoDir);
+        if (!meta) return null;
+        return await buildRepoSummary(
+          meta.id,
+          meta.url,
+          meta.owner,
+          meta.repo,
+          meta.lastSyncedAt
+        );
+      } catch (err) {
+        console.warn(`[gitService] skipped incomplete repo dir ${entry.name}:`, err instanceof Error ? err.message : err);
+        return null;
+      }
+    })
+  );
+  for (const item of settled) {
+    if (item) results.push(item);
   }
   return results.sort((a, b) => b.lastSyncedAt.localeCompare(a.lastSyncedAt));
 }
@@ -1326,11 +1438,26 @@ async function getRepoTree(repoId, maxEntries = 1200) {
       if (!a.isDirectory() && b.isDirectory()) return 1;
       return a.name.localeCompare(b.name);
     });
+    const fileBatch = [];
     for (const entry of entries) {
-      if (collected.length >= maxEntries) break;
+      if (collected.length + fileBatch.length >= maxEntries) break;
       if (entry.name === ".masirsaz-meta.json") continue;
       if (entry.isDirectory()) {
         if (IGNORED_DIRS2.has(entry.name)) continue;
+        if (fileBatch.length > 0) {
+          const stats = await Promise.all(
+            fileBatch.map((f) => fs2.stat(f.full).catch(() => null))
+          );
+          for (let i = 0; i < fileBatch.length; i++) {
+            collected.push({
+              path: fileBatch[i].rel,
+              name: fileBatch[i].entryName,
+              type: "file",
+              size: stats[i]?.size
+            });
+          }
+          fileBatch.length = 0;
+        }
         const full = path3.join(currentDir, entry.name);
         const rel = path3.relative(repoDir, full).replace(/\\/g, "/");
         collected.push({ path: rel, name: entry.name, type: "dir" });
@@ -1338,12 +1465,20 @@ async function getRepoTree(repoId, maxEntries = 1200) {
       } else if (entry.isFile()) {
         const full = path3.join(currentDir, entry.name);
         const rel = path3.relative(repoDir, full).replace(/\\/g, "/");
-        const st = await fs2.stat(full).catch(() => null);
+        fileBatch.push({ entryName: entry.name, full, rel });
+      }
+    }
+    if (fileBatch.length > 0) {
+      const stats = await Promise.all(
+        fileBatch.map((f) => fs2.stat(f.full).catch(() => null))
+      );
+      for (let i = 0; i < fileBatch.length; i++) {
+        if (collected.length >= maxEntries) break;
         collected.push({
-          path: rel,
-          name: entry.name,
+          path: fileBatch[i].rel,
+          name: fileBatch[i].entryName,
           type: "file",
-          size: st?.size
+          size: stats[i]?.size
         });
       }
     }
@@ -1491,25 +1626,31 @@ async function buildRepoSummary(id, url, owner, repo, fallbackSyncedAt) {
   let branch = meta?.branch || "main";
   let commits = meta?.commits || [];
   let latestCommitFiles = meta?.latestCommitFiles || [];
+  let fileCount = 0;
   if (hasGitDir2 && meta?.mode !== "github_api") {
-    branch = await runReadOnlyGit(["rev-parse", "--abbrev-ref", "HEAD"], { cwd: repoDir }).catch(
-      () => "main"
-    );
-    const logRaw = await runReadOnlyGit(
-      ["log", "-n", "10", "--pretty=format:%h||%cs||%s"],
-      { cwd: repoDir }
-    ).catch(() => "");
+    const [resolvedBranch, logRaw, latestChanges, tree] = await Promise.all([
+      runReadOnlyGit(["rev-parse", "--abbrev-ref", "HEAD"], { cwd: repoDir }).catch(
+        () => "main"
+      ),
+      runReadOnlyGit(["log", "-n", "10", "--pretty=format:%h||%cs||%s"], {
+        cwd: repoDir
+      }).catch(() => ""),
+      getLatestCommitChanges(id).catch(() => ({
+        files: []
+      })),
+      getRepoTree(id, 5e3).catch(() => [])
+    ]);
+    branch = resolvedBranch;
     commits = logRaw.split("\n").filter(Boolean).map((line) => {
       const [hash = "", date = "", ...msgParts] = line.split("||");
       return { hash, date, message: msgParts.join("||").trim() };
     });
-    const latestChanges = await getLatestCommitChanges(id).catch(() => ({
-      files: []
-    }));
     latestCommitFiles = latestChanges.files;
+    fileCount = tree.filter((t) => t.type === "file").length;
+  } else {
+    const tree = await getRepoTree(id, 5e3).catch(() => []);
+    fileCount = tree.filter((t) => t.type === "file").length;
   }
-  const tree = await getRepoTree(id, 5e3).catch(() => []);
-  const fileCount = tree.filter((t) => t.type === "file").length;
   return {
     id,
     url,
@@ -1547,11 +1688,17 @@ var repoContextCache = /* @__PURE__ */ new Map();
 function invalidateRepoContextCache(repoId) {
   if (!repoId) {
     repoContextCache.clear();
+    remoteUpdateCache.clear();
     return;
   }
   for (const [key, entry] of repoContextCache.entries()) {
     if (entry.repoId === repoId) {
       repoContextCache.delete(key);
+    }
+  }
+  for (const key of remoteUpdateCache.keys()) {
+    if (key.startsWith(`${repoId}:`)) {
+      remoteUpdateCache.delete(key);
     }
   }
 }
@@ -2218,6 +2365,22 @@ function resolveLocalImports(sourceFilePath, sourceContent, allFilePaths, maxImp
     }
   }
   return resolved;
+}
+async function deleteClonedRepo(repoId) {
+  const repoDir = resolveSafeRepoDir(repoId);
+  return withRepoLock(path3.basename(repoDir), async () => {
+    try {
+      await fs2.access(repoDir);
+    } catch (err) {
+      if (!isEnoentError(err)) {
+        console.warn(`[gitService] access check failed before deleting ${repoId}:`, err instanceof Error ? err.message : err);
+      }
+      return { deleted: false };
+    }
+    await fs2.rm(repoDir, { recursive: true, force: true });
+    invalidateRepoContextCache(repoId);
+    return { deleted: true };
+  });
 }
 async function buildCompactRepoContext(repoId, opts = {}) {
   if (!repoId) {
@@ -3468,7 +3631,8 @@ function extractAIConfigFromRequest(headers, bodyConfig) {
   const provider = allowedProviders.includes(rawProvider) ? rawProvider : "server_gemini";
   const apiKeyHeader = headers["x-ai-api-key"];
   const rawApiKey = Array.isArray(apiKeyHeader) ? apiKeyHeader[0] : typeof apiKeyHeader === "string" ? apiKeyHeader : void 0;
-  const cleanedApiKey = rawApiKey ? sanitizeApiKey(rawApiKey) : "";
+  const bodyApiKey = typeof bodyConfig?.apiKey === "string" ? bodyConfig.apiKey : void 0;
+  const cleanedApiKey = sanitizeApiKey(rawApiKey || bodyApiKey || "");
   const apiKey = cleanedApiKey || void 0;
   const model = typeof bodyConfig?.model === "string" ? bodyConfig.model.trim() : void 0;
   const baseUrl = typeof bodyConfig?.baseUrl === "string" ? bodyConfig.baseUrl.trim() : void 0;
@@ -8508,14 +8672,19 @@ async function saveRepoFile(repoId, relPath, content) {
     savedAt: (/* @__PURE__ */ new Date()).toISOString()
   };
 }
-async function getRepoWorkingTreeChanges(repoId) {
+async function getRepoWorkingTreeChanges(repoId, opts) {
   const repoDir = resolveSafeRepoDir(repoId);
   const gitPresent = await hasGitDir(repoDir);
   if (!gitPresent) {
     return { modifiedFiles: [], isGitRepo: false };
   }
-  const headHash = (await runGitText(repoDir, ["rev-parse", "--short", "HEAD"]).catch(() => "")).trim() || void 0;
-  const raw = await runGitText(repoDir, ["-c", "core.quotepath=false", "status", "--porcelain", "-uall"]).catch(() => "");
+  const [headHashRaw, raw] = await Promise.all([
+    opts?.skipHeadHash ? Promise.resolve("") : runGitText(repoDir, ["rev-parse", "--short", "HEAD"]).catch(() => ""),
+    runGitText(repoDir, ["-c", "core.quotepath=false", "status", "--porcelain", "-uall"]).catch(
+      () => ""
+    )
+  ]);
+  const headHash = headHashRaw.trim() || void 0;
   const files = [];
   for (const line of raw.split("\n")) {
     if (line.length < 4) continue;
@@ -8610,7 +8779,7 @@ async function getRepoRecentCommitsWithFiles(repoId, limit = 3) {
       const meta = JSON.parse(metaRaw);
       return (meta.commits || []).slice(0, safeLimit).map((c, idx) => ({
         hash: c.hash,
-        fullHash: c.hash,
+        fullHash: c.fullHash || c.hash,
         date: c.date,
         message: c.message,
         isHead: idx === 0,
@@ -8675,19 +8844,42 @@ async function getCommitFileContent(repoId, commitHash, relPath) {
     size: content.length
   };
 }
-async function createCommitZipArchive(repoId, commitHash) {
+async function createCommitZipArchive(repoId, commitHash, opts) {
   const safeHash = assertValidCommitHash(commitHash);
   const repoDir = resolveSafeRepoDir(repoId);
-  const gitPresent = await hasGitDir(repoDir);
-  if (!gitPresent) {
-    throw new Error("\u0633\u0627\u062E\u062A \u0622\u0631\u0634\u06CC\u0648 \u06A9\u0627\u0645\u06CC\u062A \u0641\u0642\u0637 \u0628\u0631\u0627\u06CC \u0645\u062E\u0627\u0632\u0646 \u062F\u0627\u0631\u0627\u06CC \u062A\u0627\u0631\u06CC\u062E\u0686\u0647 git \u0627\u0645\u06A9\u0627\u0646\u200C\u067E\u0630\u06CC\u0631 \u0627\u0633\u062A.");
-  }
   const shortHash = safeHash.slice(0, 7);
-  const buffer = await runGitBuffer(
-    repoDir,
-    ["archive", "--format=zip", `--prefix=repo-${shortHash}/`, safeHash],
-    45e3,
-    MAX_ZIP_TOTAL_BYTES
+  const gitPresent = await hasGitDir(repoDir);
+  if (gitPresent) {
+    const buffer2 = await runGitBuffer(
+      repoDir,
+      ["archive", "--format=zip", `--prefix=repo-${shortHash}/`, safeHash],
+      45e3,
+      MAX_ZIP_TOTAL_BYTES
+    );
+    return {
+      buffer: buffer2,
+      filename: `${path6.basename(repoDir)}-${shortHash}.zip`
+    };
+  }
+  let meta;
+  try {
+    const raw = await fs5.readFile(path6.join(repoDir, ".masirsaz-meta.json"), "utf-8");
+    meta = JSON.parse(raw);
+  } catch {
+    meta = void 0;
+  }
+  if (!meta || meta.isLocalScratch || !meta.owner || !meta.repo) {
+    throw new Error("\u0633\u0627\u062E\u062A \u0622\u0631\u0634\u06CC\u0648 \u06A9\u0627\u0645\u0644 \u06A9\u0627\u0645\u06CC\u062A \u0641\u0642\u0637 \u0628\u0631\u0627\u06CC \u0645\u062E\u0627\u0632\u0646 \u0645\u062A\u0635\u0644 \u0628\u0647 \u06AF\u06CC\u062A\u200C\u0647\u0627\u0628 \u0627\u0645\u06A9\u0627\u0646\u200C\u067E\u0630\u06CC\u0631 \u0627\u0633\u062A.");
+  }
+  const matched = (meta.commits || []).find(
+    (c) => c.fullHash?.toLowerCase() === safeHash.toLowerCase() || c.hash?.toLowerCase() === shortHash.toLowerCase()
+  );
+  const resolvedRef = matched?.fullHash || safeHash;
+  const { buffer } = await fetchCommitZipballViaGitHubApi(
+    meta.owner,
+    meta.repo,
+    resolvedRef,
+    opts?.githubToken
   );
   return {
     buffer,
@@ -8751,6 +8943,147 @@ async function createWorkingTreeZipArchive(repoId, opts) {
     buffer: buildZipBuffer(entries),
     filename: isLocal ? `${cleanName}.zip` : `${cleanName}-edited.zip`
   };
+}
+var MAX_SNAPSHOT_FILE_BYTES = 450 * 1024;
+var MAX_SNAPSHOT_TOTAL_BYTES = 15 * 1024 * 1024;
+var MAX_SNAPSHOT_FILE_COUNT = 2e3;
+async function exportRepoTextSnapshot(repoId) {
+  const repoDir = resolveSafeRepoDir(repoId);
+  await fs5.access(repoDir);
+  let rawMeta = {};
+  try {
+    const raw = await fs5.readFile(path6.join(repoDir, ".masirsaz-meta.json"), "utf-8");
+    rawMeta = JSON.parse(raw);
+  } catch {
+    rawMeta = {};
+  }
+  let commits = Array.isArray(rawMeta.commits) ? rawMeta.commits.slice(0, 10) : [];
+  if (commits.length === 0 && await hasGitDir(repoDir)) {
+    const recent = await getRepoRecentCommitsWithFiles(repoId, 5).catch(() => []);
+    commits = recent.map((c) => ({
+      hash: c.hash,
+      fullHash: c.fullHash,
+      date: c.date,
+      message: c.message
+    }));
+  }
+  const meta = {
+    id: rawMeta.id || repoId,
+    url: rawMeta.url || "",
+    owner: rawMeta.owner || "",
+    repo: rawMeta.repo || path6.basename(repoDir),
+    mode: rawMeta.isLocalScratch ? "local_scratch" : rawMeta.mode || "github_api",
+    isLocalScratch: Boolean(rawMeta.isLocalScratch),
+    branch: rawMeta.branch,
+    headSha: rawMeta.headSha,
+    lastSyncedAt: rawMeta.lastSyncedAt,
+    lastEditedAt: rawMeta.lastEditedAt,
+    commits,
+    latestCommitFiles: Array.isArray(rawMeta.latestCommitFiles) ? rawMeta.latestCommitFiles.slice(0, 120) : void 0
+  };
+  const files = [];
+  let totalBytes = 0;
+  let truncated = false;
+  async function walk(currentDir, relDir) {
+    if (truncated) return;
+    const items = await fs5.readdir(currentDir, { withFileTypes: true });
+    items.sort((a, b) => a.name.localeCompare(b.name));
+    for (const item of items) {
+      if (truncated) return;
+      if (item.isSymbolicLink()) continue;
+      const fullPath = path6.join(currentDir, item.name);
+      const relPath = relDir ? `${relDir}/${item.name}` : item.name;
+      if (item.isDirectory()) {
+        if (ZIP_IGNORED_DIRS.has(item.name)) continue;
+        await walk(fullPath, relPath);
+      } else if (item.isFile()) {
+        if (shouldSkipZipFile(item.name) || isSensitiveRepoFile(relPath)) continue;
+        const st = await fs5.stat(fullPath).catch(() => null);
+        if (!st || st.size > MAX_SNAPSHOT_FILE_BYTES) continue;
+        if (files.length >= MAX_SNAPSHOT_FILE_COUNT || totalBytes + st.size > MAX_SNAPSHOT_TOTAL_BYTES) {
+          truncated = true;
+          return;
+        }
+        const buf = await fs5.readFile(fullPath).catch(() => null);
+        if (!buf || buf.subarray(0, 4096).includes(0)) continue;
+        totalBytes += buf.length;
+        files.push({
+          path: relPath,
+          content: buf.toString("utf-8")
+        });
+      }
+    }
+  }
+  await walk(repoDir, "");
+  return { meta, files, totalBytes, truncated };
+}
+async function restoreRepoTextSnapshot(repoId, payload) {
+  const repoDir = resolveSafeRepoDir(repoId);
+  const append = payload.append === true;
+  const onlyIfMissing = payload.onlyIfMissing !== false;
+  if (!append && onlyIfMissing) {
+    try {
+      const existing = await fs5.readdir(repoDir);
+      if (existing.length > 0) {
+        return { restored: false, alreadyExists: true, fileCount: 0, repoId };
+      }
+    } catch {
+    }
+  }
+  await fs5.mkdir(repoDir, { recursive: true });
+  const incomingFiles = Array.isArray(payload.files) ? payload.files : [];
+  let writtenCount = 0;
+  let totalBytes = 0;
+  for (const item of incomingFiles) {
+    if (writtenCount >= MAX_SNAPSHOT_FILE_COUNT || totalBytes >= MAX_SNAPSHOT_TOTAL_BYTES) break;
+    if (!item || typeof item !== "object") continue;
+    const rawPath = String(item.path || "").replace(/\\/g, "/").replace(/^\/+/, "").trim();
+    const content = item.content;
+    if (!rawPath || typeof content !== "string") continue;
+    if (rawPath === ".masirsaz-meta.json" || rawPath.startsWith(".git/") || isSensitiveRepoFile(rawPath)) {
+      continue;
+    }
+    let resolved;
+    try {
+      resolved = resolveSafeFileInRepo(repoId, rawPath);
+    } catch {
+      continue;
+    }
+    const buf = Buffer.from(content, "utf-8");
+    if (buf.length > MAX_EDIT_BYTES || buf.includes(0)) continue;
+    if (totalBytes + buf.length > MAX_SNAPSHOT_TOTAL_BYTES) break;
+    await assertNoSymlinkInPath(repoDir, resolved.normalizedRel);
+    const parentDir = path6.dirname(resolved.filePath);
+    if (parentDir !== repoDir && !parentDir.startsWith(repoDir + path6.sep)) {
+      continue;
+    }
+    await fs5.mkdir(parentDir, { recursive: true });
+    await fs5.writeFile(resolved.filePath, buf);
+    totalBytes += buf.length;
+    writtenCount += 1;
+  }
+  const metaPath = path6.join(repoDir, ".masirsaz-meta.json");
+  const shouldWriteMeta = !append || !await fs5.access(metaPath).then(() => true).catch(() => false);
+  if (shouldWriteMeta) {
+    const incomingMeta = payload.meta || {};
+    const safeMeta = {
+      id: repoId,
+      url: String(incomingMeta.url || "").slice(0, 500),
+      owner: String(incomingMeta.owner || "").slice(0, 120),
+      repo: String(incomingMeta.repo || path6.basename(repoDir)).slice(0, 180),
+      mode: incomingMeta.isLocalScratch ? "local_scratch" : "github_api",
+      isLocalScratch: Boolean(incomingMeta.isLocalScratch),
+      branch: incomingMeta.branch ? String(incomingMeta.branch).slice(0, 120) : void 0,
+      headSha: incomingMeta.headSha ? String(incomingMeta.headSha).slice(0, 64) : void 0,
+      lastSyncedAt: incomingMeta.lastSyncedAt || (/* @__PURE__ */ new Date()).toISOString(),
+      lastEditedAt: incomingMeta.lastEditedAt,
+      commits: Array.isArray(incomingMeta.commits) ? incomingMeta.commits.slice(0, 10) : [],
+      latestCommitFiles: Array.isArray(incomingMeta.latestCommitFiles) ? incomingMeta.latestCommitFiles.slice(0, 120) : void 0
+    };
+    await fs5.writeFile(metaPath, JSON.stringify(safeMeta, null, 2), "utf-8");
+  }
+  invalidateRepoContextCache(repoId);
+  return { restored: true, fileCount: writtenCount, repoId };
 }
 
 // src/app-api/ai/review-project/route.ts
@@ -9231,18 +9564,67 @@ async function POST22(req) {
 }
 
 // src/lib/server/services/routeAdapter.ts
+var SKIPPED_REQUEST_HEADERS = /* @__PURE__ */ new Set([
+  "connection",
+  "keep-alive",
+  "proxy-authenticate",
+  "proxy-authorization",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+  "content-length",
+  "content-encoding",
+  "expect",
+  "host"
+]);
+var SKIPPED_RESPONSE_HEADERS = /* @__PURE__ */ new Set([
+  "connection",
+  "keep-alive",
+  "transfer-encoding",
+  "content-encoding",
+  "content-length"
+]);
+function resolveSafeProtocol(req) {
+  const forwarded = req.headers["x-forwarded-proto"];
+  const raw = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+  const candidate = String(raw || req.protocol || "http").split(",")[0].trim().toLowerCase();
+  return candidate === "https" ? "https" : "http";
+}
+function resolveSafeHost(req) {
+  const forwarded = req.headers["x-forwarded-host"];
+  const raw = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+  const candidate = String(raw || req.get("host") || "127.0.0.1:3000").split(",")[0].trim();
+  if (!candidate || /[\s\\/@]/.test(candidate)) {
+    return "127.0.0.1:3000";
+  }
+  return candidate;
+}
 function adaptRoute(handler) {
   return async (req, res) => {
     try {
-      const protocol = req.protocol || "http";
-      const host = req.get("host") || "127.0.0.1:3000";
-      const url = `${protocol}://${host}${req.originalUrl}`;
+      const protocol = resolveSafeProtocol(req);
+      const host = resolveSafeHost(req);
+      const rawPath = req.originalUrl?.startsWith("/") ? req.originalUrl : `/${req.originalUrl || ""}`;
+      let url = `${protocol}://${host}${rawPath}`;
+      try {
+        url = new URL(url).toString();
+      } catch {
+        url = new URL(rawPath, "http://127.0.0.1:3000").toString();
+      }
       const headers = new Headers();
       for (const [key, value] of Object.entries(req.headers)) {
-        if (typeof value === "string") {
-          headers.set(key, value);
-        } else if (Array.isArray(value)) {
-          for (const v of value) headers.append(key, v);
+        const lower = key.toLowerCase();
+        if (!lower || lower.startsWith(":") || SKIPPED_REQUEST_HEADERS.has(lower)) {
+          continue;
+        }
+        try {
+          if (typeof value === "string") {
+            headers.set(lower, value);
+          } else if (Array.isArray(value)) {
+            for (const v of value) headers.append(lower, v);
+          }
+        } catch {
         }
       }
       const method = req.method.toUpperCase();
@@ -9252,6 +9634,8 @@ function adaptRoute(handler) {
           body = new Uint8Array(req.body);
         } else if (typeof req.body === "string" && req.body.length > 0) {
           body = req.body;
+        } else if (req.body && typeof req.body === "object" && Object.keys(req.body).length > 0) {
+          body = JSON.stringify(req.body);
         }
       }
       const nextReq = new NextRequest(url, { method, headers, body });
@@ -9260,11 +9644,13 @@ function adaptRoute(handler) {
         if (typeof v === "string") params[k] = v;
       }
       const response = await handler(nextReq, { params: Promise.resolve(params) });
+      const arrayBuf = await response.arrayBuffer();
       res.status(response.status);
       response.headers.forEach((value, key) => {
-        res.setHeader(key, value);
+        if (!SKIPPED_RESPONSE_HEADERS.has(key.toLowerCase())) {
+          res.setHeader(key, value);
+        }
       });
-      const arrayBuf = await response.arrayBuffer();
       res.send(Buffer.from(arrayBuf));
     } catch (err) {
       const message = err instanceof Error ? err.message : "\u062E\u0637\u0627\u06CC \u063A\u06CC\u0631\u0645\u0646\u062A\u0638\u0631\u0647 \u062F\u0631 \u067E\u0631\u062F\u0627\u0632\u0634 \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0631\u062E \u062F\u0627\u062F.";
@@ -10493,14 +10879,53 @@ async function GET5() {
 // src/app-api/repos/clone/route.ts
 async function POST26(req) {
   const body = await req.json().catch(() => ({}));
+  const confirmOverwriteLocalChanges = body?.confirmOverwriteLocalChanges === true;
   try {
     const url = String(body?.url || "").trim();
     if (!url) {
       return NextResponse.json({ error: "\u0644\u0637\u0641\u0627\u064B \u0622\u062F\u0631\u0633 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u06AF\u06CC\u062A\u200C\u0647\u0627\u0628 \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F." }, { status: 400 });
     }
-    const { summary, action, tokenIgnored } = await cloneOrPullRepo(url, readGitHubToken(req.headers));
-    return NextResponse.json({ repo: summary, action, ...tokenIgnored ? { tokenIgnored: true } : {} });
+    const parsed = parseAndValidateGitHubUrl(url);
+    const workingTree = await getRepoWorkingTreeChanges(parsed.id).catch(() => ({
+      modifiedFiles: [],
+      isGitRepo: false
+    }));
+    if (workingTree.modifiedFiles.length > 0 && !confirmOverwriteLocalChanges) {
+      return NextResponse.json(
+        {
+          error: "\u0627\u06CC\u0646 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u062F\u0627\u0631\u0627\u06CC \u062A\u063A\u06CC\u06CC\u0631\u0627\u062A \u0648\u06CC\u0631\u0627\u06CC\u0634\u200C\u0634\u062F\u0647 \u0645\u062D\u0644\u06CC \u0627\u0633\u062A. \u0627\u06AF\u0631 \u0627\u0644\u0627\u0646 \u06A9\u0644\u0648\u0646 \u06CC\u0627 Pull \u0628\u0632\u0646\u06CC\u062F \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u062A\u063A\u06CC\u06CC\u0631\u0627\u062A \u0634\u0645\u0627 \u0628\u0627 \u0646\u0633\u062E\u0647 \u06AF\u06CC\u062A\u200C\u0647\u0627\u0628 \u062C\u0627\u06CC\u06AF\u0632\u06CC\u0646 \u0648 \u067E\u0627\u06A9 \u0634\u0648\u0646\u062F. \u0627\u0628\u062A\u062F\u0627 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC\u06CC \u06A9\u0647 \u062A\u063A\u06CC\u06CC\u0631 \u062F\u0627\u062F\u0647\u200C\u0627\u06CC\u062F \u0631\u0627 \u062F\u0627\u0646\u0644\u0648\u062F \u06A9\u0646\u06CC\u062F.",
+          code: "LOCAL_CHANGES_PRESENT",
+          repoId: parsed.id,
+          modifiedFiles: workingTree.modifiedFiles
+        },
+        { status: 409 }
+      );
+    }
+    const { summary, action, tokenIgnored } = await cloneOrPullRepo(
+      url,
+      readGitHubToken(req.headers),
+      { forceReset: confirmOverwriteLocalChanges }
+    );
+    return NextResponse.json({
+      repo: summary,
+      action,
+      discardedLocalChanges: Boolean(
+        confirmOverwriteLocalChanges && workingTree.modifiedFiles.length > 0
+      ),
+      ...tokenIgnored ? { tokenIgnored: true } : {}
+    });
   } catch (err) {
+    if (err instanceof LocalChangesProtectedError) {
+      return NextResponse.json(
+        {
+          error: err.message,
+          code: err.code,
+          repoId: err.repoId,
+          modifiedFiles: err.modifiedFiles
+        },
+        { status: 409 }
+      );
+    }
     return jsonError(400, err);
   }
 }
@@ -10521,6 +10946,21 @@ async function POST27(req) {
   }
 }
 
+// src/app-api/repos/[repoId]/route.ts
+async function DELETE(_req, context) {
+  const params = await context.params;
+  const repoId = String(params.repoId || "").trim();
+  try {
+    if (!repoId) {
+      return NextResponse.json({ error: "\u0634\u0646\u0627\u0633\u0647 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A." }, { status: 400 });
+    }
+    const { deleted } = await deleteClonedRepo(repoId);
+    return NextResponse.json({ ok: true, deleted });
+  } catch (err) {
+    return jsonError(400, err);
+  }
+}
+
 // src/app-api/repos/[repoId]/backend-scan/route.ts
 async function GET6(_req, context) {
   const params = await context.params;
@@ -10536,10 +10976,22 @@ async function GET6(_req, context) {
 // src/app-api/repos/[repoId]/check-updates/route.ts
 async function GET7(req, context) {
   const params = await context.params;
+  const repoId = String(params.repoId);
   try {
     const githubToken = readGitHubToken(req.headers);
-    const status = await checkRepoRemoteUpdates(String(params.repoId), githubToken);
-    return NextResponse.json(status);
+    const forceRefresh = req.nextUrl.searchParams.get("force") === "1";
+    const [status, workingTree] = await Promise.all([
+      checkRepoRemoteUpdates(repoId, githubToken, { forceRefresh }),
+      getRepoWorkingTreeChanges(repoId, { skipHeadHash: true }).catch(() => ({
+        modifiedFiles: [],
+        isGitRepo: false
+      }))
+    ]);
+    return NextResponse.json({
+      ...status,
+      localModifiedCount: workingTree.modifiedFiles.length,
+      localModifiedFiles: workingTree.modifiedFiles
+    });
   } catch (err) {
     return jsonError(400, err);
   }
@@ -10553,7 +11005,9 @@ async function GET8(req, context) {
     if (!hash) {
       return NextResponse.json({ error: "\u0634\u0646\u0627\u0633\u0647 \u06A9\u0627\u0645\u06CC\u062A \u0645\u0634\u062E\u0635 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A." }, { status: 400 });
     }
-    const { buffer, filename } = await createCommitZipArchive(String(params.repoId), hash);
+    const { buffer, filename } = await createCommitZipArchive(String(params.repoId), hash, {
+      githubToken: readGitHubToken(req.headers)
+    });
     const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, "_");
     return new NextResponse(new Uint8Array(buffer), {
       status: 200,
@@ -10812,7 +11266,7 @@ async function POST28(req, context) {
     return jsonError(400, err);
   }
 }
-async function DELETE(_req, context) {
+async function DELETE2(_req, context) {
   const params = await context.params;
   try {
     stopPreviewProcess(String(params.repoId));
@@ -10856,6 +11310,17 @@ async function POST29(req, context) {
       ...tokenIgnored ? { tokenIgnored: true } : {}
     });
   } catch (err) {
+    if (err instanceof LocalChangesProtectedError) {
+      return NextResponse.json(
+        {
+          error: err.message,
+          code: err.code,
+          repoId: err.repoId,
+          modifiedFiles: err.modifiedFiles
+        },
+        { status: 409 }
+      );
+    }
     return jsonError(400, err);
   }
 }
@@ -10910,8 +11375,25 @@ async function GET15(req, context) {
   }
 }
 
-// src/app-api/repos/[repoId]/revert/route.ts
+// src/app-api/repos/[repoId]/restore-snapshot/route.ts
 async function POST30(req, context) {
+  const params = await context.params;
+  const body = await req.json().catch(() => ({}));
+  try {
+    const result = await restoreRepoTextSnapshot(String(params.repoId), {
+      meta: body?.meta,
+      files: body?.files,
+      append: body?.append === true,
+      onlyIfMissing: body?.onlyIfMissing !== false
+    });
+    return NextResponse.json(result);
+  } catch (err) {
+    return jsonError(400, err);
+  }
+}
+
+// src/app-api/repos/[repoId]/revert/route.ts
+async function POST31(req, context) {
   const params = await context.params;
   const body = await req.json().catch(() => ({}));
   try {
@@ -10926,8 +11408,21 @@ async function POST30(req, context) {
   }
 }
 
+// src/app-api/repos/[repoId]/snapshot/route.ts
+async function GET16(_req, context) {
+  const params = await context.params;
+  try {
+    const snapshot = await exportRepoTextSnapshot(String(params.repoId));
+    return NextResponse.json(snapshot, {
+      headers: { "Cache-Control": "no-store" }
+    });
+  } catch (err) {
+    return jsonError(404, err);
+  }
+}
+
 // src/app-api/repos/[repoId]/tree/route.ts
-async function GET16(req, context) {
+async function GET17(req, context) {
   const params = await context.params;
   try {
     const repoId = String(params.repoId);
@@ -10983,6 +11478,7 @@ function registerRepoRoutes(app) {
   app.get("/api/repos", adaptRoute(() => GET5()));
   app.post("/api/repos/clone", adaptRoute((req) => POST26(req)));
   app.post("/api/repos/scratch", adaptRoute((req) => POST27(req)));
+  app.delete("/api/repos/:repoId", adaptRoute((req, ctx) => DELETE(req, ctx)));
   app.get("/api/repos/:repoId/backend-scan", adaptRoute((req, ctx) => GET6(req, ctx)));
   app.get("/api/repos/:repoId/check-updates", adaptRoute((req, ctx) => GET7(req, ctx)));
   app.get("/api/repos/:repoId/commits", adaptRoute((req, ctx) => GET10(req, ctx)));
@@ -10995,10 +11491,12 @@ function registerRepoRoutes(app) {
   app.get("/api/repos/:repoId/raw", adaptRoute((req, ctx) => GET15(req, ctx)));
   app.get("/api/repos/:repoId/preview", adaptRoute((req, ctx) => GET14(req, ctx)));
   app.post("/api/repos/:repoId/preview", adaptRoute((req, ctx) => POST28(req, ctx)));
-  app.delete("/api/repos/:repoId/preview", adaptRoute((req, ctx) => DELETE(req, ctx)));
+  app.delete("/api/repos/:repoId/preview", adaptRoute((req, ctx) => DELETE2(req, ctx)));
   app.post("/api/repos/:repoId/pull", adaptRoute((req, ctx) => POST29(req, ctx)));
-  app.post("/api/repos/:repoId/revert", adaptRoute((req, ctx) => POST30(req, ctx)));
-  app.get("/api/repos/:repoId/tree", adaptRoute((req, ctx) => GET16(req, ctx)));
+  app.post("/api/repos/:repoId/restore-snapshot", adaptRoute((req, ctx) => POST30(req, ctx)));
+  app.post("/api/repos/:repoId/revert", adaptRoute((req, ctx) => POST31(req, ctx)));
+  app.get("/api/repos/:repoId/snapshot", adaptRoute((req, ctx) => GET16(req, ctx)));
+  app.get("/api/repos/:repoId/tree", adaptRoute((req, ctx) => GET17(req, ctx)));
 }
 
 // src/lib/server/routes/index.ts
@@ -11010,14 +11508,44 @@ function registerAllRoutes(app) {
   registerAiRoutes(app);
 }
 
-// src/lib/server/services/middleware.ts
+// src/lib/server/services/frontendServing.ts
 import express from "express";
 import fs11 from "node:fs";
 import path12 from "node:path";
 import { createServer as createViteServer } from "vite";
+async function registerFrontendServing(app) {
+  const isProd = process.env.NODE_ENV === "production";
+  const distDir = path12.resolve(process.cwd(), "dist");
+  if (isProd && fs11.existsSync(distDir)) {
+    app.use(express.static(distDir));
+    app.get("*", (_req, res) => {
+      res.sendFile(path12.join(distDir, "index.html"));
+    });
+    return;
+  }
+  const vite = await createViteServer({
+    server: { middlewareMode: true },
+    appType: "spa"
+  });
+  app.use(vite.middlewares);
+}
+
+// src/lib/server/services/middleware.ts
+import express2 from "express";
 function registerCoreMiddlewares(app) {
   app.set("trust proxy", true);
-  app.use("/api", express.raw({ type: () => true, limit: "25mb" }));
+  const rawBodyParser = express2.raw({ type: () => true, limit: "25mb" });
+  app.use("/api", (req, res, next) => {
+    if (req.method === "GET" || req.method === "HEAD") {
+      next();
+      return;
+    }
+    if (req.body !== void 0 && req.body !== null && (Buffer.isBuffer(req.body) || typeof req.body === "string" || typeof req.body === "object")) {
+      next();
+      return;
+    }
+    rawBodyParser(req, res, next);
+  });
   app.use("/sw.js", (_req, res, next) => {
     res.setHeader("Content-Type", "application/javascript; charset=utf-8");
     res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
@@ -11046,26 +11574,10 @@ function registerErrorHandler(app) {
     }
   );
 }
-async function registerFrontendServing(app) {
-  const isProd = process.env.NODE_ENV === "production";
-  const distDir = path12.resolve(process.cwd(), "dist");
-  if (isProd && fs11.existsSync(distDir)) {
-    app.use(express.static(distDir));
-    app.get("*", (_req, res) => {
-      res.sendFile(path12.join(distDir, "index.html"));
-    });
-    return;
-  }
-  const vite = await createViteServer({
-    server: { middlewareMode: true },
-    appType: "spa"
-  });
-  app.use(vite.middlewares);
-}
 
 // server.ts
 async function startServer() {
-  const app = express2();
+  const app = express3();
   registerCoreMiddlewares(app);
   registerAllRoutes(app);
   registerApiNotFoundHandler(app);

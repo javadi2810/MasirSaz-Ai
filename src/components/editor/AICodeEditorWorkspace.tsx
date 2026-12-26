@@ -30,11 +30,11 @@ import {
 } from 'lucide-react';
 import type { AISettings, CommitChangedFile, ProjectData, RepoSummary, TreeEntry } from '@/types';
 import {
+  downloadRepoZipApi,
   fetchRepoChangesApi,
   fetchRepoDiffApi,
   fetchRepoFileUniversalApi,
   fetchRepoTreeApi,
-  getRepoDownloadZipUrl,
   revertRepoFileApi,
   saveRepoFileApi,
   type CodeEditorProposedEdit,
@@ -813,19 +813,28 @@ export function AICodeEditorWorkspace({
                 <span>پنل جانبی</span>
               </button>
 
-              <a
-                href={getRepoDownloadZipUrl(repoId, isLocalScratch ? { flat: true } : undefined)}
-                download
+              <button
+                type="button"
+                onClick={() => {
+                  void downloadRepoZipApi(repoId, isLocalScratch ? { flat: true } : undefined).catch(
+                    (err) => {
+                      onNotifyRef.current(
+                        err instanceof Error ? err.message : 'خطا در ساخت و دانلود فایل ZIP پروژه.',
+                        'err'
+                      );
+                    }
+                  );
+                }}
                 title={
                   isLocalScratch
                     ? 'دانلود پروژه به‌صورت ZIP آماده آپلود مستقیم در ریشه ریپازیتوری گیت‌هاب'
                     : 'دانلود کل ریپازیتوری ویرایش‌شده به صورت ZIP برای جایگزینی محلی و git push'
                 }
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-white/[0.1] hover:border-[#00d294]/50 text-[11px] font-medium text-zinc-200 whitespace-nowrap"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-white/[0.1] hover:border-[#00d294]/50 text-[11px] font-medium text-zinc-200 whitespace-nowrap cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5 text-[#00d294]" />
                 <span className="hidden xl:inline">دانلود ZIP</span>
-              </a>
+              </button>
 
               {isLocalScratch ? (
                 <button

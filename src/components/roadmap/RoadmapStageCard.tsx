@@ -110,7 +110,7 @@ export function RoadmapStageCard({
               onClick={(e) => e.stopPropagation()}
             >
               <span className="inline-flex items-center gap-1 text-[11px] text-zinc-500 dark:text-[#a1a1aa]">
-                <Lightbulb className="w-3 h-3 text-amber-500" />
+                <Lightbulb className="w-3 h-3 text-emerald-600 dark:text-[#00d294]" />
                 <span>مربوط به:</span>
               </span>
               {linkedIdeas.map((li) => (
@@ -121,7 +121,7 @@ export function RoadmapStageCard({
                     if (li.id && onJumpToIdea) onJumpToIdea(li.id);
                   }}
                   title={li.title || `ایده #${li.number}`}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-amber-500/30 bg-amber-500/[0.08] text-[11px] text-emerald-700 dark:text-[#00d294] hover:bg-emerald-500/15 transition-colors cursor-pointer max-w-[240px]"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-emerald-500/30 dark:border-[#00d294]/30 bg-emerald-500/[0.08] text-[11px] text-emerald-700 dark:text-[#00d294] hover:bg-emerald-500/15 transition-colors cursor-pointer max-w-[240px]"
                 >
                   <span dir="ltr" className="font-mono font-semibold shrink-0">
                     #{li.number}

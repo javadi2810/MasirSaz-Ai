@@ -26,6 +26,14 @@ import {
   validateHeaderSafeToken,
 } from './aiKeyConfig';
 import { normalizeGitHubRepoUrl } from './githubUrl';
+import {
+  captureAndSaveRepoSnapshot,
+  deleteRepoSnapshot,
+  ensureRepoSnapshotSaved,
+  isRepoMissingErrorPayload,
+  restoreRepoSnapshotToServer,
+  updateSnapshotFile,
+} from './repoSnapshotVault';
 
 function serializeHistoryForApi(
   history: Array<{ role: 'user' | 'assistant'; content: string; attachments?: ChatAttachment[] }>
@@ -165,6 +173,64 @@ async function fetchWithTimeout(
   }
 }
 
+/**
+ * Runs a repo-aware API request and, if the server lost its ephemeral disk copy
+ * (e.g. after restart or Vercel cold start), transparently restores the repo and
+ * all local edits from browser IndexedDB and retries once — never pulling from GitHub.
+ */
+async function fetchWithRepoRestore(
+  repoId: string | undefined,
+  url: string,
+  init: RequestInit = {},
+  timeoutMs?: number
+): Promise<Response> {
+  const doRequest = () =>
+    timeoutMs ? fetchWithTimeout(url, init, timeoutMs) : fetch(url, init);
+
+  let res = await doRequest();
+  if (!repoId || res.ok) return res;
+  if (res.status !== 404 && res.status !== 400 && res.status !== 410) return res;
+
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) return res;
+
+  const cloned = res.clone();
+  const errPayload = await cloned.json().catch(() => null);
+  if (!isRepoMissingErrorPayload(res.status, errPayload)) {
+    return res;
+  }
+
+  const restored = await restoreRepoSnapshotToServer(repoId);
+  if (!restored) return res;
+
+  res = await doRequest();
+  return res;
+}
+
+function extractFilenameFromHeader(header: string | null, fallback: string): string {
+  if (!header) return fallback;
+  const match = header.match(/filename\*?=(?:UTF-8''|")?([^";\r\n]+)/i);
+  if (match && match[1]) {
+    try {
+      return decodeURIComponent(match[1].replace(/"/g, '').trim()) || fallback;
+    } catch {
+      return match[1].replace(/"/g, '').trim() || fallback;
+    }
+  }
+  return fallback;
+}
+
+function triggerBlobDownload(blob: Blob, filename: string): void {
+  const objectUrl = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = objectUrl;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 15_000);
+}
+
 async function parseResponse<T>(res: Response): Promise<T> {
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) {
@@ -198,7 +264,11 @@ export async function createScratchWorkspaceApi(params: {
     body: JSON.stringify(params),
     cache: 'no-store',
   });
-  return parseResponse(res);
+  const data = await parseResponse<{ repo: RepoSummary }>(res);
+  if (data.repo?.id) {
+    void captureAndSaveRepoSnapshot(data.repo.id);
+  }
+  return data;
 }
 
 export async function cloneRepoApi(
@@ -247,6 +317,9 @@ export async function cloneRepoApi(
     tokenIgnored?: boolean;
     discardedLocalChanges?: boolean;
   }>(res);
+  if (data.repo?.id) {
+    void captureAndSaveRepoSnapshot(data.repo.id);
+  }
   return {
     ...data,
     tokenIgnored: Boolean(data.tokenIgnored || skippedInvalidToken),
@@ -307,6 +380,9 @@ export async function pullRepoApi(
     tokenIgnored?: boolean;
     discardedLocalChanges?: boolean;
   }>(res);
+  if (data.repo?.id) {
+    void captureAndSaveRepoSnapshot(data.repo.id);
+  }
   return {
     ...data,
     tokenIgnored: Boolean(data.tokenIgnored || skippedInvalidToken),
@@ -318,8 +394,14 @@ export async function fetchRepoTreeApi(repoId: string): Promise<{
   latestCommitChanges?: import('../types').CommitChangedFile[];
   latestCommitHash?: string;
 }> {
-  const res = await fetch(`/api/repos/${encodeURIComponent(repoId)}/tree`);
-  return parseResponse(res);
+  const res = await fetchWithRepoRestore(repoId, `/api/repos/${encodeURIComponent(repoId)}/tree`);
+  const data = await parseResponse<{
+    tree: TreeEntry[];
+    latestCommitChanges?: import('../types').CommitChangedFile[];
+    latestCommitHash?: string;
+  }>(res);
+  void ensureRepoSnapshotSaved(repoId);
+  return data;
 }
 
 export type EditorFileKind = 'text' | 'image' | 'svg' | 'pdf' | 'audio' | 'video' | 'binary';
@@ -341,7 +423,8 @@ export async function fetchRepoFileApi(
   repoId: string,
   filePath: string
 ): Promise<{ file: RepoFilePayload }> {
-  const res = await fetch(
+  const res = await fetchWithRepoRestore(
+    repoId,
     `/api/repos/${encodeURIComponent(repoId)}/file?path=${encodeURIComponent(filePath)}`
   );
   return parseResponse(res);
@@ -351,7 +434,8 @@ export async function fetchRepoFileUniversalApi(
   repoId: string,
   filePath: string
 ): Promise<{ file: RepoFilePayload }> {
-  const res = await fetch(
+  const res = await fetchWithRepoRestore(
+    repoId,
     `/api/repos/${encodeURIComponent(repoId)}/file?path=${encodeURIComponent(filePath)}&allowBinary=1`,
     { cache: 'no-store' }
   );
@@ -394,9 +478,11 @@ export interface PreviewSnapshot {
 }
 
 export async function fetchRepoPreviewApi(repoId: string): Promise<{ preview: PreviewSnapshot }> {
-  const res = await fetch(`/api/repos/${encodeURIComponent(repoId)}/preview`, {
-    cache: 'no-store',
-  });
+  const res = await fetchWithRepoRestore(
+    repoId,
+    `/api/repos/${encodeURIComponent(repoId)}/preview`,
+    { cache: 'no-store' }
+  );
   return parseResponse(res);
 }
 
@@ -418,12 +504,18 @@ export async function saveRepoFileApi(
   filePath: string,
   content: string
 ): Promise<{ saved: { path: string; size: number; savedAt: string } }> {
-  const res = await fetch(`/api/repos/${encodeURIComponent(repoId)}/file`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ path: filePath, content }),
-  });
-  return parseResponse(res);
+  const res = await fetchWithRepoRestore(
+    repoId,
+    `/api/repos/${encodeURIComponent(repoId)}/file`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: filePath, content }),
+    }
+  );
+  const data = await parseResponse<{ saved: { path: string; size: number; savedAt: string } }>(res);
+  void updateSnapshotFile(repoId, data.saved?.path || filePath, content);
+  return data;
 }
 
 export async function fetchRepoChangesApi(repoId: string): Promise<{
@@ -431,9 +523,11 @@ export async function fetchRepoChangesApi(repoId: string): Promise<{
   headHash?: string;
   isGitRepo: boolean;
 }> {
-  const res = await fetch(`/api/repos/${encodeURIComponent(repoId)}/diff`, {
-    cache: 'no-store',
-  });
+  const res = await fetchWithRepoRestore(
+    repoId,
+    `/api/repos/${encodeURIComponent(repoId)}/diff`,
+    { cache: 'no-store' }
+  );
   return parseResponse(res);
 }
 
@@ -450,7 +544,8 @@ export async function fetchRepoDiffApi(
     diff: string;
   };
 }> {
-  const res = await fetch(
+  const res = await fetchWithRepoRestore(
+    repoId,
     `/api/repos/${encodeURIComponent(repoId)}/diff?path=${encodeURIComponent(filePath)}`,
     { cache: 'no-store' }
   );
@@ -461,12 +556,20 @@ export async function revertRepoFileApi(
   repoId: string,
   filePath: string
 ): Promise<{ path: string; content: string; reverted: boolean }> {
-  const res = await fetch(`/api/repos/${encodeURIComponent(repoId)}/revert`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ path: filePath }),
-  });
-  return parseResponse(res);
+  const res = await fetchWithRepoRestore(
+    repoId,
+    `/api/repos/${encodeURIComponent(repoId)}/revert`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: filePath }),
+    }
+  );
+  const data = await parseResponse<{ path: string; content: string; reverted: boolean }>(res);
+  if (typeof data.content === 'string') {
+    void updateSnapshotFile(repoId, data.path || filePath, data.content);
+  }
+  return data;
 }
 
 export interface CommitWithFilesItem {
@@ -482,7 +585,8 @@ export async function fetchRepoCommitsWithFilesApi(
   repoId: string,
   limit = 3
 ): Promise<{ commits: CommitWithFilesItem[] }> {
-  const res = await fetch(
+  const res = await fetchWithRepoRestore(
+    repoId,
     `/api/repos/${encodeURIComponent(repoId)}/commits?limit=${encodeURIComponent(String(limit))}`,
     { cache: 'no-store' }
   );
@@ -503,6 +607,85 @@ export function getRepoDownloadZipUrl(
 ): string {
   const base = `/api/repos/${encodeURIComponent(repoId)}/download`;
   return opts?.flat ? `${base}?flat=1` : base;
+}
+
+export async function downloadRepoZipApi(
+  repoId: string,
+  opts?: { flat?: boolean }
+): Promise<void> {
+  const url = getRepoDownloadZipUrl(repoId, opts);
+  const res = await fetchWithRepoRestore(repoId, url, { method: 'GET', cache: 'no-store' }, 90_000);
+  if (!res.ok) {
+    await parseResponse(res);
+    return;
+  }
+  const blob = await res.blob();
+  const filename = extractFilenameFromHeader(
+    res.headers.get('content-disposition'),
+    `${repoId}-edited.zip`
+  );
+  triggerBlobDownload(blob, filename);
+}
+
+export async function downloadCommitArchiveApi(
+  repoId: string,
+  hash: string,
+  settings?: AISettings
+): Promise<void> {
+  const headers: Record<string, string> = {};
+  if (settings?.githubToken) {
+    const cleanedGh = sanitizeApiKey(settings.githubToken);
+    if (cleanedGh && !validateHeaderSafeToken(cleanedGh, 'توکن گیت‌هاب')) {
+      headers['x-github-token'] = cleanedGh;
+    }
+  }
+  const url = getCommitArchiveDownloadUrl(repoId, hash);
+  const res = await fetchWithRepoRestore(
+    repoId,
+    url,
+    { method: 'GET', headers, cache: 'no-store' },
+    90_000
+  );
+  if (!res.ok) {
+    await parseResponse(res);
+    return;
+  }
+  const blob = await res.blob();
+  const filename = extractFilenameFromHeader(
+    res.headers.get('content-disposition'),
+    `${repoId}-${hash.slice(0, 7)}.zip`
+  );
+  triggerBlobDownload(blob, filename);
+}
+
+export async function downloadCommitFileApi(
+  repoId: string,
+  hash: string,
+  filePath: string,
+  settings?: AISettings
+): Promise<void> {
+  const headers: Record<string, string> = {};
+  if (settings?.githubToken) {
+    const cleanedGh = sanitizeApiKey(settings.githubToken);
+    if (cleanedGh && !validateHeaderSafeToken(cleanedGh, 'توکن گیت‌هاب')) {
+      headers['x-github-token'] = cleanedGh;
+    }
+  }
+  const url = getCommitFileDownloadUrl(repoId, hash, filePath);
+  const res = await fetchWithRepoRestore(
+    repoId,
+    url,
+    { method: 'GET', headers, cache: 'no-store' },
+    60_000
+  );
+  if (!res.ok) {
+    await parseResponse(res);
+    return;
+  }
+  const blob = await res.blob();
+  const baseName = filePath.split('/').pop() || 'file';
+  const filename = extractFilenameFromHeader(res.headers.get('content-disposition'), baseName);
+  triggerBlobDownload(blob, filename);
 }
 
 export interface CodeEditorProposedEdit {
@@ -554,7 +737,8 @@ export async function runCodeEditorApi(params: {
   draftCount?: number;
 }> {
   const clientTimeoutMs = params.speedMode === 'fast' ? 75_000 : 135_000;
-  const res = await fetchWithTimeout(
+  const res = await fetchWithRepoRestore(
+    params.repoId,
     '/api/ai/code-editor',
     {
       method: 'POST',
@@ -616,7 +800,7 @@ export async function generateRoadmapApi(params: {
   referencedFiles: string[];
   modelsUsed?: string[];
 }> {
-  const res = await fetch('/api/ai/generate-roadmap', {
+  const res = await fetchWithRepoRestore(params.repoId, '/api/ai/generate-roadmap', {
     method: 'POST',
     headers: buildAIHeaders(params.settings, 'coding'),
     body: JSON.stringify({
@@ -673,7 +857,7 @@ export async function brainstormIdeaApi(params: {
   evaluation: IdeaEvaluation;
   referencedFiles: string[];
 }> {
-  const res = await fetch('/api/ai/brainstorm-idea', {
+  const res = await fetchWithRepoRestore(params.repoId, '/api/ai/brainstorm-idea', {
     method: 'POST',
     headers: buildAIHeaders(params.settings),
     body: JSON.stringify({
@@ -717,7 +901,7 @@ export async function refineIdeaApi(params: {
   } | null;
   referencedFiles: string[];
 }> {
-  const res = await fetch('/api/ai/refine-idea', {
+  const res = await fetchWithRepoRestore(params.repoId, '/api/ai/refine-idea', {
     method: 'POST',
     headers: buildAIHeaders(params.settings),
     body: JSON.stringify({
@@ -778,7 +962,7 @@ export async function reviewProjectApi(params: {
   modelsUsed?: string[];
   attempts?: AIAttemptTrace[];
 }> {
-  const res = await fetch('/api/ai/review-project', {
+  const res = await fetchWithRepoRestore(params.repoId, '/api/ai/review-project', {
     method: 'POST',
     headers: buildAIHeaders(params.settings, 'coding'),
     body: JSON.stringify({
@@ -821,7 +1005,7 @@ export async function runFinalAuditApi(params: {
   issues?: IssueItem[];
   repoId?: string;
 }): Promise<{ audit: ProjectAudit }> {
-  const res = await fetch('/api/ai/final-audit', {
+  const res = await fetchWithRepoRestore(params.repoId, '/api/ai/final-audit', {
     method: 'POST',
     headers: buildAIHeaders(params.settings, 'coding'),
     body: JSON.stringify({
@@ -858,7 +1042,7 @@ export async function refineIssueApi(params: {
   }> | null;
   referencedFiles: string[];
 }> {
-  const res = await fetch('/api/ai/refine-issue', {
+  const res = await fetchWithRepoRestore(params.repoId, '/api/ai/refine-issue', {
     method: 'POST',
     headers: buildAIHeaders(params.settings),
     body: JSON.stringify({
@@ -891,7 +1075,7 @@ export async function syncAfterPullApi(params: {
   issues: IssueItem[];
   monetizationSteps?: import('../types').MonetizationActionStep[];
 }): Promise<{ report: SyncReport }> {
-  const res = await fetch('/api/ai/sync-after-pull', {
+  const res = await fetchWithRepoRestore(params.repoId, '/api/ai/sync-after-pull', {
     method: 'POST',
     headers: buildAIHeaders(params.settings, 'coding'),
     body: JSON.stringify({
@@ -931,7 +1115,7 @@ export async function refineStageApi(params: {
   } | null;
   referencedFiles: string[];
 }> {
-  const res = await fetch('/api/ai/refine-stage', {
+  const res = await fetchWithRepoRestore(params.repoId, '/api/ai/refine-stage', {
     method: 'POST',
     headers: buildAIHeaders(params.settings),
     body: JSON.stringify({
@@ -978,7 +1162,7 @@ export async function chatWithProjectApi(params: {
   imageRequest?: { prompt: string; aspectRatio: string } | null;
   modelsUsed?: string[];
 }> {
-  const res = await fetch('/api/ai/chat', {
+  const res = await fetchWithRepoRestore(params.repoId, '/api/ai/chat', {
     method: 'POST',
     headers: buildAIHeaders(params.settings),
     body: JSON.stringify({
@@ -1016,7 +1200,7 @@ export async function chatWithReviewApi(params: {
   suggestedIssue: SuggestedReviewIssue | null;
   referencedFiles: string[];
 }> {
-  const res = await fetch('/api/ai/review-chat', {
+  const res = await fetchWithRepoRestore(params.repoId, '/api/ai/review-chat', {
     method: 'POST',
     headers: buildAIHeaders(params.settings),
     body: JSON.stringify({
@@ -1045,7 +1229,7 @@ export async function reviewComponentApi(params: {
   review: import('../types').ComponentDesignReview;
   originalTruncated: boolean;
 }> {
-  const res = await fetch('/api/ai/review-component', {
+  const res = await fetchWithRepoRestore(params.repoId, '/api/ai/review-component', {
     method: 'POST',
     headers: buildAIHeaders(params.settings, 'coding'),
     body: JSON.stringify({
@@ -1121,7 +1305,7 @@ export async function analyzeMonetizationApi(params: {
   review?: ProjectReview;
   repoId?: string;
 }): Promise<{ analysis: import('../types').MonetizationAnalysis }> {
-  const res = await fetch('/api/ai/analyze-monetization', {
+  const res = await fetchWithRepoRestore(params.repoId, '/api/ai/analyze-monetization', {
     method: 'POST',
     headers: buildAIHeaders(params.settings),
     body: JSON.stringify({
@@ -1148,7 +1332,7 @@ export async function chatWithMonetizationApi(params: {
   focusTopic?: string;
   history: ChatMessage[];
 }): Promise<{ reply: string; referencedFiles: string[] }> {
-  const res = await fetch('/api/ai/monetization-chat', {
+  const res = await fetchWithRepoRestore(params.repoId, '/api/ai/monetization-chat', {
     method: 'POST',
     headers: buildAIHeaders(params.settings),
     body: JSON.stringify({
@@ -1170,10 +1354,14 @@ export async function chatWithMonetizationApi(params: {
 export async function fetchBackendScanApi(
   repoId: string
 ): Promise<{ scan: import('../types').BackendScanSnapshot }> {
-  const res = await fetch(`/api/repos/${encodeURIComponent(repoId)}/backend-scan`, {
-    method: 'GET',
-    cache: 'no-store',
-  });
+  const res = await fetchWithRepoRestore(
+    repoId,
+    `/api/repos/${encodeURIComponent(repoId)}/backend-scan`,
+    {
+      method: 'GET',
+      cache: 'no-store',
+    }
+  );
   return parseResponse(res);
 }
 
@@ -1188,7 +1376,7 @@ export async function analyzeBackendApi(params: {
   analysis: import('../types').BackendAnalysis;
   scan: import('../types').BackendScanSnapshot;
 }> {
-  const res = await fetch('/api/ai/analyze-backend', {
+  const res = await fetchWithRepoRestore(params.repoId, '/api/ai/analyze-backend', {
     method: 'POST',
     headers: buildAIHeaders(params.settings, 'coding'),
     body: JSON.stringify({
@@ -1212,7 +1400,7 @@ export async function runBrowserTestApi(params: {
   repoId?: string;
   attachments?: ChatAttachment[];
 }): Promise<{ report: import('../types').BrowserTestReport }> {
-  const res = await fetch('/api/ai/browser-test', {
+  const res = await fetchWithRepoRestore(params.repoId, '/api/ai/browser-test', {
     method: 'POST',
     headers: buildAIHeaders(params.settings),
     body: JSON.stringify({
@@ -1241,7 +1429,9 @@ export async function deleteRepoApi(repoId: string): Promise<{ ok: boolean }> {
     method: 'DELETE',
     cache: 'no-store',
   });
-  return parseResponse(res);
+  const data = await parseResponse<{ ok: boolean }>(res);
+  void deleteRepoSnapshot(repoId);
+  return data;
 }
 
 export async function goalAdvisorApi(params: {
@@ -1259,7 +1449,7 @@ export async function goalAdvisorApi(params: {
   referencedFiles: string[];
   modelsUsed?: string[];
 }> {
-  const res = await fetch('/api/ai/goal-advisor', {
+  const res = await fetchWithRepoRestore(params.repoId, '/api/ai/goal-advisor', {
     method: 'POST',
     headers: buildAIHeaders(params.settings),
     body: JSON.stringify({
@@ -1294,7 +1484,7 @@ export async function ideasChatApi(params: {
   referencedFiles: string[];
   modelsUsed?: string[];
 }> {
-  const res = await fetch('/api/ai/ideas-chat', {
+  const res = await fetchWithRepoRestore(params.repoId, '/api/ai/ideas-chat', {
     method: 'POST',
     headers: buildAIHeaders(params.settings),
     body: JSON.stringify({

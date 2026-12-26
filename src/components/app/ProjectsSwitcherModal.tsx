@@ -13,14 +13,12 @@ interface ProjectsSwitcherModalProps {
   repoSyncStatuses: RepoSyncMap;
   pullingProjectIds: Record<string, boolean>;
   pullingAllRepos: boolean;
-  autoPullEnabled: boolean;
   searchQuery: string;
   openSidebarMenuId: string | null;
   onSearchChange: (q: string) => void;
   onClose: () => void;
   onPullAll: () => void;
   onOpenNewProject: () => void;
-  onToggleAutoPull: () => void;
   onSelectProject: (project: ProjectData) => void;
   onPullProject: (project: ProjectData) => void;
   onDeleteProject: (id: string) => void;
@@ -35,14 +33,12 @@ export const ProjectsSwitcherModal = memo(function ProjectsSwitcherModal({
   repoSyncStatuses,
   pullingProjectIds,
   pullingAllRepos,
-  autoPullEnabled,
   searchQuery,
   openSidebarMenuId,
   onSearchChange,
   onClose,
   onPullAll,
   onOpenNewProject,
-  onToggleAutoPull,
   onSelectProject,
   onPullProject,
   onDeleteProject,
@@ -108,38 +104,7 @@ export const ProjectsSwitcherModal = memo(function ProjectsSwitcherModal({
               </div>
             </div>
 
-            <div className="px-4 py-3 border-b border-zinc-100 dark:border-white/[0.06] space-y-2.5 shrink-0">
-              {projects.some((p) => Boolean(p.repoId || p.repoUrl)) && (
-                <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-zinc-50 dark:bg-white/[0.03] border border-zinc-200/80 dark:border-white/[0.08]">
-                  <div className="min-w-0">
-                    <span className="block text-[11px] font-medium text-zinc-700 dark:text-zinc-200">
-                      Pull خودکار گیت‌هاب
-                    </span>
-                    <span className="block text-[10px] text-zinc-500 dark:text-zinc-400">
-                      حین باز بودن کد ادیتور یا وجود تغییر محلی متوقف می‌شود
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={autoPullEnabled}
-                    onClick={onToggleAutoPull}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[10.5px] font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
-                      autoPullEnabled
-                        ? 'bg-[#10b981]/10 text-emerald-700 dark:text-[#10b981] border-[#10b981]/30'
-                        : 'bg-zinc-100 dark:bg-white/5 text-zinc-500 dark:text-[#a1a1aa] border-zinc-200 dark:border-white/[0.08]'
-                    }`}
-                  >
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full ${
-                        autoPullEnabled ? 'bg-[#10b981]' : 'bg-zinc-500'
-                      }`}
-                    />
-                    <span>{autoPullEnabled ? 'فعال' : 'خاموش'}</span>
-                  </button>
-                </div>
-              )}
-
+            <div className="px-4 py-3 border-b border-zinc-100 dark:border-white/[0.06] shrink-0">
               <div className="relative">
                 <Search className="w-3.5 h-3.5 text-zinc-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
@@ -190,10 +155,10 @@ export const ProjectsSwitcherModal = memo(function ProjectsSwitcherModal({
                       className={`relative flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-xs transition-colors border ${
                         isActive
                           ? isOutOfSync
-                            ? 'bg-amber-500/[0.08] dark:bg-amber-500/[0.08] text-zinc-900 dark:text-[#f4f4f5] border-amber-500/45 font-semibold'
+                            ? 'bg-emerald-500/[0.06] dark:bg-white/[0.06] text-zinc-900 dark:text-[#f4f4f5] border-zinc-300 dark:border-white/[0.18] font-semibold'
                             : 'bg-emerald-500/[0.08] dark:bg-[#00d294]/[0.07] text-zinc-900 dark:text-[#f4f4f5] border-emerald-500/35 dark:border-[#00d294]/35 font-semibold'
                           : isOutOfSync
-                          ? 'text-zinc-800 dark:text-amber-100 border-amber-500/25 bg-amber-500/[0.04] hover:bg-amber-500/[0.08]'
+                          ? 'text-zinc-800 dark:text-zinc-200 border-zinc-200/80 dark:border-white/[0.1] bg-zinc-50/70 dark:bg-white/[0.03] hover:bg-zinc-100 dark:hover:bg-white/[0.06]'
                           : 'text-zinc-700 dark:text-[#a1a1aa] border-transparent hover:bg-zinc-100 dark:hover:bg-white/[0.04] hover:dark:text-[#f4f4f5]'
                       }`}
                     >
@@ -215,7 +180,7 @@ export const ProjectsSwitcherModal = memo(function ProjectsSwitcherModal({
                                     ? 'تغییر جدید روی گیت‌هاب ثبت شده — نیاز به Pull'
                                     : syncInfo?.error || 'وضعیت نامشخص — دوباره Pull کنید'
                                 }
-                                className="block w-2.5 h-2.5 rounded-full bg-amber-400 ring-2 ring-amber-500/30 animate-pulse"
+                                className="block w-2.5 h-2.5 rounded-full bg-emerald-500/60 dark:bg-[#00d294]/70 ring-2 ring-emerald-500/20"
                               />
                             ) : isVerifiedSynced ? (
                               <CheckCircle2
@@ -225,12 +190,12 @@ export const ProjectsSwitcherModal = memo(function ProjectsSwitcherModal({
                             ) : (
                               <span
                                 title="در انتظار بررسی با گیت‌هاب"
-                                className="block w-2 h-2 rounded-full bg-amber-400/70"
+                                className="block w-2 h-2 rounded-full bg-zinc-400 dark:bg-zinc-500"
                               />
                             )
                           ) : p.repoUrl ? (
                             <GitBranch
-                              className="w-3.5 h-3.5 text-amber-500"
+                              className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400"
                               aria-label="دارای لینک گیت‌هاب — آماده Pull/کلون"
                             />
                           ) : (
@@ -247,7 +212,7 @@ export const ProjectsSwitcherModal = memo(function ProjectsSwitcherModal({
                               <span
                                 className={`shrink-0 px-1.5 py-0.5 rounded-md text-[9.5px] font-semibold ${
                                   isOutOfSync
-                                    ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                    ? 'bg-zinc-200/80 dark:bg-white/[0.1] text-zinc-700 dark:text-zinc-200'
                                     : 'bg-emerald-500/15 text-emerald-700 dark:text-[#00d294]'
                                 }`}
                               >
@@ -279,7 +244,7 @@ export const ProjectsSwitcherModal = memo(function ProjectsSwitcherModal({
                             aria-label={`Pull ${p.name}`}
                             className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border disabled:opacity-45 text-[11px] font-medium cursor-pointer transition-colors ${
                               isOutOfSync
-                                ? 'border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300 hover:bg-amber-500/25'
+                                ? 'border-zinc-300 dark:border-white/[0.14] bg-zinc-100 dark:bg-white/[0.06] text-zinc-800 dark:text-zinc-200 hover:border-emerald-500/40 dark:hover:border-[#00d294]/40 hover:text-emerald-700 dark:hover:text-[#00d294]'
                                 : 'border-emerald-500/30 dark:border-[#00d294]/30 bg-emerald-500/10 text-emerald-700 dark:text-[#00d294] hover:bg-emerald-500/20'
                             }`}
                           >
@@ -291,20 +256,18 @@ export const ProjectsSwitcherModal = memo(function ProjectsSwitcherModal({
                             <span>{p.repoId ? 'Pull' : 'کلون'}</span>
                           </button>
                         )}
-                        {projects.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onDeleteProject(p.id);
-                            }}
-                            title="حذف پروژه"
-                            aria-label={`حذف ${p.name}`}
-                            className="p-1.5 rounded-lg text-zinc-400 hover:text-red-500 hover:bg-red-500/10 cursor-pointer transition-colors"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeleteProject(p.id);
+                          }}
+                          title="حذف پروژه"
+                          aria-label={`حذف ${p.name}`}
+                          className="p-1.5 rounded-lg text-zinc-400 hover:text-red-500 hover:bg-red-500/10 cursor-pointer transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       </div>
                     </div>
                   );
@@ -362,20 +325,18 @@ export const ProjectsSwitcherModal = memo(function ProjectsSwitcherModal({
                   <span>{menuProject.repoId ? 'دریافت تغییرات (Pull)' : 'کلون مخزن'}</span>
                 </button>
               )}
-              {projects.length > 1 && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onCloseSidebarMenu();
-                    onDeleteProject(menuProject.id);
-                  }}
-                  className="w-full flex items-center gap-2.5 px-4 py-3 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-500/10 text-right cursor-pointer"
-                >
-                  <Trash2 className="w-4 h-4" />
-                  <span>حذف پروژه</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onCloseSidebarMenu();
+                  onDeleteProject(menuProject.id);
+                }}
+                className="w-full flex items-center gap-2.5 px-4 py-3 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-500/10 text-right cursor-pointer"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>حذف پروژه</span>
+              </button>
             </div>
           </div>
         </div>

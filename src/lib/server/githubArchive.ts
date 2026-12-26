@@ -25,6 +25,7 @@ const IGNORED_DIRS = new Set([
 
 export interface StoredCommitEntry {
   hash: string;
+  fullHash?: string;
   date: string;
   message: string;
 }
@@ -291,6 +292,7 @@ export async function downloadRepoViaGitHubApi(
         const firstLine = String(c.commit?.message || '').split('\n')[0]?.trim() || '';
         return {
           hash: String(c.sha || '').slice(0, 7),
+          fullHash: String(c.sha || '').trim() || undefined,
           date: shortDate,
           message: firstLine,
         };
@@ -348,4 +350,33 @@ export async function fetchGitHubRemoteHeadSha(
   }
   const sha = (await res.text()).trim();
   return /^[0-9a-f]{7,40}$/i.test(sha) ? sha : null;
+}
+
+/**
+ * Downloads the complete repository snapshot ZIP at a specific commit SHA via GitHub API.
+ * Used as a fallback when local .git history is unavailable (e.g. serverless / Vercel).
+ */
+export async function fetchCommitZipballViaGitHubApi(
+  owner: string,
+  repo: string,
+  commitRef: string,
+  githubToken?: string
+): Promise<{ buffer: Buffer; tokenIgnored: boolean }> {
+  const hadToken = Boolean(githubToken && githubToken.trim());
+  const { res, tokenIgnored } = await fetchGitHubWithTokenFallback(
+    `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/zipball/${encodeURIComponent(commitRef)}`,
+    {
+      githubToken,
+      accept: 'application/vnd.github+json',
+      timeoutMs: 45_000,
+    }
+  );
+  if (!res.ok) {
+    throw formatGitHubApiError(res.status, hadToken && !tokenIgnored, 'clone');
+  }
+  const buffer = Buffer.from(await res.arrayBuffer());
+  if (buffer.length > MAX_TOTAL_BYTES) {
+    throw new Error('حجم آرشیو این کامیت بیش از سقف مجاز (۴۵ مگابایت) است.');
+  }
+  return { buffer, tokenIgnored };
 }

@@ -266,7 +266,7 @@ export function StageRefineDrawer({
 
           {loading && (
             <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-              <Loader2 className="w-4 h-4 animate-spin text-amber-500" />
+              <Loader2 className="w-4 h-4 animate-spin text-emerald-600 dark:text-[#00d294]" />
               <span>در حال بررسی ریپازیتوری و تنظیم پیشنهاد جدید...</span>
             </div>
           )}

@@ -12,6 +12,7 @@ import {
 } from './gitService';
 import { buildZipBuffer, type ZipEntry } from './projectZip';
 import { isSensitiveRepoFile } from './fileTypes';
+import { fetchCommitZipballViaGitHubApi } from './githubArchive';
 
 const execFileAsync = promisify(execFile);
 
@@ -359,12 +360,12 @@ export async function getRepoRecentCommitsWithFiles(
     try {
       const metaRaw = await fs.readFile(path.join(repoDir, '.masirsaz-meta.json'), 'utf-8');
       const meta = JSON.parse(metaRaw) as {
-        commits?: Array<{ hash: string; date: string; message: string }>;
+        commits?: Array<{ hash: string; fullHash?: string; date: string; message: string }>;
         latestCommitFiles?: CommitChangedFile[];
       };
       return (meta.commits || []).slice(0, safeLimit).map((c, idx) => ({
         hash: c.hash,
-        fullHash: c.hash,
+        fullHash: c.fullHash || c.hash,
         date: c.date,
         message: c.message,
         isHead: idx === 0,
@@ -447,20 +448,57 @@ export async function getCommitFileContent(
 
 export async function createCommitZipArchive(
   repoId: string,
-  commitHash: string
+  commitHash: string,
+  opts?: { githubToken?: string }
 ): Promise<{ buffer: Buffer; filename: string }> {
   const safeHash = assertValidCommitHash(commitHash);
   const repoDir = resolveSafeRepoDir(repoId);
-  const gitPresent = await hasGitDir(repoDir);
-  if (!gitPresent) {
-    throw new Error('ساخت آرشیو کامیت فقط برای مخازن دارای تاریخچه git امکان‌پذیر است.');
-  }
   const shortHash = safeHash.slice(0, 7);
-  const buffer = await runGitBuffer(
-    repoDir,
-    ['archive', '--format=zip', `--prefix=repo-${shortHash}/`, safeHash],
-    45_000,
-    MAX_ZIP_TOTAL_BYTES
+  const gitPresent = await hasGitDir(repoDir);
+
+  if (gitPresent) {
+    const buffer = await runGitBuffer(
+      repoDir,
+      ['archive', '--format=zip', `--prefix=repo-${shortHash}/`, safeHash],
+      45_000,
+      MAX_ZIP_TOTAL_BYTES
+    );
+    return {
+      buffer,
+      filename: `${path.basename(repoDir)}-${shortHash}.zip`,
+    };
+  }
+
+  // Fallback for serverless / github_api mode: download the full project ZIP at this exact commit from GitHub.
+  type ArchiveMeta = {
+    owner?: string;
+    repo?: string;
+    commits?: Array<{ hash?: string; fullHash?: string }>;
+    isLocalScratch?: boolean;
+  };
+  let meta: ArchiveMeta | undefined;
+  try {
+    const raw = await fs.readFile(path.join(repoDir, '.masirsaz-meta.json'), 'utf-8');
+    meta = JSON.parse(raw) as ArchiveMeta;
+  } catch {
+    meta = undefined;
+  }
+
+  if (!meta || meta.isLocalScratch || !meta.owner || !meta.repo) {
+    throw new Error('ساخت آرشیو کامل کامیت فقط برای مخازن متصل به گیت‌هاب امکان‌پذیر است.');
+  }
+
+  const matched = (meta.commits || []).find(
+    (c) =>
+      c.fullHash?.toLowerCase() === safeHash.toLowerCase() ||
+      c.hash?.toLowerCase() === shortHash.toLowerCase()
+  );
+  const resolvedRef = matched?.fullHash || safeHash;
+  const { buffer } = await fetchCommitZipballViaGitHubApi(
+    meta.owner,
+    meta.repo,
+    resolvedRef,
+    opts?.githubToken
   );
   return {
     buffer,
@@ -533,4 +571,211 @@ export async function createWorkingTreeZipArchive(
     buffer: buildZipBuffer(entries),
     filename: isLocal ? `${cleanName}.zip` : `${cleanName}-edited.zip`,
   };
+}
+
+export interface RepoSnapshotMeta {
+  id: string;
+  url: string;
+  owner: string;
+  repo: string;
+  mode?: 'git' | 'github_api' | 'local_scratch';
+  isLocalScratch?: boolean;
+  branch?: string;
+  headSha?: string;
+  lastSyncedAt?: string;
+  lastEditedAt?: string;
+  commits?: Array<{ hash: string; fullHash?: string; date: string; message: string }>;
+  latestCommitFiles?: CommitChangedFile[];
+}
+
+export interface RepoSnapshotFile {
+  path: string;
+  content: string;
+}
+
+const MAX_SNAPSHOT_FILE_BYTES = 450 * 1024;
+const MAX_SNAPSHOT_TOTAL_BYTES = 15 * 1024 * 1024;
+const MAX_SNAPSHOT_FILE_COUNT = 2_000;
+
+export async function exportRepoTextSnapshot(repoId: string): Promise<{
+  meta: RepoSnapshotMeta;
+  files: RepoSnapshotFile[];
+  totalBytes: number;
+  truncated: boolean;
+}> {
+  const repoDir = resolveSafeRepoDir(repoId);
+  await fs.access(repoDir);
+
+  let rawMeta: Partial<RepoSnapshotMeta> = {};
+  try {
+    const raw = await fs.readFile(path.join(repoDir, '.masirsaz-meta.json'), 'utf-8');
+    rawMeta = JSON.parse(raw) as Partial<RepoSnapshotMeta>;
+  } catch {
+    rawMeta = {};
+  }
+
+  let commits = Array.isArray(rawMeta.commits) ? rawMeta.commits.slice(0, 10) : [];
+  if (commits.length === 0 && (await hasGitDir(repoDir))) {
+    const recent = await getRepoRecentCommitsWithFiles(repoId, 5).catch(() => []);
+    commits = recent.map((c) => ({
+      hash: c.hash,
+      fullHash: c.fullHash,
+      date: c.date,
+      message: c.message,
+    }));
+  }
+
+  const meta: RepoSnapshotMeta = {
+    id: rawMeta.id || repoId,
+    url: rawMeta.url || '',
+    owner: rawMeta.owner || '',
+    repo: rawMeta.repo || path.basename(repoDir),
+    mode: rawMeta.isLocalScratch ? 'local_scratch' : rawMeta.mode || 'github_api',
+    isLocalScratch: Boolean(rawMeta.isLocalScratch),
+    branch: rawMeta.branch,
+    headSha: rawMeta.headSha,
+    lastSyncedAt: rawMeta.lastSyncedAt,
+    lastEditedAt: rawMeta.lastEditedAt,
+    commits,
+    latestCommitFiles: Array.isArray(rawMeta.latestCommitFiles)
+      ? rawMeta.latestCommitFiles.slice(0, 120)
+      : undefined,
+  };
+
+  const files: RepoSnapshotFile[] = [];
+  let totalBytes = 0;
+  let truncated = false;
+
+  async function walk(currentDir: string, relDir: string) {
+    if (truncated) return;
+    const items = await fs.readdir(currentDir, { withFileTypes: true });
+    items.sort((a, b) => a.name.localeCompare(b.name));
+
+    for (const item of items) {
+      if (truncated) return;
+      if (item.isSymbolicLink()) continue;
+      const fullPath = path.join(currentDir, item.name);
+      const relPath = relDir ? `${relDir}/${item.name}` : item.name;
+      if (item.isDirectory()) {
+        if (ZIP_IGNORED_DIRS.has(item.name)) continue;
+        await walk(fullPath, relPath);
+      } else if (item.isFile()) {
+        if (shouldSkipZipFile(item.name) || isSensitiveRepoFile(relPath)) continue;
+        const st = await fs.stat(fullPath).catch(() => null);
+        if (!st || st.size > MAX_SNAPSHOT_FILE_BYTES) continue;
+        if (files.length >= MAX_SNAPSHOT_FILE_COUNT || totalBytes + st.size > MAX_SNAPSHOT_TOTAL_BYTES) {
+          truncated = true;
+          return;
+        }
+        const buf = await fs.readFile(fullPath).catch(() => null);
+        if (!buf || buf.subarray(0, 4096).includes(0)) continue;
+        totalBytes += buf.length;
+        files.push({
+          path: relPath,
+          content: buf.toString('utf-8'),
+        });
+      }
+    }
+  }
+
+  await walk(repoDir, '');
+  return { meta, files, totalBytes, truncated };
+}
+
+export async function restoreRepoTextSnapshot(
+  repoId: string,
+  payload: {
+    meta?: Partial<RepoSnapshotMeta>;
+    files?: unknown[];
+    append?: boolean;
+    onlyIfMissing?: boolean;
+  }
+): Promise<{ restored: boolean; alreadyExists?: boolean; fileCount: number; repoId: string }> {
+  const repoDir = resolveSafeRepoDir(repoId);
+  const append = payload.append === true;
+  const onlyIfMissing = payload.onlyIfMissing !== false;
+
+  if (!append && onlyIfMissing) {
+    try {
+      const existing = await fs.readdir(repoDir);
+      if (existing.length > 0) {
+        return { restored: false, alreadyExists: true, fileCount: 0, repoId };
+      }
+    } catch {
+      // Directory does not exist yet — safe to restore from browser snapshot.
+    }
+  }
+
+  await fs.mkdir(repoDir, { recursive: true });
+
+  const incomingFiles = Array.isArray(payload.files) ? payload.files : [];
+  let writtenCount = 0;
+  let totalBytes = 0;
+
+  for (const item of incomingFiles) {
+    if (writtenCount >= MAX_SNAPSHOT_FILE_COUNT || totalBytes >= MAX_SNAPSHOT_TOTAL_BYTES) break;
+    if (!item || typeof item !== 'object') continue;
+    const rawPath = String((item as { path?: unknown }).path || '')
+      .replace(/\\/g, '/')
+      .replace(/^\/+/, '')
+      .trim();
+    const content = (item as { content?: unknown }).content;
+    if (!rawPath || typeof content !== 'string') continue;
+    if (rawPath === '.masirsaz-meta.json' || rawPath.startsWith('.git/') || isSensitiveRepoFile(rawPath)) {
+      continue;
+    }
+
+    let resolved: ReturnType<typeof resolveSafeFileInRepo>;
+    try {
+      resolved = resolveSafeFileInRepo(repoId, rawPath);
+    } catch {
+      continue;
+    }
+
+    const buf = Buffer.from(content, 'utf-8');
+    if (buf.length > MAX_EDIT_BYTES || buf.includes(0)) continue;
+    if (totalBytes + buf.length > MAX_SNAPSHOT_TOTAL_BYTES) break;
+
+    await assertNoSymlinkInPath(repoDir, resolved.normalizedRel);
+    const parentDir = path.dirname(resolved.filePath);
+    if (parentDir !== repoDir && !parentDir.startsWith(repoDir + path.sep)) {
+      continue;
+    }
+    await fs.mkdir(parentDir, { recursive: true });
+    await fs.writeFile(resolved.filePath, buf);
+    totalBytes += buf.length;
+    writtenCount += 1;
+  }
+
+  // Write metadata on the first chunk (or when missing) so commits, owner/repo, and timestamps survive restarts.
+  const metaPath = path.join(repoDir, '.masirsaz-meta.json');
+  const shouldWriteMeta =
+    !append ||
+    !(await fs
+      .access(metaPath)
+      .then(() => true)
+      .catch(() => false));
+  if (shouldWriteMeta) {
+    const incomingMeta = payload.meta || {};
+    const safeMeta: RepoSnapshotMeta = {
+      id: repoId,
+      url: String(incomingMeta.url || '').slice(0, 500),
+      owner: String(incomingMeta.owner || '').slice(0, 120),
+      repo: String(incomingMeta.repo || path.basename(repoDir)).slice(0, 180),
+      mode: incomingMeta.isLocalScratch ? 'local_scratch' : 'github_api',
+      isLocalScratch: Boolean(incomingMeta.isLocalScratch),
+      branch: incomingMeta.branch ? String(incomingMeta.branch).slice(0, 120) : undefined,
+      headSha: incomingMeta.headSha ? String(incomingMeta.headSha).slice(0, 64) : undefined,
+      lastSyncedAt: incomingMeta.lastSyncedAt || new Date().toISOString(),
+      lastEditedAt: incomingMeta.lastEditedAt,
+      commits: Array.isArray(incomingMeta.commits) ? incomingMeta.commits.slice(0, 10) : [],
+      latestCommitFiles: Array.isArray(incomingMeta.latestCommitFiles)
+        ? incomingMeta.latestCommitFiles.slice(0, 120)
+        : undefined,
+    };
+    await fs.writeFile(metaPath, JSON.stringify(safeMeta, null, 2), 'utf-8');
+  }
+
+  invalidateRepoContextCache(repoId);
+  return { restored: true, fileCount: writtenCount, repoId };
 }

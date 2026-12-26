@@ -33,8 +33,8 @@ import type {
 import {
   cloneRepoApi,
   fetchRepoFileApi,
+  downloadRepoZipApi,
   fetchRepoTreeApi,
-  getRepoDownloadZipUrl,
   PullBlockedByLocalChangesError,
   pullRepoApi,
   type RemoteUpdateStatus,
@@ -55,9 +55,9 @@ const CHANGE_STATUS_META: Record<
     label: 'ویرایش‌شده',
     short: 'M',
     chipClass:
-      'border-amber-400/60 bg-emerald-50/90 dark:bg-amber-950/35 text-amber-800 dark:text-amber-200 hover:bg-emerald-100 dark:hover:bg-amber-950/60',
-    badgeClass: 'bg-amber-500/20 text-emerald-700 dark:text-[#00d294]',
-    viewerBadgeClass: 'border-amber-500/40 bg-amber-500/15 text-amber-300',
+      'border-slate-300 dark:border-white/[0.14] bg-slate-100/90 dark:bg-white/[0.06] text-slate-800 dark:text-zinc-200 hover:bg-slate-200/80 dark:hover:bg-white/[0.1]',
+    badgeClass: 'bg-emerald-500/15 text-emerald-700 dark:text-[#00d294]',
+    viewerBadgeClass: 'border-white/[0.18] bg-white/[0.08] text-zinc-200',
   },
   added: {
     label: 'جدید',
@@ -482,14 +482,18 @@ export function RepoView({
 
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
           {project.repoId && project.repoMeta?.isLocalScratch && (
-            <a
-              href={getRepoDownloadZipUrl(project.repoId, { flat: true })}
-              download
-              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-[#00d294] text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap"
+            <button
+              type="button"
+              onClick={() => {
+                void downloadRepoZipApi(project.repoId!, { flat: true }).catch((err) => {
+                  setError(err instanceof Error ? err.message : 'خطا در دانلود فایل ZIP پروژه.');
+                });
+              }}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-[#00d294] text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
             >
               <Download className="w-4 h-4" />
               <span>دانلود ZIP</span>
-            </a>
+            </button>
           )}
           {project.repoId && !project.repoMeta?.isLocalScratch && !addingNew && (
             <button
@@ -624,13 +628,13 @@ export function RepoView({
         </div>
       )}
       {tokenWarning && (
-        <div className="rounded-xl border border-amber-400/50 bg-amber-50/80 dark:bg-amber-950/25 px-3.5 py-2.5 text-xs leading-6 text-amber-800 dark:text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div className="rounded-xl border border-slate-300 dark:border-white/[0.12] bg-slate-100/80 dark:bg-white/[0.04] px-3.5 py-2.5 text-xs leading-6 text-slate-700 dark:text-zinc-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <span>{tokenWarning}</span>
           {onOpenSettings && (
             <button
               type="button"
               onClick={onOpenSettings}
-              className="inline-flex items-center justify-center px-3 py-1.5 rounded-lg border border-amber-400/60 bg-white dark:bg-[#09090b] hover:bg-amber-100/70 dark:hover:bg-amber-950/50 text-amber-800 dark:text-amber-200 text-xs font-medium cursor-pointer whitespace-nowrap shrink-0"
+              className="inline-flex items-center justify-center px-3 py-1.5 rounded-lg border border-slate-300 dark:border-white/[0.14] bg-white dark:bg-[#09090b] hover:border-emerald-500/40 text-slate-800 dark:text-zinc-200 text-xs font-medium cursor-pointer whitespace-nowrap shrink-0"
             >
               اصلاح توکن در تنظیمات
             </button>
@@ -752,10 +756,10 @@ export function RepoView({
                 className={`relative w-[248px] sm:w-[272px] shrink-0 snap-start rounded-2xl border p-3.5 transition-all flex flex-col justify-between gap-2.5 text-right cursor-pointer ${
                   isActive
                     ? isOutOfSync
-                      ? 'border-amber-500/60 bg-amber-500/[0.08] ring-1 ring-amber-500/25'
+                      ? 'border-slate-300 dark:border-white/[0.18] bg-slate-100/80 dark:bg-white/[0.06] ring-1 ring-slate-300/60 dark:ring-white/[0.1]'
                       : 'border-emerald-500/50 dark:border-[#00d294]/50 bg-emerald-50/60 dark:bg-[#00d294]/[0.07] ring-1 ring-emerald-500/20 dark:ring-[#00d294]/20'
                     : isOutOfSync
-                    ? 'border-amber-500/40 bg-amber-500/[0.05] hover:bg-amber-500/[0.09]'
+                    ? 'border-slate-200 dark:border-white/[0.12] bg-slate-50/80 dark:bg-white/[0.03] hover:border-slate-300 dark:hover:border-white/[0.2]'
                     : 'border-slate-200 dark:border-white/[0.08] bg-slate-50/60 dark:bg-[#09090b]/60 hover:border-emerald-400/40 dark:hover:border-[#00d294]/35 hover:bg-white dark:hover:bg-[#09090b]'
                 }`}
               >
@@ -768,9 +772,9 @@ export function RepoView({
                             title={
                               hasLocalEdits
                                 ? `${localModifiedCount} فایل محلی ویرایش شده — قبل از Pull دانلود کنید`
-                                : 'با آخرین کامیت گیت‌هاب یکی نیست — حتماً Pull کنید'
+                                : 'با آخرین کامیت گیت‌هاب یکی نیست — در صورت نیاز Pull کنید'
                             }
-                            className="w-2.5 h-2.5 rounded-full bg-amber-400 ring-2 ring-amber-500/30 animate-pulse shrink-0"
+                            className="w-2.5 h-2.5 rounded-full bg-emerald-500/60 dark:bg-[#00d294]/70 ring-2 ring-emerald-500/20 shrink-0"
                           />
                         ) : isVerifiedSynced ? (
                           <CheckCircle2
@@ -778,7 +782,7 @@ export function RepoView({
                             aria-label="همگام با آخرین کامیت گیت‌هاب"
                           />
                         ) : (
-                          <span className="w-2 h-2 rounded-full bg-amber-400/60 shrink-0" />
+                          <span className="w-2 h-2 rounded-full bg-slate-400 dark:bg-zinc-500 shrink-0" />
                         )
                       ) : (
                         <span className="w-2 h-2 rounded-full bg-slate-300 dark:bg-slate-600 shrink-0" />
@@ -852,7 +856,7 @@ export function RepoView({
 
                   <div className="flex items-center gap-1 shrink-0">
                     {isOutOfSync ? (
-                      <span className="inline-flex items-center rounded-md bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300 shrink-0">
+                      <span className="inline-flex items-center rounded-md bg-slate-200/80 dark:bg-white/[0.1] px-2 py-0.5 text-[10px] font-semibold text-slate-700 dark:text-zinc-200 shrink-0">
                         {hasLocalEdits
                           ? `${localModifiedCount} تغییر محلی`
                           : hasRemoteUpdates || syncEntry?.state === 'needs_pull'
@@ -910,7 +914,7 @@ export function RepoView({
         if (!menuProject) return null;
         const isActive = menuProject.id === project.id;
         const isPulling = Boolean(pullingProjectIds[menuProject.id]);
-        const canDelete = Boolean(onDeleteProject && projects.length > 1);
+        const canDelete = Boolean(onDeleteProject);
         const isConfirmingDelete = confirmDeleteId === menuProject.id;
         return (
           <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 sm:p-4">
@@ -1067,18 +1071,18 @@ export function RepoView({
 
       {/* Files changed in the latest commit (collapsible accordion) */}
       {project.repoId && latestCommitChanges.length > 0 && (
-        <section className="rounded-xl border border-amber-500/30 bg-white dark:bg-[#18181b] overflow-hidden">
+        <section className="rounded-xl border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#18181b] overflow-hidden">
           <button
             type="button"
             onClick={() => setChangesOpen((v) => !v)}
             className="w-full flex items-center justify-between gap-2 px-3.5 sm:px-4 py-3 text-right hover:bg-slate-50 dark:hover:bg-white/[0.03] transition-colors cursor-pointer"
           >
             <div className="flex items-center gap-2 min-w-0">
-              <GitCommitHorizontal className="w-4 h-4 text-amber-500 shrink-0" />
+              <GitCommitHorizontal className="w-4 h-4 text-emerald-600 dark:text-[#00d294] shrink-0" />
               <h2 className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
                 فایل‌های تغییریافته در آخرین کامیت
               </h2>
-              <span className="inline-flex items-center rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-700 dark:text-amber-300 tabular-nums shrink-0">
+              <span className="inline-flex items-center rounded-md bg-slate-100 dark:bg-white/[0.08] px-1.5 py-0.5 text-[10.5px] font-semibold text-slate-700 dark:text-zinc-200 tabular-nums shrink-0">
                 {latestCommitChanges.length}
               </span>
               {latestCommitHash && (
@@ -1101,8 +1105,8 @@ export function RepoView({
             <div className="px-3.5 sm:px-4 pb-3.5 pt-2 border-t border-slate-100 dark:border-white/[0.06] space-y-2.5">
               <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] font-medium tabular-nums">
                 {changeCounts.modified > 0 && (
-                  <span className="inline-flex items-center gap-1 rounded-md border border-amber-400/50 bg-amber-500/10 px-2 py-0.5 text-emerald-700 dark:text-[#00d294]">
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                  <span className="inline-flex items-center gap-1 rounded-md border border-slate-300 dark:border-white/[0.14] bg-slate-100 dark:bg-white/[0.06] px-2 py-0.5 text-slate-700 dark:text-zinc-200">
+                    <span className="w-1.5 h-1.5 rounded-full bg-slate-400 dark:bg-zinc-400" />
                     {changeCounts.modified} ویرایش‌شده
                   </span>
                 )}
@@ -1144,7 +1148,7 @@ export function RepoView({
                         isDeleted ? 'cursor-not-allowed' : 'cursor-pointer'
                       } ${
                         isActive
-                          ? 'border-amber-500 bg-emerald-600 dark:bg-[#00d294] text-white dark:text-[#09090b] font-semibold shadow-xs'
+                          ? 'border-emerald-500 dark:border-[#00d294] bg-emerald-600 dark:bg-[#00d294] text-white dark:text-[#09090b] font-semibold shadow-xs'
                           : meta.chipClass
                       }`}
                     >
@@ -1182,6 +1186,7 @@ export function RepoView({
         <RecentCommitsDownloadCard
           repoId={project.repoId}
           lastSyncedAt={project.repoMeta?.lastSyncedAt}
+          settings={settings}
         />
       ) : null}
 
@@ -1202,13 +1207,13 @@ export function RepoView({
                       onClick={() => setOnlyChangedFilter((v) => !v)}
                       className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
                         onlyChangedFilter
-                          ? 'border-amber-500 bg-emerald-600 dark:bg-[#00d294] text-white dark:text-[#09090b] font-semibold'
-                          : 'border-amber-400/50 bg-emerald-50/70 dark:bg-amber-950/30 text-emerald-700 dark:text-[#00d294] hover:bg-emerald-100 dark:hover:bg-amber-950/50'
+                          ? 'border-emerald-500 dark:border-[#00d294] bg-emerald-600 dark:bg-[#00d294] text-white dark:text-[#09090b] font-semibold'
+                          : 'border-slate-200 dark:border-white/[0.12] bg-slate-50 dark:bg-white/[0.04] text-slate-700 dark:text-zinc-200 hover:border-emerald-500/40 dark:hover:border-[#00d294]/40'
                       }`}
                     >
                       <span
                         className={`w-1.5 h-1.5 rounded-full ${
-                          onlyChangedFilter ? 'bg-white' : 'bg-amber-500'
+                          onlyChangedFilter ? 'bg-white dark:bg-[#09090b]' : 'bg-emerald-500 dark:bg-[#00d294]'
                         }`}
                       />
                       <span>فقط جدیدها</span>
@@ -1286,7 +1291,7 @@ export function RepoView({
                 <>
                   <pre className="text-xs font-mono leading-6 whitespace-pre">{selectedFile.content}</pre>
                   {selectedFile.truncated && (
-                    <p className="mt-4 text-xs text-amber-400">
+                    <p className="mt-4 text-xs text-zinc-400">
                       (نمایش به ۹۰ کیلوبایت اول فایل محدود شده است.)
                     </p>
                   )}

@@ -43,7 +43,6 @@ import {
   getNextIdeaNumber,
   loadActiveProjectIdAsync,
   loadAISettingsAsync,
-  loadAutoPullEnabledAsync,
   loadProjectsAsync,
   loadThemeAsync,
   makeId,
@@ -109,7 +108,6 @@ export function MasirSazApp() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('roadmap');
   const [aiSettings, setAISettings] = useState<AISettings>(() => ({ ...DEFAULT_AI_SETTINGS }));
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
-  const [autoPullEnabled, setAutoPullEnabled] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -132,12 +130,11 @@ export function MasirSazApp() {
 
     void (async () => {
       try {
-        const [loadedProjects, loadedSettings, loadedTheme, loadedAutoPull] =
+        const [loadedProjects, loadedSettings, loadedTheme] =
           await Promise.all([
             loadProjectsAsync(),
             loadAISettingsAsync(),
             loadThemeAsync(),
-            loadAutoPullEnabledAsync(),
           ]);
         if (cancelled) return;
         const loadedActiveId = await loadActiveProjectIdAsync(loadedProjects);
@@ -147,7 +144,6 @@ export function MasirSazApp() {
         setActiveProjectId(loadedActiveId);
         setAISettings(loadedSettings);
         setTheme(loadedTheme);
-        setAutoPullEnabled(loadedAutoPull);
       } catch (err) {
         console.warn('[MasirSazApp] async storage hydration failed:', err);
       } finally {
@@ -228,18 +224,16 @@ export function MasirSazApp() {
   const [pullingProjectIds, setPullingProjectIds] = useState<Record<string, boolean>>({});
   const [pullingAllRepos, setPullingAllRepos] = useState(false);
   const aiSettingsRef = useRef(aiSettings);
-  const autoPullEnabledRef = useRef(autoPullEnabled);
   const checkingReposRef = useRef(false);
   const pullingIdsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     aiSettingsRef.current = aiSettings;
   }, [aiSettings]);
   useEffect(() => {
-    autoPullEnabledRef.current = autoPullEnabled;
     if (hydrated) {
-      void saveAutoPullEnabledAsync(autoPullEnabled);
+      void saveAutoPullEnabledAsync(false);
     }
-  }, [autoPullEnabled, hydrated]);
+  }, [hydrated]);
   const autoReviewAttemptSetRef = useRef<Set<string>>(new Set());
   const reviewInFlightSetRef = useRef<Set<string>>(new Set());
   const [linkingIdeaIds, setLinkingIdeaIds] = useState<Record<string, boolean>>({});
@@ -397,78 +391,7 @@ export function MasirSazApp() {
                 force: Boolean(!opts?.quiet || opts?.force),
               });
               const hasLocalChanges = (st.localModifiedCount ?? 0) > 0;
-              if (
-                st.hasUpdates &&
-                !hasLocalChanges &&
-                autoPullEnabledRef.current &&
-                !codeEditorOpenRef.current &&
-                !pullingIdsRef.current.has(p.id)
-              ) {
-                pullingIdsRef.current.add(p.id);
-                setPullingProjectIds((prev) => ({ ...prev, [p.id]: true }));
-                try {
-                  const pulled = await pullRepoApi(rid, aiSettingsRef.current);
-                  const latestHash = pulled.repo.commits?.[0]?.hash || '';
-                  setProjects((prev) =>
-                    prev.map((item) =>
-                      item.id === p.id
-                        ? {
-                            ...item,
-                            repoId: pulled.repo.id,
-                            repoUrl: pulled.repo.url,
-                            repoMeta: pulled.repo,
-                            updatedAt: new Date().toISOString(),
-                          }
-                        : item
-                    )
-                  );
-                  setRepoSyncStatuses((prev) => ({
-                    ...prev,
-                    [pulled.repo.id]: {
-                      state: 'synced',
-                      status: {
-                        repoId: pulled.repo.id,
-                        url: pulled.repo.url,
-                        branch: pulled.repo.branch,
-                        localHash: latestHash,
-                        remoteHash: latestHash || null,
-                        hasUpdates: false,
-                        localModifiedCount: 0,
-                        localModifiedFiles: [],
-                        checkedAt: new Date().toISOString(),
-                      },
-                    },
-                  }));
-                  showToast(
-                    latestHash
-                      ? `کامیت جدید در «${p.name}» خودکار Pull شد (${latestHash}).`
-                      : `«${p.name}» خودکار با گیت‌هاب همگام شد.`
-                  );
-                } catch (pullErr) {
-                  setRepoSyncStatuses((prev) => ({
-                    ...prev,
-                    [rid]: {
-                      state: 'needs_pull',
-                      status: st,
-                      error:
-                        pullErr instanceof PullBlockedByLocalChangesError
-                          ? 'تغییرات محلی وجود دارد — Pull خودکار برای جلوگیری از پاک‌شدن کدها متوقف شد.'
-                          : pullErr instanceof Error
-                          ? pullErr.message
-                          : 'خطا در Pull خودکار',
-                    },
-                  }));
-                } finally {
-                  pullingIdsRef.current.delete(p.id);
-                  setPullingProjectIds((prev) => {
-                    const next = { ...prev };
-                    delete next[p.id];
-                    return next;
-                  });
-                }
-                return;
-              }
-
+              // Automatic pull is permanently disabled — pull runs only when the user explicitly requests it.
               const nextState = st.hasUpdates || hasLocalChanges ? 'needs_pull' : 'synced';
               setRepoSyncStatuses((prev) => {
                 const curr = prev[rid];
@@ -1489,11 +1412,32 @@ export function MasirSazApp() {
 
   const handleDeleteProject = (id: string) => {
     const current = projectsRef.current;
-    if (current.length <= 1) return;
+    const target = current.find((p) => p.id === id);
+    if (!target) return;
     const remaining = current.filter((p) => p.id !== id);
-    if (remaining.length === current.length) return;
+    if (remaining.length === 0) {
+      const fresh = createDefaultProject();
+      setProjects([fresh]);
+      setActiveProjectId(fresh.id);
+      if (target.repoId) {
+        setRepoSyncStatuses((prev) => {
+          const next = { ...prev };
+          delete next[target.repoId!];
+          return next;
+        });
+      }
+      showToast('پروژه حذف شد و یک فضای کار خالی جدید آماده شد.');
+      return;
+    }
     setProjects(remaining);
     setActiveProjectId((curr) => (curr === id ? remaining[0].id : curr));
+    if (target.repoId && !remaining.some((p) => p.repoId === target.repoId)) {
+      setRepoSyncStatuses((prev) => {
+        const next = { ...prev };
+        delete next[target.repoId!];
+        return next;
+      });
+    }
     showToast('پروژه حذف شد.');
   };
 
@@ -2053,24 +1997,11 @@ export function MasirSazApp() {
   const pullAllRef = useRef(handlePullAllProjects);
   const quickPullRef = useRef(handleQuickPull);
   const deleteProjectRef = useRef(handleDeleteProject);
-  const toggleAutoPullRef = useRef(() => {});
   useEffect(() => {
     pullProjectRef.current = handlePullProjectFromSidebar;
     pullAllRef.current = handlePullAllProjects;
     quickPullRef.current = handleQuickPull;
     deleteProjectRef.current = handleDeleteProject;
-    toggleAutoPullRef.current = () => {
-      const next = !autoPullEnabledRef.current;
-      setAutoPullEnabled(next);
-      showToast(
-        next
-          ? 'Pull خودکار فعال شد (در کد ادیتور و هنگام تغییر محلی متوقف می‌ماند).'
-          : 'Pull خودکار متوقف شد.'
-      );
-      if (next) {
-        void checkProjectsGitHubStatus(undefined, { quiet: false });
-      }
-    };
   });
 
   const handleCloseMobileMenu = useCallback(() => setMobileMenuOpen(false), [setMobileMenuOpen]);
@@ -2108,9 +2039,6 @@ export function MasirSazApp() {
   }, []);
   const handleDeleteProjectStable = useCallback((id: string) => {
     deleteProjectRef.current(id);
-  }, []);
-  const handleToggleAutoPull = useCallback(() => {
-    toggleAutoPullRef.current();
   }, []);
   const handleLogoutStable = useCallback(() => {
     void handleLogout();
@@ -2717,14 +2645,12 @@ export function MasirSazApp() {
         repoSyncStatuses={repoSyncStatuses}
         pullingProjectIds={pullingProjectIds}
         pullingAllRepos={pullingAllRepos}
-        autoPullEnabled={autoPullEnabled}
         searchQuery={sidebarRepoSearch}
         openSidebarMenuId={openSidebarMenuId}
         onSearchChange={setSidebarRepoSearch}
         onClose={handleCloseProjectSwitcher}
         onPullAll={handlePullAllStable}
         onOpenNewProject={openNewProjectModal}
-        onToggleAutoPull={handleToggleAutoPull}
         onSelectProject={handleSelectProject}
         onPullProject={handlePullProjectStable}
         onDeleteProject={handleDeleteProjectStable}

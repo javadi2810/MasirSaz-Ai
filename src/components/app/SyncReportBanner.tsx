@@ -14,7 +14,7 @@ export const SyncReportBanner = memo(function SyncReportBanner({
   onClose,
 }: SyncReportBannerProps) {
   return (
-    <section className="rounded-xl border border-amber-500/30 bg-emerald-50/60 dark:bg-[#18181b] p-4 space-y-3">
+    <section className="rounded-xl border border-emerald-500/25 dark:border-white/[0.08] bg-emerald-50/60 dark:bg-[#18181b] p-4 space-y-3">
       <div className="flex items-start justify-between gap-3">
         <div className="space-y-1">
           <h2 className="text-sm font-semibold text-zinc-900 dark:text-[#f4f4f5]">
@@ -65,7 +65,7 @@ export const SyncReportBanner = memo(function SyncReportBanner({
         )}
       </div>
       {report.flaggedNotes.length > 0 && (
-        <ul className="space-y-1 pt-2 border-t border-amber-500/20 dark:border-white/[0.08] text-xs text-zinc-700 dark:text-zinc-300 leading-6">
+        <ul className="space-y-1 pt-2 border-t border-emerald-500/15 dark:border-white/[0.08] text-xs text-zinc-700 dark:text-zinc-300 leading-6">
           {report.flaggedNotes.map((f, idx) => (
             <li key={idx}>
               <span className="font-medium text-emerald-700 dark:text-[#00d294]">{f.target}: </span>

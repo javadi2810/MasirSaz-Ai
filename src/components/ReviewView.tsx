@@ -447,7 +447,7 @@ export function ReviewView({
                 className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums ${
                   subTab === 'monetization'
                     ? 'bg-white/25 text-white'
-                    : 'bg-amber-500/15 text-emerald-700 dark:text-[#00d294]'
+                    : 'bg-emerald-500/15 text-emerald-700 dark:text-[#00d294]'
                 }`}
               >
                 {openSteps}
@@ -496,7 +496,7 @@ export function ReviewView({
 
       {auditLoading && (
         <div className="rounded-xl border border-slate-300 dark:border-white/[0.1] bg-white dark:bg-[#18181b] px-4 py-3 flex items-center gap-2.5 text-xs text-slate-700 dark:text-slate-300">
-          <Loader2 className="w-4 h-4 animate-spin text-amber-500 shrink-0" />
+          <Loader2 className="w-4 h-4 animate-spin text-emerald-600 dark:text-[#00d294] shrink-0" />
           <span>
             در حال بررسی کامل کل ایده‌ها، کد واقعی، امنیت، سئو و درآمدزایی و امتیازدهی ستاره‌ای...
           </span>
@@ -520,7 +520,7 @@ export function ReviewView({
       )}
 
       {reviewLoading && (
-        <div className="rounded-xl border border-amber-500/40 bg-amber-50/70 dark:bg-amber-950/20 px-4 py-3 flex items-center gap-2.5 text-xs text-amber-800 dark:text-amber-300">
+        <div className="rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.04] px-4 py-3 flex items-center gap-2.5 text-xs text-slate-700 dark:text-zinc-200">
           <Loader2 className="w-4 h-4 animate-spin shrink-0" />
           <span>
             در حال به‌روزرسانی نقد و بررسی با آخرین کلون
@@ -539,14 +539,14 @@ export function ReviewView({
           className={`rounded-xl border px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
             isDifferentRepo
               ? 'border-red-500/40 bg-red-50/80 dark:bg-red-950/30'
-              : 'border-amber-500/40 bg-amber-50/80 dark:bg-amber-950/25'
+              : 'border-slate-200 dark:border-white/[0.12] bg-slate-50 dark:bg-white/[0.04]'
           }`}
         >
           <div
             className={`flex items-start gap-2 text-xs leading-6 ${
               isDifferentRepo
                 ? 'text-red-800 dark:text-red-200'
-                : 'text-amber-800 dark:text-amber-200'
+                : 'text-slate-700 dark:text-zinc-200'
             }`}
           >
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -562,7 +562,7 @@ export function ReviewView({
             className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium cursor-pointer whitespace-nowrap shrink-0 ${
               isDifferentRepo
                 ? 'bg-red-600 hover:bg-red-700 text-white'
-                : 'bg-amber-600 hover:bg-emerald-600 dark:bg-[#00d294] text-white dark:text-[#09090b]'
+                : 'bg-emerald-600 hover:bg-emerald-500 dark:bg-[#00d294] dark:hover:opacity-90 text-white dark:text-[#09090b]'
             }`}
           >
             <RefreshCw className="w-3.5 h-3.5" />

@@ -12,7 +12,7 @@ import {
   Upload,
 } from 'lucide-react';
 import type { AISettings, RepoSummary } from '@/types';
-import { cloneRepoApi, getRepoDownloadZipUrl } from '@/lib/api';
+import { cloneRepoApi, downloadRepoZipApi } from '@/lib/api';
 import { normalizeGitHubRepoUrl, parseGitHubRepoUrl } from '@/lib/githubUrl';
 
 interface ScratchToGitHubCardProps {
@@ -104,11 +104,17 @@ export function ScratchToGitHubCard({
             خروجی بدون پوشه اضافه ساخته می‌شود تا بعد از استخراج، همه فایل‌ها مستقیم آماده آپلود در ریشه مخزن باشند.
           </p>
           <div className="flex flex-wrap items-center gap-2 pt-0.5">
-            <a
-              href={getRepoDownloadZipUrl(repoId, { flat: true })}
-              download
-              onClick={() => setDownloaded(true)}
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 dark:bg-[#00d294] hover:opacity-90 text-white dark:text-[#09090b] text-xs font-bold whitespace-nowrap"
+            <button
+              type="button"
+              onClick={() => {
+                setError('');
+                void downloadRepoZipApi(repoId, { flat: true })
+                  .then(() => setDownloaded(true))
+                  .catch((err) => {
+                    setError(err instanceof Error ? err.message : 'خطا در دانلود فایل ZIP.');
+                  });
+              }}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 dark:bg-[#00d294] hover:opacity-90 text-white dark:text-[#09090b] text-xs font-bold whitespace-nowrap cursor-pointer"
             >
               {downloaded ? (
                 <CheckCircle2 className="w-3.5 h-3.5" />
@@ -116,11 +122,16 @@ export function ScratchToGitHubCard({
                 <Download className="w-3.5 h-3.5" />
               )}
               <span>دانلود ZIP آماده آپلود</span>
-            </a>
-            <a
-              href={getRepoDownloadZipUrl(repoId, { flat: false })}
-              download
-              className={`inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border text-[11px] font-medium whitespace-nowrap ${
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setError('');
+                void downloadRepoZipApi(repoId, { flat: false }).catch((err) => {
+                  setError(err instanceof Error ? err.message : 'خطا در دانلود فایل ZIP.');
+                });
+              }}
+              className={`inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border text-[11px] font-medium whitespace-nowrap cursor-pointer ${
                 darkSurface
                   ? 'border-white/[0.12] text-zinc-300 hover:bg-white/[0.06]'
                   : 'border-slate-200 dark:border-white/[0.12] text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-white/[0.06]'
@@ -129,7 +140,7 @@ export function ScratchToGitHubCard({
             >
               <Archive className="w-3.5 h-3.5" />
               <span>با پوشه پروژه</span>
-            </a>
+            </button>
           </div>
         </div>
 

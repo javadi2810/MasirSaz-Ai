@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { AlertTriangle, Download, FileCode2, RefreshCw, X } from 'lucide-react';
 import type { CommitChangedFile } from '@/types';
-import { getRepoDownloadZipUrl } from '@/lib/api';
+import { downloadRepoZipApi } from '@/lib/api';
 
 interface PullRiskModalProps {
   open: boolean;
@@ -18,7 +18,7 @@ interface PullRiskModalProps {
 }
 
 const STATUS_BADGE: Record<string, { label: string; cls: string }> = {
-  modified: { label: 'M', cls: 'bg-amber-500/20 text-amber-300' },
+  modified: { label: 'M', cls: 'bg-zinc-700/60 text-zinc-200' },
   added: { label: 'A', cls: 'bg-emerald-500/20 text-emerald-300' },
   renamed: { label: 'R', cls: 'bg-sky-500/20 text-sky-300' },
   deleted: { label: 'D', cls: 'bg-rose-500/20 text-rose-300' },
@@ -54,15 +54,15 @@ export function PullRiskModal({
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="pull-risk-title"
-        className="relative z-10 w-full max-w-lg rounded-2xl border border-amber-500/40 bg-[#18181b] text-zinc-100 shadow-2xl overflow-hidden"
+        className="relative z-10 w-full max-w-lg rounded-2xl border border-rose-500/35 bg-[#18181b] text-zinc-100 shadow-2xl overflow-hidden"
       >
-        <div className="flex items-start justify-between gap-3 px-5 py-4 bg-amber-500/10 border-b border-amber-500/25">
+        <div className="flex items-start justify-between gap-3 px-5 py-4 bg-rose-500/[0.08] border-b border-rose-500/20">
           <div className="flex items-start gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center shrink-0">
-              <AlertTriangle className="w-5 h-5 text-amber-400" />
+            <div className="w-9 h-9 rounded-xl bg-rose-500/15 border border-rose-500/35 flex items-center justify-center shrink-0">
+              <AlertTriangle className="w-5 h-5 text-rose-400" />
             </div>
             <div className="min-w-0">
-              <h2 id="pull-risk-title" className="text-sm font-bold text-amber-200">
+              <h2 id="pull-risk-title" className="text-sm font-bold text-rose-100">
                 هشدار: همه تغییرات ویرایش‌شده این‌جا پاک می‌شوند!
               </h2>
               {repoName && (
@@ -137,14 +137,16 @@ export function PullRiskModal({
         </div>
 
         <div className="px-5 py-3.5 border-t border-white/[0.08] bg-[#121215] flex flex-wrap items-center justify-between gap-2">
-          <a
-            href={getRepoDownloadZipUrl(repoId)}
-            download
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#00d294] hover:opacity-90 text-[#09090b] text-xs font-bold whitespace-nowrap"
+          <button
+            type="button"
+            onClick={() => {
+              void downloadRepoZipApi(repoId);
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#00d294] hover:opacity-90 text-[#09090b] text-xs font-bold whitespace-nowrap cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             <span>دانلود نسخه ویرایش‌شده (ZIP)</span>
-          </a>
+          </button>
 
           <div className="flex items-center gap-2">
             <button

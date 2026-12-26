@@ -159,7 +159,7 @@ export const AppSidebar = memo(function AppSidebar({
               {anyRepoNeedsPull && (
                 <span
                   title="تغییر جدید در گیت‌هاب"
-                  className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"
+                  className="w-1.5 h-1.5 rounded-full bg-zinc-400 dark:bg-zinc-500"
                 />
               )}
             </button>
@@ -205,11 +205,7 @@ export const AppSidebar = memo(function AppSidebar({
                 data-active-project={isActive ? 'true' : undefined}
                 className={`flex items-center justify-between gap-1.5 rounded-xl px-2.5 py-2 text-xs transition-colors border ${
                   isActive
-                    ? isOutOfSync
-                      ? 'bg-amber-500/[0.08] dark:bg-amber-500/[0.08] text-zinc-900 dark:text-[#f4f4f5] border-amber-500/45 font-semibold'
-                      : 'bg-emerald-500/[0.07] dark:bg-[#00d294]/[0.06] text-zinc-900 dark:text-[#f4f4f5] border-emerald-500/35 dark:border-[#00d294]/35 font-semibold'
-                    : isOutOfSync
-                    ? 'text-zinc-800 dark:text-amber-100 border-amber-500/25 bg-amber-500/[0.04] hover:bg-amber-500/[0.08]'
+                    ? 'bg-emerald-500/[0.07] dark:bg-[#00d294]/[0.06] text-zinc-900 dark:text-[#f4f4f5] border-emerald-500/35 dark:border-[#00d294]/35 font-semibold'
                     : 'text-zinc-700 dark:text-[#a1a1aa] border-transparent hover:bg-zinc-100 dark:hover:bg-white/[0.04] hover:dark:text-[#f4f4f5]'
                 }`}
               >
@@ -222,12 +218,6 @@ export const AppSidebar = memo(function AppSidebar({
                     {p.repoId ? (
                       syncInfo?.state === 'checking' || isPullingThis ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600 dark:text-[#00d294]" />
-                      ) : isOutOfSync ? (
-                        <span
-                          title={outOfSyncTitle}
-                          aria-label={outOfSyncTitle}
-                          className="block w-2.5 h-2.5 rounded-full bg-amber-400 ring-2 ring-amber-500/30 animate-pulse"
-                        />
                       ) : isVerifiedSynced ? (
                         <CheckCircle2
                           className="w-3.5 h-3.5 text-emerald-600 dark:text-[#00d294]"
@@ -235,12 +225,12 @@ export const AppSidebar = memo(function AppSidebar({
                         />
                       ) : (
                         <span
-                          title="در حال انتظار برای بررسی همگام‌سازی با گیت‌هاب"
-                          className="block w-2 h-2 rounded-full bg-amber-400/70"
+                          title={isOutOfSync ? outOfSyncTitle : 'آماده کار محلی'}
+                          className="block w-2 h-2 rounded-full bg-zinc-400 dark:bg-zinc-500"
                         />
                       )
                     ) : p.repoUrl ? (
-                      <GitBranch className="w-3.5 h-3.5 text-amber-500" />
+                      <GitBranch className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500" />
                     ) : (
                       <span className="block w-2 h-2 rounded-full bg-zinc-300 dark:bg-zinc-700" />
                     )}
@@ -256,12 +246,12 @@ export const AppSidebar = memo(function AppSidebar({
                       </span>
                     )}
                     {isOutOfSync && !isPullingThis && syncInfo?.state !== 'checking' && (
-                      <span className="block text-[9.5px] font-semibold text-amber-700 dark:text-amber-300 truncate">
+                      <span className="block text-[9.5px] font-medium text-zinc-500 dark:text-zinc-400 truncate">
                         {hasLocalEdits
-                          ? `${localModifiedCount} فایل ویرایش‌شده (نیاز به Pull)`
+                          ? `${localModifiedCount} فایل ویرایش‌شده`
                           : hasRemoteUpdates || syncInfo?.state === 'needs_pull'
-                          ? 'تفاوت با گیت‌هاب — Pull کنید'
-                          : 'عدم اطمینان — Pull کنید'}
+                          ? 'نسخه جدید در گیت‌هاب'
+                          : 'نیاز به بررسی'}
                       </span>
                     )}
                   </span>
@@ -280,15 +270,11 @@ export const AppSidebar = memo(function AppSidebar({
                         isOutOfSync
                           ? outOfSyncTitle
                           : p.repoId
-                          ? 'Pull سریع از گیت‌هاب'
+                          ? 'Pull دستی از گیت‌هاب'
                           : 'کلون مخزن'
                       }
                       aria-label={`Pull ${p.name}`}
-                      className={`p-1.5 rounded-lg disabled:opacity-45 cursor-pointer transition-colors ${
-                        isOutOfSync
-                          ? 'text-amber-600 dark:text-amber-400 bg-amber-500/10 hover:bg-amber-500/20'
-                          : 'text-emerald-600 dark:text-[#00d294] hover:bg-emerald-500/15'
-                      }`}
+                      className="p-1.5 rounded-lg disabled:opacity-45 cursor-pointer transition-colors text-emerald-600 dark:text-[#00d294] hover:bg-emerald-500/15"
                     >
                       {isPullingThis ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -297,20 +283,18 @@ export const AppSidebar = memo(function AppSidebar({
                       )}
                     </button>
                   )}
-                  {projects.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDeleteProject(p.id);
-                      }}
-                      title="حذف سریع پروژه"
-                      aria-label={`حذف ${p.name}`}
-                      className="p-1.5 rounded-lg text-zinc-400 hover:text-red-500 hover:bg-red-500/10 cursor-pointer transition-colors"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDeleteProject(p.id);
+                    }}
+                    title="حذف سریع پروژه"
+                    aria-label={`حذف ${p.name}`}
+                    className="p-1.5 rounded-lg text-zinc-400 hover:text-red-500 hover:bg-red-500/10 cursor-pointer transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               </div>
             );
