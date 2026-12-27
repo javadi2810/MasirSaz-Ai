@@ -4,10 +4,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
+  Bot,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Code2,
   Database,
   GitCommitHorizontal,
   Layers,
@@ -19,6 +21,7 @@ import {
   Shield,
   Sparkles,
   Unplug,
+  User,
   Wrench,
 } from 'lucide-react';
 import type {
@@ -27,17 +30,26 @@ import type {
   BackendConnectionStatus,
   BackendPartKind,
   BackendScanSnapshot,
+  ChatMessage,
   PriorityLevel,
   ProjectData,
 } from '@/types';
 import { analyzeBackendApi, fetchBackendScanApi } from '@/lib/api';
 import { CopyButton } from '@/components/CopyButton';
+import { BackendChatSection } from '@/components/BackendChatSection';
 
 interface BackendConnectionsSectionProps {
   project: ProjectData;
   settings: AISettings;
   onSaveBackendAnalysis: (analysis: BackendAnalysis) => void;
   onToggleSectionDone: (sectionId: string) => void;
+  onUpdateBackendChat: (messages: ChatMessage[]) => void;
+  onRunInCodeEditor?: (payload: {
+    title: string;
+    prompt: string;
+    designIssueId?: string;
+    backendSectionId?: string;
+  }) => void;
   onGoToRepo: () => void;
 }
 
@@ -145,6 +157,8 @@ export function BackendConnectionsSection({
   settings,
   onSaveBackendAnalysis,
   onToggleSectionDone,
+  onUpdateBackendChat,
+  onRunInCodeEditor,
   onGoToRepo,
 }: BackendConnectionsSectionProps) {
   const [scan, setScan] = useState<BackendScanSnapshot | null>(null);
@@ -631,6 +645,61 @@ export function BackendConnectionsSection({
               {analysis.summary}
             </p>
 
+            {analysis.beginnerSummary &&
+              (analysis.beginnerSummary.doneWell.length > 0 ||
+                analysis.beginnerSummary.missingOrNeedsWork.length > 0 ||
+                analysis.beginnerSummary.whatToDoRightNow.length > 0) && (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 pt-1">
+                  {analysis.beginnerSummary.doneWell.length > 0 && (
+                    <div className="rounded-lg border border-emerald-500/30 bg-emerald-50/55 dark:bg-emerald-950/15 p-3 space-y-1.5">
+                      <h3 className="text-xs font-bold text-emerald-800 dark:text-emerald-300">
+                        چه چیزهایی درست شده و اوکیه
+                      </h3>
+                      <ul className="space-y-1 text-xs text-slate-700 dark:text-slate-200 leading-6">
+                        {analysis.beginnerSummary.doneWell.map((item, i) => (
+                          <li key={i} className="flex items-start gap-1.5">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-1" />
+                            <span>{item}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {analysis.beginnerSummary.missingOrNeedsWork.length > 0 && (
+                    <div className="rounded-lg border border-rose-500/30 bg-rose-50/55 dark:bg-rose-950/15 p-3 space-y-1.5">
+                      <h3 className="text-xs font-bold text-rose-800 dark:text-rose-300">
+                        چه چیزهایی هنوز ناقصه
+                      </h3>
+                      <ul className="space-y-1 text-xs text-slate-700 dark:text-slate-200 leading-6">
+                        {analysis.beginnerSummary.missingOrNeedsWork.map((item, i) => (
+                          <li key={i} className="flex items-start gap-1.5">
+                            <AlertTriangle className="w-3.5 h-3.5 text-rose-500 shrink-0 mt-1" />
+                            <span>{item}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {analysis.beginnerSummary.whatToDoRightNow.length > 0 && (
+                    <div className="rounded-lg border border-sky-500/30 bg-sky-50/55 dark:bg-sky-950/20 p-3 space-y-1.5">
+                      <h3 className="text-xs font-bold text-sky-800 dark:text-sky-300">
+                        الان دقیقاً چیکار کنم؟
+                      </h3>
+                      <ol className="space-y-1 text-xs text-slate-700 dark:text-slate-200 leading-6">
+                        {analysis.beginnerSummary.whatToDoRightNow.map((item, i) => (
+                          <li key={i} className="flex items-start gap-1.5">
+                            <span className="font-bold text-sky-600 dark:text-sky-400 tabular-nums shrink-0">
+                              {i + 1}.
+                            </span>
+                            <span>{item}</span>
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
+                  )}
+                </div>
+              )}
+
             {analysis.recommendedNextSteps.length > 0 && (
               <div className="rounded-lg border border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-white/[0.03] p-3 space-y-1.5">
                 <h3 className="text-xs font-semibold text-emerald-700 dark:text-[#00d294]">
@@ -812,6 +881,34 @@ export function BackendConnectionsSection({
                         </div>
                       </div>
 
+                      {/* AI vs User task split */}
+                      {(sec.aiTask || sec.userTask) && (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                          {sec.aiTask && (
+                            <div className="rounded-lg border border-emerald-500/25 bg-emerald-50/50 dark:bg-[#00d294]/[0.05] p-3 space-y-1">
+                              <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700 dark:text-[#00d294]">
+                                <Bot className="w-3.5 h-3.5 shrink-0" />
+                                <span>هوش مصنوعی چیکار می‌کنه</span>
+                              </div>
+                              <p className="text-xs text-slate-700 dark:text-slate-300 leading-6">
+                                {sec.aiTask}
+                              </p>
+                            </div>
+                          )}
+                          {sec.userTask && (
+                            <div className="rounded-lg border border-amber-500/30 bg-amber-50/50 dark:bg-amber-950/15 p-3 space-y-1">
+                              <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                                <User className="w-3.5 h-3.5 shrink-0" />
+                                <span>تو باید چیکار کنی</span>
+                              </div>
+                              <p className="text-xs text-slate-700 dark:text-slate-300 leading-6">
+                                {sec.userTask}
+                              </p>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
                       {/* Missing / improvement note */}
                       {sec.missingBackend && (
                         <div className="rounded-lg border border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-white/[0.03] px-3 py-2.5 text-xs text-slate-700 dark:text-slate-300 leading-6">
@@ -869,17 +966,35 @@ export function BackendConnectionsSection({
                       {/* Complete copy-ready prompt */}
                       {sec.prompt && (
                         <div className="space-y-2">
-                          <div className="flex items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
                               {sec.status === 'connected'
                                 ? 'پرامپت کامل اتصال و توسعه این بخش'
                                 : 'پرامپت کامل ساخت بک‌اند و اتصال به فرانت‌اند'}
                             </span>
-                            <CopyButton
-                              text={sec.prompt}
-                              label="کپی پرامپت کامل"
-                              variant="primary"
-                            />
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              {onRunInCodeEditor && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onRunInCodeEditor({
+                                      title: sec.name,
+                                      prompt: sec.prompt,
+                                      backendSectionId: sec.id,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600/10 dark:bg-[#00d294]/15 border border-emerald-500/35 text-[11px] font-semibold text-emerald-700 dark:text-[#00d294] hover:bg-emerald-600/20 cursor-pointer"
+                                >
+                                  <Code2 className="w-3.5 h-3.5" />
+                                  <span>اجرا در کد ادیتور</span>
+                                </button>
+                              )}
+                              <CopyButton
+                                text={sec.prompt}
+                                label="کپی پرامپت کامل"
+                                variant="primary"
+                              />
+                            </div>
                           </div>
                           <pre className="p-3.5 rounded-lg bg-slate-950 text-slate-100 text-xs leading-6 overflow-x-auto whitespace-pre-wrap font-sans border border-slate-800">
                             {sec.prompt}
@@ -932,6 +1047,14 @@ export function BackendConnectionsSection({
           </button>
         </div>
       )}
+
+      {/* Always-available beginner-friendly AI Backend Guide Chat */}
+      <BackendChatSection
+        project={project}
+        settings={settings}
+        onUpdateChat={onUpdateBackendChat}
+        onRunInCodeEditor={onRunInCodeEditor}
+      />
     </div>
   );
 }

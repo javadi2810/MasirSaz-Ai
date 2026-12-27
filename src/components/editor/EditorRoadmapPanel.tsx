@@ -13,18 +13,31 @@ import {
 } from 'lucide-react';
 import type { ProjectRoadmap, StageItem } from '@/types';
 
+export interface RoadmapStageRef {
+  phaseId: string;
+  phaseTitle: string;
+  stage: StageItem;
+  stepNumber: number;
+  totalSteps: number;
+}
+
 interface EditorRoadmapPanelProps {
   roadmap: ProjectRoadmap;
   syncing?: boolean;
   modifiedCount?: number;
+  activeStageId?: string | null;
   onToggleStageDone: (phaseId: string, stageId: string) => void;
   onOpenFile: (path: string) => void;
-  onRunStageInAI: (title: string, prompt: string) => void;
+  onRunStageInAI: (
+    title: string,
+    prompt: string,
+    stageMeta?: { phaseId: string; stageId: string }
+  ) => void;
   onSyncProgress?: () => void;
   onGoToRoadmapTab?: () => void;
 }
 
-function buildStagePrompt(stage: StageItem): string {
+export function buildStagePrompt(stage: StageItem): string {
   const parts: string[] = [];
   if (stage.prompt?.trim()) {
     parts.push(stage.prompt.trim());
@@ -45,10 +58,37 @@ function buildStagePrompt(stage: StageItem): string {
   return parts.join('\n\n');
 }
 
+export function findNextUndoneStage(
+  roadmap: ProjectRoadmap,
+  excludeStageId?: string
+): RoadmapStageRef | null {
+  let totalSteps = 0;
+  for (const ph of roadmap?.phases || []) {
+    totalSteps += (ph.stages || []).length;
+  }
+  let idx = 0;
+  for (const ph of roadmap?.phases || []) {
+    for (const st of ph.stages || []) {
+      idx += 1;
+      if (!st.done && st.id !== excludeStageId) {
+        return {
+          phaseId: ph.id,
+          phaseTitle: ph.title,
+          stage: st,
+          stepNumber: idx,
+          totalSteps,
+        };
+      }
+    }
+  }
+  return null;
+}
+
 export function EditorRoadmapPanel({
   roadmap,
   syncing = false,
   modifiedCount = 0,
+  activeStageId = null,
   onToggleStageDone,
   onOpenFile,
   onRunStageInAI,
@@ -60,17 +100,13 @@ export function EditorRoadmapPanel({
   const stats = useMemo(() => {
     let total = 0;
     let done = 0;
-    let nextStage: { phaseId: string; phaseTitle: string; stage: StageItem } | null = null;
     for (const ph of roadmap?.phases || []) {
       for (const st of ph.stages || []) {
         total += 1;
-        if (st.done) {
-          done += 1;
-        } else if (!nextStage) {
-          nextStage = { phaseId: ph.id, phaseTitle: ph.title, stage: st };
-        }
+        if (st.done) done += 1;
       }
     }
+    const nextStage = findNextUndoneStage(roadmap);
     const percent = total > 0 ? Math.round((done / total) * 100) : 0;
     return { total, done, percent, nextStage };
   }, [roadmap]);
@@ -139,21 +175,34 @@ export function EditorRoadmapPanel({
 
       {/* Scrollable Phases & Stages */}
       <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-2">
-        {stats.nextStage && (
-          <div className="rounded-lg border border-[#00d294]/40 bg-[#00d294]/[0.07] p-2.5 space-y-2">
+        {stats.nextStage ? (
+          <div className="rounded-lg border border-[#00d294]/40 bg-[#00d294]/[0.07] p-2.5 space-y-2 transition-colors">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-bold text-[#00d294]">مرحله بعدی پیشنهادی</span>
-              <span className="text-[10px] text-zinc-400 truncate">{stats.nextStage.phaseTitle}</span>
+              <span className="text-[10px] font-bold text-[#00d294] shrink-0">
+                مرحله بعدی پیشنهادی ({stats.nextStage.stepNumber}/{stats.nextStage.totalSteps})
+              </span>
+              <span className="text-[10px] text-zinc-400 truncate">
+                {stats.nextStage.phaseTitle}
+              </span>
             </div>
             <p className="text-[11.5px] font-semibold text-zinc-100 leading-5">
               {stats.nextStage.stage.title}
             </p>
+            {activeStageId === stats.nextStage.stage.id && (
+              <p className="text-[10px] text-emerald-300 leading-4">
+                متصل به AI — پس از ایجاد فایل‌ها خودکار تیک می‌خورد.
+              </p>
+            )}
             <button
               type="button"
               onClick={() =>
                 onRunStageInAI(
                   stats.nextStage!.stage.title,
-                  buildStagePrompt(stats.nextStage!.stage)
+                  buildStagePrompt(stats.nextStage!.stage),
+                  {
+                    phaseId: stats.nextStage!.phaseId,
+                    stageId: stats.nextStage!.stage.id,
+                  }
                 )
               }
               className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#00d294] hover:opacity-90 text-[#09090b] text-[10.5px] font-bold cursor-pointer"
@@ -162,7 +211,26 @@ export function EditorRoadmapPanel({
               <span>ارسال به AI Code Editor</span>
             </button>
           </div>
-        )}
+        ) : stats.total > 0 ? (
+          <div className="rounded-lg border border-[#00d294]/45 bg-[#00d294]/[0.1] p-3 text-center space-y-2">
+            <CheckCircle2 className="w-5 h-5 text-[#00d294] mx-auto" />
+            <p className="text-[11.5px] font-bold text-[#00d294]">
+              تمام مراحل نقشه راه کامل شد!
+            </p>
+            <p className="text-[10px] text-zinc-300 leading-4">
+              همه {stats.total} مرحله انجام و تیک زده شده‌اند.
+            </p>
+            {onGoToRoadmapTab && (
+              <button
+                type="button"
+                onClick={onGoToRoadmapTab}
+                className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#00d294] hover:opacity-90 text-[#09090b] text-[10.5px] font-bold cursor-pointer"
+              >
+                <span>راهنمای اجرا، گیت‌هاب، دپلوی و بک‌اند</span>
+              </button>
+            )}
+          </div>
+        ) : null}
 
         {roadmap.phases.map((phase) => {
           const isCollapsed = Boolean(collapsedPhases[phase.id]);
@@ -247,15 +315,25 @@ export function EditorRoadmapPanel({
                         )}
 
                         {!stage.done && (
-                          <div className="pr-6 pt-0.5">
+                          <div className="pr-6 pt-0.5 flex items-center gap-2">
                             <button
                               type="button"
-                              onClick={() => onRunStageInAI(stage.title, buildStagePrompt(stage))}
+                              onClick={() =>
+                                onRunStageInAI(stage.title, buildStagePrompt(stage), {
+                                  phaseId: phase.id,
+                                  stageId: stage.id,
+                                })
+                              }
                               className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#00d294]/35 bg-[#00d294]/10 hover:bg-[#00d294]/20 text-[10px] font-semibold text-[#00d294] cursor-pointer"
                             >
                               <Play className="w-2.5 h-2.5" />
                               <span>اجرا در AI</span>
                             </button>
+                            {activeStageId === stage.id && (
+                              <span className="text-[9.5px] text-emerald-300">
+                                متصل به AI
+                              </span>
+                            )}
                           </div>
                         )}
                       </div>

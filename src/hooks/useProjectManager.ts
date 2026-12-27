@@ -16,6 +16,10 @@ export type StagePatch = Partial<
     | 'title'
     | 'description'
     | 'priority'
+    | 'aiTask'
+    | 'userTask'
+    | 'stackTags'
+    | 'skillsUsed'
     | 'acceptanceCriteria'
     | 'targetFiles'
     | 'prompt'
@@ -44,6 +48,61 @@ export function toggleStageDoneInProject(
                 st.id === stageId ? { ...st, done: !st.done } : st
               ),
             }
+      ),
+    },
+  };
+}
+
+export function markStageDoneInProject(
+  project: ProjectData,
+  phaseId: string,
+  stageId: string,
+  note?: string
+): ProjectData {
+  return {
+    ...project,
+    roadmap: {
+      ...project.roadmap,
+      updatedAt: new Date().toISOString(),
+      phases: project.roadmap.phases.map((ph) =>
+        ph.id !== phaseId
+          ? ph
+          : {
+              ...ph,
+              stages: ph.stages.map((st) =>
+                st.id === stageId
+                  ? {
+                      ...st,
+                      done: true,
+                      autoChecked: true,
+                      autoNote: note || st.autoNote,
+                    }
+                  : st
+              ),
+            }
+      ),
+    },
+  };
+}
+
+export function markIssueResolvedInProject(
+  project: ProjectData,
+  issueId: string,
+  note?: string
+): ProjectData {
+  const current = project.review || { critique: null, issues: [] };
+  return {
+    ...project,
+    review: {
+      ...current,
+      issues: (current.issues || []).map((item) =>
+        item.id === issueId
+          ? {
+              ...item,
+              status: 'resolved' as const,
+              resolvedNote: note || item.resolvedNote,
+            }
+          : item
       ),
     },
   };
@@ -169,6 +228,20 @@ export function useProjectManager({ showToast }: UseProjectManagerOptions) {
     [updateActiveProject]
   );
 
+  const handleMarkStageDone = useCallback(
+    (phaseId: string, stageId: string, note?: string) => {
+      updateActiveProject((p) => markStageDoneInProject(p, phaseId, stageId, note));
+    },
+    [updateActiveProject]
+  );
+
+  const handleMarkIssueResolved = useCallback(
+    (issueId: string, note?: string) => {
+      updateActiveProject((p) => markIssueResolvedInProject(p, issueId, note));
+    },
+    [updateActiveProject]
+  );
+
   const handleSaveStageHistory = useCallback(
     (stageId: string, nextHistory: ChatMessage[]) => {
       updateActiveProject((p) => saveStageHistoryInProject(p, stageId, nextHistory));
@@ -213,6 +286,8 @@ export function useProjectManager({ showToast }: UseProjectManagerOptions) {
     updateProjectById,
     updateActiveProject,
     handleToggleStageDone,
+    handleMarkStageDone,
+    handleMarkIssueResolved,
     handleSaveStageHistory,
     handleApplyStageUpdate,
     handleReviewCompleted,

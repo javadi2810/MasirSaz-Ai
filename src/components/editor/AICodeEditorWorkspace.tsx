@@ -15,6 +15,7 @@ import {
   GitBranch,
   GripVertical,
   ImagePlus,
+  Keyboard,
   Loader2,
   Map as MapIcon,
   Play,
@@ -57,19 +58,30 @@ import {
   saveEditorPanelWidthAsync,
   saveRepoFileTreeAsync,
 } from '@/lib/storage';
-import { NestedFileTree, type ExplorerClipboardItem } from '@/components/NestedFileTree';
+import {
+  INTERNAL_DRAG_MIME,
+  NestedFileTree,
+  type ExplorerClipboardItem,
+} from '@/components/NestedFileTree';
 import { PullRiskModal } from '@/components/repo/PullRiskModal';
 import { ScratchToGitHubCard } from '@/components/repo/ScratchToGitHubCard';
 import { CodeMirrorEditor, getLanguageLabel, type CursorPosition } from './CodeMirrorEditor';
 import { SafeMarkdownPreview, UniversalFileViewer } from './UniversalFileViewer';
 import { QuickOpenModal } from './QuickOpenModal';
-import { EditorRoadmapPanel } from './EditorRoadmapPanel';
-import { EditorReviewPanel } from './EditorReviewPanel';
+import { EditorRoadmapPanel, findNextUndoneStage } from './EditorRoadmapPanel';
+import { EditorReviewPanel, findNextOpenIssue } from './EditorReviewPanel';
 import { ProjectPreviewModal } from './ProjectPreviewModal';
 import { InlineSplitPreviewPane } from './InlineSplitPreviewPane';
 import { DiffViewer } from './DiffViewer';
 import { ImageGeneratorModal } from './ImageGeneratorModal';
-import { CodeEditorChatPanel, type EditorChatMessage } from './CodeEditorChatPanel';
+import { MoveCopyEntryModal } from './MoveCopyEntryModal';
+import { ExplorerShortcutsModal } from './ExplorerShortcutsModal';
+import {
+  CodeEditorChatPanel,
+  type ActiveIssueMeta,
+  type ActiveStageMeta,
+  type EditorChatMessage,
+} from './CodeEditorChatPanel';
 import {
   computeLineHighlights,
   getFirstHighlightedLine,
@@ -121,7 +133,11 @@ interface AICodeEditorWorkspaceProps {
   onAttachGitHubRepo?: (repo: RepoSummary, url: string) => void;
   onChangeSettings?: (next: AISettings) => void;
   onToggleStageDone: (phaseId: string, stageId: string) => void;
+  onMarkStageDone?: (phaseId: string, stageId: string, note?: string) => void;
   onToggleIssueResolved: (issueId: string) => void;
+  onMarkIssueResolved?: (issueId: string, note?: string) => void;
+  onMarkDesignIssueDone?: (issueId: string) => void;
+  onMarkBackendSectionDone?: (sectionId: string) => void;
   onSyncAfterPull?: () => void;
   onRunReview?: () => void;
   onNotify: (text: string, tone?: 'ok' | 'err') => void;
@@ -130,7 +146,15 @@ interface AICodeEditorWorkspaceProps {
     modifiedCount: number,
     modifiedFiles: CommitChangedFile[]
   ) => void;
-  pendingPrompt?: { title: string; prompt: string } | null;
+  pendingPrompt?: {
+    title: string;
+    prompt: string;
+    phaseId?: string;
+    stageId?: string;
+    issueId?: string;
+    designIssueId?: string;
+    backendSectionId?: string;
+  } | null;
   onPendingPromptConsumed?: () => void;
 }
 
@@ -206,7 +230,11 @@ export function AICodeEditorWorkspace({
   onAttachGitHubRepo,
   onChangeSettings,
   onToggleStageDone,
+  onMarkStageDone,
   onToggleIssueResolved,
+  onMarkIssueResolved,
+  onMarkDesignIssueDone,
+  onMarkBackendSectionDone,
   onSyncAfterPull,
   onRunReview,
   onNotify,
@@ -253,6 +281,17 @@ export function AICodeEditorWorkspace({
     parentDir: string;
     nonce: number;
   } | null>(null);
+  const [externalRenameRequest, setExternalRenameRequest] = useState<{
+    path: string;
+    nonce: number;
+  } | null>(null);
+  const [moveModalState, setMoveModalState] = useState<{
+    path: string;
+    type: 'file' | 'dir';
+    mode: 'move' | 'copy';
+  } | null>(null);
+  const [movingEntry, setMovingEntry] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [filesSubTab, setFilesSubTab] = useState<'tree' | 'search'>('tree');
   const [searchQuery, setSearchQuery] = useState('');
   const [searchCaseSensitive, setSearchCaseSensitive] = useState(false);
@@ -263,7 +302,17 @@ export function AICodeEditorWorkspace({
   const [isDragOverTree, setIsDragOverTree] = useState(false);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const [previewRefreshNonce, setPreviewRefreshNonce] = useState(0);
-  const [localPendingPrompt, setLocalPendingPrompt] = useState<{ title: string; prompt: string } | null>(null);
+  const [localPendingPrompt, setLocalPendingPrompt] = useState<{
+    title: string;
+    prompt: string;
+    phaseId?: string;
+    stageId?: string;
+    issueId?: string;
+    designIssueId?: string;
+    backendSectionId?: string;
+  } | null>(null);
+  const [activeStageMeta, setActiveStageMeta] = useState<ActiveStageMeta | null>(null);
+  const [activeIssueMeta, setActiveIssueMeta] = useState<ActiveIssueMeta | null>(null);
 
   const [panelWidth, setPanelWidth] = useState<number>(DEFAULT_PANEL_WIDTH);
   const panelWidthLoadedRef = useRef(false);
@@ -363,6 +412,7 @@ export function AICodeEditorWorkspace({
     setSplitPreviewOpen(false);
     setClipboard(null);
     setDeleteTarget(null);
+    setMoveModalState(null);
     setSearchResults([]);
     setSearchQuery('');
     setPreviewRefreshNonce(0);
@@ -445,6 +495,29 @@ export function AICodeEditorWorkspace({
     () => tree.filter((t) => t.type === 'dir').map((t) => t.path),
     [tree]
   );
+
+  const allFolderPaths = useMemo(() => {
+    const set = new Set<string>();
+    for (const item of tree) {
+      const clean = item.path.replace(/^\/+|\/+$/g, '');
+      if (!clean) continue;
+      const parts = clean.split('/');
+      if (item.type === 'dir') {
+        let acc = '';
+        for (const seg of parts) {
+          acc = acc ? `${acc}/${seg}` : seg;
+          set.add(acc);
+        }
+      } else {
+        let acc = '';
+        for (let i = 0; i < parts.length - 1; i += 1) {
+          acc = acc ? `${acc}/${parts[i]}` : parts[i];
+          set.add(acc);
+        }
+      }
+    }
+    return [...set].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  }, [tree]);
 
   const treeFiles = useMemo(() => {
     const q = treeFilter.trim().toLowerCase();
@@ -581,7 +654,7 @@ export function AICodeEditorWorkspace({
     }
   };
 
-  const handleRenameEntry = async (fromPath: string, toPath: string) => {
+  const handleRenameEntry = useCallback(async (fromPath: string, toPath: string) => {
     if (!repoId || fromPath === toPath) return;
     try {
       const res = await renameRepoEntryApi(repoId, fromPath, toPath);
@@ -596,16 +669,60 @@ export function AICodeEditorWorkspace({
       );
       setActivePath((curr) => remapPathPrefix(curr, src, dst));
       setSelectedFolderPath((curr) => remapPathPrefix(curr, src, dst));
+      setClipboard((curr) =>
+        curr ? { ...curr, path: remapPathPrefix(curr.path, src, dst) } : null
+      );
       setDiffView((curr) =>
         curr ? { ...curr, title: remapPathPrefix(curr.title, src, dst) } : null
       );
       setPreviewRefreshNonce((n) => n + 1);
       await refreshRepoState();
-      onNotifyRef.current(`تغییر نام انجام شد: ${dst}`);
+      onNotifyRef.current(`انتقال / تغییر نام انجام شد: ${dst}`);
     } catch (err) {
-      onNotifyRef.current(err instanceof Error ? err.message : 'خطا در تغییر نام.', 'err');
+      onNotifyRef.current(err instanceof Error ? err.message : 'خطا در انتقال یا تغییر نام.', 'err');
+      throw err;
     }
-  };
+  }, [repoId, refreshRepoState]);
+
+  const handleMoveEntry = useCallback(
+    async (fromPath: string, targetDir: string) => {
+      const baseName = fromPath.split('/').pop() || fromPath;
+      const cleanDir = targetDir.replace(/^\/+|\/+$/g, '');
+      const toPath = cleanDir ? `${cleanDir}/${baseName}` : baseName;
+      if (toPath === fromPath) return;
+      await handleRenameEntry(fromPath, toPath);
+    },
+    [handleRenameEntry]
+  );
+
+  const handleMoveOrCopyConfirm = useCallback(
+    async (fromPath: string, targetDir: string, mode: 'move' | 'copy') => {
+      if (!repoId || movingEntry) return;
+      setMovingEntry(true);
+      const baseName = fromPath.split('/').pop() || fromPath;
+      const cleanDir = targetDir.replace(/^\/+|\/+$/g, '');
+      const toPath = cleanDir ? `${cleanDir}/${baseName}` : baseName;
+      try {
+        if (mode === 'move') {
+          await handleRenameEntry(fromPath, toPath);
+          setClipboard((curr) => (curr && curr.path === fromPath && curr.mode === 'cut' ? null : curr));
+        } else {
+          const res = await copyRepoEntryApi(repoId, fromPath, toPath, true);
+          setPreviewRefreshNonce((n) => n + 1);
+          await refreshRepoState();
+          onNotifyRef.current(`کپی انجام شد: ${res.copied.toPath}`);
+        }
+        setMoveModalState(null);
+      } catch (err) {
+        if (mode !== 'move') {
+          onNotifyRef.current(err instanceof Error ? err.message : 'خطا در کپی فایل یا پوشه.', 'err');
+        }
+      } finally {
+        setMovingEntry(false);
+      }
+    },
+    [repoId, movingEntry, handleRenameEntry, refreshRepoState]
+  );
 
   const handleConfirmDelete = async () => {
     if (!repoId || !deleteTarget || deleting) return;
@@ -643,7 +760,7 @@ export function AICodeEditorWorkspace({
     }
   };
 
-  const handlePasteEntry = async (targetDir: string) => {
+  const handlePasteEntry = useCallback(async (targetDir: string) => {
     if (!repoId || !clipboard) return;
     const baseName = clipboard.path.split('/').pop() || clipboard.path;
     const cleanDir = targetDir.replace(/^\/+|\/+$/g, '');
@@ -665,9 +782,9 @@ export function AICodeEditorWorkspace({
     } catch (err) {
       onNotifyRef.current(err instanceof Error ? err.message : 'خطا در Paste.', 'err');
     }
-  };
+  }, [repoId, clipboard, handleRenameEntry, refreshRepoState]);
 
-  const handleDuplicateEntry = async (relPath: string) => {
+  const handleDuplicateEntry = useCallback(async (relPath: string) => {
     if (!repoId) return;
     try {
       const res = await copyRepoEntryApi(repoId, relPath, relPath, true);
@@ -677,7 +794,7 @@ export function AICodeEditorWorkspace({
     } catch (err) {
       onNotifyRef.current(err instanceof Error ? err.message : 'خطا در تکثیر مورد.', 'err');
     }
-  };
+  }, [repoId, refreshRepoState]);
 
   const handleCopyPath = async (relPath: string) => {
     try {
@@ -783,20 +900,99 @@ export function AICodeEditorWorkspace({
     }
   }, [repoId, activeTab, isTextEditable, saving, refreshRepoState]);
 
-  // Global IDE shortcuts: Ctrl+P Quick Open, Ctrl+S Save
+  // Global IDE & file-explorer shortcuts:
+  // Ctrl+P Quick Open, Ctrl+S Save, plus Copy/Cut/Paste/Duplicate/Move/Rename/Delete
+  // when focus is not inside a text input or CodeMirror editor.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
+      const mod = e.ctrlKey || e.metaKey;
+      const lower = e.key.toLowerCase();
+
+      if (mod && lower === 'p') {
         e.preventDefault();
         setQuickOpenVisible((v) => !v);
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        return;
+      }
+      if (mod && lower === 's') {
         e.preventDefault();
         void handleSaveActive();
+        return;
+      }
+
+      if (!repoId || quickOpenVisible || moveModalState || deleteTarget || shortcutsOpen) {
+        return;
+      }
+
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        target?.isContentEditable ||
+        Boolean(target?.closest?.('.cm-editor'))
+      ) {
+        return;
+      }
+
+      const activeEntry = selectedFolderPath
+        ? { path: selectedFolderPath, type: 'dir' as const }
+        : activePath
+        ? { path: activePath, type: 'file' as const }
+        : null;
+
+      // Avoid hijacking normal browser text selection copy
+      const hasTextSelection = Boolean(window.getSelection?.()?.toString().trim());
+
+      if (mod && lower === 'c' && activeEntry && !hasTextSelection) {
+        e.preventDefault();
+        setClipboard({ mode: 'copy', path: activeEntry.path, type: activeEntry.type });
+        onNotifyRef.current(`کپی شد: ${activeEntry.path}`);
+      } else if (mod && lower === 'x' && activeEntry && !hasTextSelection) {
+        e.preventDefault();
+        setClipboard({ mode: 'cut', path: activeEntry.path, type: activeEntry.type });
+        onNotifyRef.current(`آماده انتقال: ${activeEntry.path}`);
+      } else if (mod && lower === 'v' && clipboard) {
+        e.preventDefault();
+        const destDir =
+          selectedFolderPath ||
+          (activePath && activePath.includes('/')
+            ? activePath.slice(0, activePath.lastIndexOf('/'))
+            : '');
+        void handlePasteEntry(destDir);
+      } else if (mod && lower === 'd' && activeEntry) {
+        e.preventDefault();
+        void handleDuplicateEntry(activeEntry.path);
+      } else if (e.altKey && lower === 'm' && activeEntry) {
+        e.preventDefault();
+        setMoveModalState({ path: activeEntry.path, type: activeEntry.type, mode: 'move' });
+      } else if (e.key === 'F2' && activeEntry) {
+        e.preventDefault();
+        setSideTab('files');
+        setFilesSubTab('tree');
+        setMobilePane('side');
+        setSidebarOpen(true);
+        setExternalRenameRequest({ path: activeEntry.path, nonce: Date.now() });
+      } else if (e.key === 'Delete' && activeEntry) {
+        e.preventDefault();
+        setDeleteTarget(activeEntry);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleSaveActive]);
+  }, [
+    repoId,
+    activePath,
+    selectedFolderPath,
+    clipboard,
+    quickOpenVisible,
+    moveModalState,
+    deleteTarget,
+    shortcutsOpen,
+    handleSaveActive,
+    handlePasteEntry,
+    handleDuplicateEntry,
+  ]);
 
   const handleRevertActive = async () => {
     if (!repoId || !activeTab || !isTextEditable || reverting) return;
@@ -1016,10 +1212,112 @@ export function AICodeEditorWorkspace({
     }
   };
 
-  const sendPromptToAI = useCallback((title: string, prompt: string) => {
-    setLocalPendingPrompt({ title, prompt });
-    setMobilePane('ai');
-  }, []);
+  const sendPromptToAI = useCallback(
+    (
+      title: string,
+      prompt: string,
+      stageMeta?: { phaseId: string; stageId: string }
+    ) => {
+      setLocalPendingPrompt({
+        title,
+        prompt,
+        phaseId: stageMeta?.phaseId,
+        stageId: stageMeta?.stageId,
+      });
+      setMobilePane('ai');
+    },
+    []
+  );
+
+  const sendIssueToAI = useCallback(
+    (title: string, prompt: string, issueMeta?: { issueId: string }) => {
+      setLocalPendingPrompt({
+        title,
+        prompt,
+        issueId: issueMeta?.issueId,
+      });
+      setMobilePane('ai');
+    },
+    []
+  );
+
+  const handleStageCompleted = useCallback(
+    (messageId: string, stage: ActiveStageMeta, note: string) => {
+      if (onMarkStageDone) {
+        onMarkStageDone(stage.phaseId, stage.stageId, note);
+      } else {
+        const alreadyDone = (project.roadmap?.phases || []).some(
+          (ph) =>
+            ph.id === stage.phaseId &&
+            ph.stages.some((st) => st.id === stage.stageId && st.done)
+        );
+        if (!alreadyDone) {
+          onToggleStageDone(stage.phaseId, stage.stageId);
+        }
+      }
+      setChatMessages((prev) =>
+        prev.map((m) => (m.id === messageId ? { ...m, stageCompleted: true } : m))
+      );
+      const nextStage = findNextUndoneStage(project.roadmap, stage.stageId);
+      if (nextStage) {
+        onNotifyRef.current(
+          `مرحله «${stage.title}» تیک خورد. مرحله بعدی: «${nextStage.stage.title}»`
+        );
+      } else {
+        onNotifyRef.current(
+          `مرحله «${stage.title}» تیک خورد. تبریک، همه مراحل نقشه راه کامل شد!`
+        );
+      }
+    },
+    [onMarkStageDone, onToggleStageDone, project.roadmap]
+  );
+
+  const handleIssueResolved = useCallback(
+    (messageId: string, issue: ActiveIssueMeta, note: string) => {
+      if (issue.kind === 'review_issue') {
+        if (onMarkIssueResolved) {
+          onMarkIssueResolved(issue.id, note);
+        } else {
+          const alreadyResolved = (project.review?.issues || []).some(
+            (i) => i.id === issue.id && i.status === 'resolved'
+          );
+          if (!alreadyResolved) {
+            onToggleIssueResolved(issue.id);
+          }
+        }
+      } else if (issue.kind === 'design_issue') {
+        onMarkDesignIssueDone?.(issue.id);
+      } else if (issue.kind === 'backend_section') {
+        onMarkBackendSectionDone?.(issue.id);
+      }
+
+      setChatMessages((prev) =>
+        prev.map((m) => (m.id === messageId ? { ...m, issueResolved: true } : m))
+      );
+
+      if (issue.kind === 'review_issue') {
+        const nextIssue = findNextOpenIssue(project.review, issue.id);
+        if (nextIssue) {
+          onNotifyRef.current(
+            `ایراد «${issue.title}» تیک خورد. مورد بعدی: «${nextIssue.issue.title}»`
+          );
+        } else {
+          onNotifyRef.current(
+            `ایراد «${issue.title}» تیک خورد. همه ایرادات نقد و بررسی رفع شدند!`
+          );
+        }
+      } else {
+        onNotifyRef.current(`مورد «${issue.title}» انجام شد و تیک خورد.`);
+      }
+    },
+    [
+      onMarkBackendSectionDone,
+      onMarkDesignIssueDone,
+      onMarkIssueResolved,
+      onToggleIssueResolved,
+      project.review,
+    ]
+  );
 
   const effectivePendingPrompt = localPendingPrompt || pendingPrompt || null;
   const consumePendingPrompt = useCallback(() => {
@@ -1316,6 +1614,10 @@ export function AICodeEditorWorkspace({
               }}
               pendingPrompt={effectivePendingPrompt}
               onPendingPromptConsumed={consumePendingPrompt}
+              onActiveStageChange={setActiveStageMeta}
+              onStageCompleted={handleStageCompleted}
+              onActiveIssueChange={setActiveIssueMeta}
+              onIssueResolved={handleIssueResolved}
             />
           </aside>
 
@@ -1866,6 +2168,15 @@ export function AICodeEditorWorkspace({
                         </button>
                         <button
                           type="button"
+                          onClick={() => setShortcutsOpen(true)}
+                          title="کلیدهای میانبر مدیریت فایل‌ها"
+                          aria-label="کلیدهای میانبر مدیریت فایل‌ها"
+                          className="p-1 rounded text-zinc-400 hover:text-[#00d294] hover:bg-white/[0.05] cursor-pointer"
+                        >
+                          <Keyboard className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => void refreshRepoState()}
                           title="به‌روزرسانی لیست فایل‌ها"
                           aria-label="به‌روزرسانی لیست فایل‌ها"
@@ -1946,7 +2257,10 @@ export function AICodeEditorWorkspace({
                   {filesSubTab === 'tree' ? (
                     <div
                       onDragOver={(e) => {
-                        if (e.dataTransfer.types.includes('Files')) {
+                        if (
+                          e.dataTransfer.types.includes('Files') &&
+                          !e.dataTransfer.types.includes(INTERNAL_DRAG_MIME)
+                        ) {
                           e.preventDefault();
                           setIsDragOverTree(true);
                         }
@@ -1957,9 +2271,12 @@ export function AICodeEditorWorkspace({
                         }
                       }}
                       onDrop={(e) => {
-                        e.preventDefault();
                         setIsDragOverTree(false);
+                        if (e.dataTransfer.types.includes(INTERNAL_DRAG_MIME)) {
+                          return;
+                        }
                         if (e.dataTransfer.files?.length) {
+                          e.preventDefault();
                           void handleUploadFiles(e.dataTransfer.files);
                         }
                       }}
@@ -1993,10 +2310,23 @@ export function AICodeEditorWorkspace({
                           showToolbar={false}
                           enableExplorerActions
                           clipboard={clipboard}
-                          onClipboardChange={setClipboard}
+                          onClipboardChange={(item) => {
+                            setClipboard(item);
+                            if (item) {
+                              onNotifyRef.current(
+                                item.mode === 'cut'
+                                  ? `آماده انتقال: ${item.path}`
+                                  : `کپی شد: ${item.path}`
+                              );
+                            }
+                          }}
                           onCreateFile={handleCreateFileInline}
                           onCreateFolder={handleCreateFolderInline}
                           onRenameEntry={handleRenameEntry}
+                          onMoveEntry={handleMoveEntry}
+                          onOpenMoveModal={(p, type, mode) =>
+                            setMoveModalState({ path: p, type, mode })
+                          }
                           onRequestDelete={(p, type) => setDeleteTarget({ path: p, type })}
                           onPasteEntry={handlePasteEntry}
                           onDuplicateEntry={(p) => handleDuplicateEntry(p)}
@@ -2018,6 +2348,7 @@ export function AICodeEditorWorkspace({
                             }
                           }}
                           externalInlineCreate={externalInlineCreate}
+                          externalRenameRequest={externalRenameRequest}
                           emptyLabel={
                             treeFilter.trim()
                               ? 'فایلی با این نام پیدا نشد.'
@@ -2081,6 +2412,7 @@ export function AICodeEditorWorkspace({
                     roadmap={project.roadmap}
                     syncing={syncing}
                     modifiedCount={modifiedFiles.length}
+                    activeStageId={activeStageMeta?.stageId || null}
                     onToggleStageDone={onToggleStageDone}
                     onOpenFile={(p) => void handleOpenFile(p)}
                     onRunStageInAI={sendPromptToAI}
@@ -2097,9 +2429,12 @@ export function AICodeEditorWorkspace({
                     syncing={syncing}
                     reviewing={reviewing}
                     modifiedCount={modifiedFiles.length}
+                    activeIssueId={
+                      activeIssueMeta?.kind === 'review_issue' ? activeIssueMeta.id : null
+                    }
                     onToggleIssueResolved={onToggleIssueResolved}
                     onOpenFile={(p) => void handleOpenFile(p)}
-                    onFixIssueInAI={sendPromptToAI}
+                    onFixIssueInAI={sendIssueToAI}
                     onSyncProgress={onSyncAfterPull}
                     onRunReview={onRunReview}
                   />
@@ -2271,6 +2606,25 @@ export function AICodeEditorWorkspace({
           </div>
         </div>
       )}
+      {/* Move / Copy Entry to Folder Modal */}
+      {moveModalState && (
+        <MoveCopyEntryModal
+          open={Boolean(moveModalState)}
+          entryPath={moveModalState.path}
+          entryType={moveModalState.type}
+          initialMode={moveModalState.mode}
+          allFolders={allFolderPaths}
+          busy={movingEntry}
+          onConfirm={handleMoveOrCopyConfirm}
+          onClose={() => !movingEntry && setMoveModalState(null)}
+        />
+      )}
+
+      {/* Keyboard Shortcuts Cheat Sheet Modal */}
+      <ExplorerShortcutsModal
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
+      />
     </div>
   );
 }

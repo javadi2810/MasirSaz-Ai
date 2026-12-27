@@ -18,6 +18,7 @@ import {
   Sparkles,
   Trash2,
   Wand2,
+  Wrench,
   X,
   Zap,
 } from 'lucide-react';
@@ -42,6 +43,20 @@ import {
   UnifiedAIComposer,
   type ComposerModeOption,
 } from '@/components/UnifiedAIComposer';
+import { buildStagePrompt, findNextUndoneStage } from './EditorRoadmapPanel';
+import { buildIssuePrompt, findNextOpenIssue } from './EditorReviewPanel';
+
+export interface ActiveStageMeta {
+  phaseId: string;
+  stageId: string;
+  title: string;
+}
+
+export interface ActiveIssueMeta {
+  kind: 'review_issue' | 'design_issue' | 'backend_section';
+  id: string;
+  title: string;
+}
 
 export interface EditorChatMessage {
   id: string;
@@ -60,6 +75,10 @@ export interface EditorChatMessage {
   draftCount?: number;
   appliedPaths?: string[];
   deletedPaths?: string[];
+  stageMeta?: ActiveStageMeta;
+  stageCompleted?: boolean;
+  issueMeta?: ActiveIssueMeta;
+  issueResolved?: boolean;
 }
 
 interface CodeEditorChatPanelProps {
@@ -86,8 +105,20 @@ interface CodeEditorChatPanelProps {
   onOpenGeneratedFile?: (path: string) => void;
   onOpenPreview?: () => void;
   onFilesMutated?: () => void;
-  pendingPrompt?: { title: string; prompt: string } | null;
+  pendingPrompt?: {
+    title: string;
+    prompt: string;
+    phaseId?: string;
+    stageId?: string;
+    issueId?: string;
+    designIssueId?: string;
+    backendSectionId?: string;
+  } | null;
   onPendingPromptConsumed?: () => void;
+  onActiveStageChange?: (stage: ActiveStageMeta | null) => void;
+  onStageCompleted?: (messageId: string, stage: ActiveStageMeta, note: string) => void;
+  onActiveIssueChange?: (issue: ActiveIssueMeta | null) => void;
+  onIssueResolved?: (messageId: string, issue: ActiveIssueMeta, note: string) => void;
 }
 
 const EDITOR_MODE_OPTIONS: ComposerModeOption[] = [
@@ -395,6 +426,10 @@ export function CodeEditorChatPanel({
   onFilesMutated,
   pendingPrompt,
   onPendingPromptConsumed,
+  onActiveStageChange,
+  onStageCompleted,
+  onActiveIssueChange,
+  onIssueResolved,
 }: CodeEditorChatPanelProps) {
   const existingPathSet = useMemo(() => new Set(existingPaths), [existingPaths]);
   const enabledSkills = useMemo(
@@ -426,6 +461,8 @@ export function CodeEditorChatPanel({
   });
   const [roadmapPickerOpen, setRoadmapPickerOpen] = useState(false);
   const [selectedRoadmapPrompt, setSelectedRoadmapPrompt] = useState('');
+  const [activeStage, setActiveStage] = useState<ActiveStageMeta | null>(null);
+  const [activeIssue, setActiveIssue] = useState<ActiveIssueMeta | null>(null);
   const [sending, setSending] = useState(false);
   const [applyingKey, setApplyingKey] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -433,13 +470,29 @@ export function CodeEditorChatPanel({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
+  useEffect(() => {
+    onActiveStageChange?.(activeStage);
+  }, [activeStage, onActiveStageChange]);
+
+  useEffect(() => {
+    onActiveIssueChange?.(activeIssue);
+  }, [activeIssue, onActiveIssueChange]);
+
   const roadmapStages = useMemo(() => {
-    const list: Array<{ id: string; phaseTitle: string; title: string; prompt: string; done: boolean }> = [];
+    const list: Array<{
+      id: string;
+      phaseId: string;
+      phaseTitle: string;
+      title: string;
+      prompt: string;
+      done: boolean;
+    }> = [];
     for (const phase of project.roadmap?.phases || []) {
       for (const stage of phase.stages || []) {
         if (stage.prompt && stage.prompt.trim()) {
           list.push({
             id: stage.id,
+            phaseId: phase.id,
             phaseTitle: phase.title,
             title: stage.title,
             prompt: stage.prompt,
@@ -475,10 +528,56 @@ export function CodeEditorChatPanel({
 
   useEffect(() => {
     if (!pendingPrompt) return;
-    setSelectedRoadmapPrompt(pendingPrompt.prompt);
-    setInput(
-      `این پرامپت از نقشه راه («${pendingPrompt.title}») را تمیز، بدون تکرار و آماده تولید روی پروژه اجرا کن:\n\n${pendingPrompt.prompt}`
-    );
+    if (pendingPrompt.phaseId && pendingPrompt.stageId) {
+      setSelectedRoadmapPrompt(pendingPrompt.prompt);
+      setActiveStage({
+        phaseId: pendingPrompt.phaseId,
+        stageId: pendingPrompt.stageId,
+        title: pendingPrompt.title,
+      });
+      setActiveIssue(null);
+      setInput(
+        `این پرامپت از نقشه راه («${pendingPrompt.title}») را تمیز، بدون تکرار و آماده تولید روی پروژه اجرا کن:\n\n${pendingPrompt.prompt}`
+      );
+    } else if (pendingPrompt.issueId) {
+      setSelectedRoadmapPrompt('');
+      setActiveStage(null);
+      setActiveIssue({
+        kind: 'review_issue',
+        id: pendingPrompt.issueId,
+        title: pendingPrompt.title,
+      });
+      setInput(pendingPrompt.prompt);
+    } else if (pendingPrompt.designIssueId) {
+      setSelectedRoadmapPrompt('');
+      setActiveStage(null);
+      setActiveIssue({
+        kind: 'design_issue',
+        id: pendingPrompt.designIssueId,
+        title: pendingPrompt.title,
+      });
+      setInput(
+        `این اصلاح استایل و رسپانسیو («${pendingPrompt.title}») را تمیز و دقیق روی پروژه اعمال کن:\n\n${pendingPrompt.prompt}`
+      );
+    } else if (pendingPrompt.backendSectionId) {
+      setSelectedRoadmapPrompt('');
+      setActiveStage(null);
+      setActiveIssue({
+        kind: 'backend_section',
+        id: pendingPrompt.backendSectionId,
+        title: pendingPrompt.title,
+      });
+      setInput(
+        `این بخش بک‌اند («${pendingPrompt.title}») را کامل پیاده‌سازی و متصل کن:\n\n${pendingPrompt.prompt}`
+      );
+    } else {
+      setSelectedRoadmapPrompt(pendingPrompt.prompt);
+      setActiveStage(null);
+      setActiveIssue(null);
+      setInput(
+        `این پرامپت («${pendingPrompt.title}») را تمیز، بدون تکرار و آماده تولید روی پروژه اجرا کن:\n\n${pendingPrompt.prompt}`
+      );
+    }
     onPendingPromptConsumed?.();
     textareaRef.current?.focus();
   }, [pendingPrompt, onPendingPromptConsumed]);
@@ -524,12 +623,19 @@ export function CodeEditorChatPanel({
     }
   };
 
-  const handleSend = async (customText?: string, roadmapPromptOverride?: string) => {
+  const handleSend = async (
+    customText?: string,
+    roadmapPromptOverride?: string,
+    stageOverride?: ActiveStageMeta | null,
+    issueOverride?: ActiveIssueMeta | null
+  ) => {
     const rawText = (customText ?? input).trim();
     const currentAttachments = customText ? [] : pendingAttachments;
     if ((!rawText && currentAttachments.length === 0) || sending) return;
     const promptText =
       rawText || 'تصویر یا فایل پیوست‌شده را دقیق بررسی کن و تغییرات یا کد لازم را اعمال کن.';
+    const boundStage = stageOverride !== undefined ? stageOverride : customText ? null : activeStage;
+    const boundIssue = issueOverride !== undefined ? issueOverride : customText ? null : activeIssue;
 
     setError('');
     setRoadmapPickerOpen(false);
@@ -595,9 +701,17 @@ export function CodeEditorChatPanel({
         draftCount: res.draftCount,
         appliedPaths: [],
         deletedPaths: [],
+        stageMeta: boundStage || undefined,
+        issueMeta: boundIssue || undefined,
       };
       onChangeMessages([...nextHistory, assistantMsg]);
       setSelectedRoadmapPrompt('');
+      if (boundStage && !customText) {
+        setActiveStage(null);
+      }
+      if (boundIssue && !customText) {
+        setActiveIssue(null);
+      }
 
       if (returnedImages.length > 0) {
         onFilesMutated?.();
@@ -607,10 +721,39 @@ export function CodeEditorChatPanel({
         setApplyingKey(`${assistantId}:__all__`);
         try {
           await onApplyAllEdits(assistantId, returnedEdits);
+          if (boundStage && onStageCompleted) {
+            onStageCompleted(
+              assistantId,
+              boundStage,
+              `فایل‌ها ایجاد و ذخیره شدند (${returnedEdits.length} فایل)`
+            );
+          }
+          if (boundIssue && onIssueResolved) {
+            onIssueResolved(
+              assistantId,
+              boundIssue,
+              `تغییرات اصلاحی اعمال و ذخیره شدند (${returnedEdits.length} فایل)`
+            );
+          }
         } catch (err) {
           setError(err instanceof Error ? err.message : 'اعمال خودکار تغییرات ناموفق بود.');
         } finally {
           setApplyingKey(null);
+        }
+      } else if (returnedEdits.length === 0 && returnedImages.length > 0) {
+        if (boundStage && onStageCompleted) {
+          onStageCompleted(
+            assistantId,
+            boundStage,
+            `تصاویر مورد نیاز تولید و ذخیره شدند (${returnedImages.length} فایل)`
+          );
+        }
+        if (boundIssue && onIssueResolved) {
+          onIssueResolved(
+            assistantId,
+            boundIssue,
+            `تصاویر اصلاحی تولید و ذخیره شدند (${returnedImages.length} فایل)`
+          );
         }
       }
 
@@ -636,6 +779,27 @@ export function CodeEditorChatPanel({
     setApplyingKey(key);
     try {
       await onApplyEdit(msgId, edit);
+      const targetMsg = messages.find((m) => m.id === msgId);
+      const applied = new Set(targetMsg?.appliedPaths || []);
+      applied.add(edit.path);
+      const totalEdits = targetMsg?.edits || [];
+      const allApplied = totalEdits.length > 0 && totalEdits.every((e) => applied.has(e.path));
+      if (allApplied) {
+        if (targetMsg?.stageMeta && !targetMsg.stageCompleted && onStageCompleted) {
+          onStageCompleted(
+            msgId,
+            targetMsg.stageMeta,
+            `تمام فایل‌های این مرحله اعمال شدند (${totalEdits.length} فایل)`
+          );
+        }
+        if (targetMsg?.issueMeta && !targetMsg.issueResolved && onIssueResolved) {
+          onIssueResolved(
+            msgId,
+            targetMsg.issueMeta,
+            `تمام تغییرات این مورد اعمال شدند (${totalEdits.length} فایل)`
+          );
+        }
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'خطا در اعمال تغییر روی فایل.');
     } finally {
@@ -647,6 +811,21 @@ export function CodeEditorChatPanel({
     setApplyingKey(`${msgId}:__all__`);
     try {
       await onApplyAllEdits(msgId, edits);
+      const targetMsg = messages.find((m) => m.id === msgId);
+      if (targetMsg?.stageMeta && !targetMsg.stageCompleted && onStageCompleted) {
+        onStageCompleted(
+          msgId,
+          targetMsg.stageMeta,
+          `تمام فایل‌های این مرحله اعمال شدند (${edits.length} فایل)`
+        );
+      }
+      if (targetMsg?.issueMeta && !targetMsg.issueResolved && onIssueResolved) {
+        onIssueResolved(
+          msgId,
+          targetMsg.issueMeta,
+          `تمام تغییرات این مورد اعمال شدند (${edits.length} فایل)`
+        );
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'خطا در اعمال تغییرات.');
     } finally {
@@ -1043,6 +1222,156 @@ export function CodeEditorChatPanel({
                     })}
                   </div>
                 )}
+
+                {msg.role === 'assistant' && msg.stageCompleted && msg.stageMeta && (() => {
+                  const nextRef = findNextUndoneStage(project.roadmap, msg.stageMeta.stageId);
+                  return (
+                    <div className="rounded-xl border border-[#00d294]/40 bg-[#00d294]/[0.08] p-3 space-y-2">
+                      <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#00d294]">
+                        <CheckCheck className="w-3.5 h-3.5 shrink-0" />
+                        <span>مرحله «{msg.stageMeta.title}» انجام شد و تیک خورد</span>
+                      </div>
+                      {nextRef ? (
+                        <div className="space-y-2 pt-1.5 border-t border-[#00d294]/20">
+                          <div className="flex items-center justify-between gap-2 text-[10px]">
+                            <span className="font-semibold text-zinc-200">
+                              مرحله بعدی ({nextRef.stepNumber}/{nextRef.totalSteps}):
+                            </span>
+                            <span className="text-zinc-400 truncate">{nextRef.phaseTitle}</span>
+                          </div>
+                          <p className="text-[11px] font-medium text-zinc-100 leading-5">
+                            {nextRef.stage.title}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={sending}
+                              onClick={() => {
+                                const stagePrompt = buildStagePrompt(nextRef.stage);
+                                void handleSend(
+                                  `این پرامپت از نقشه راه («${nextRef.stage.title}») را تمیز، بدون تکرار و آماده تولید روی پروژه اجرا کن:\n\n${stagePrompt}`,
+                                  stagePrompt,
+                                  {
+                                    phaseId: nextRef.phaseId,
+                                    stageId: nextRef.stage.id,
+                                    title: nextRef.stage.title,
+                                  }
+                                );
+                              }}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#00d294] hover:opacity-90 disabled:opacity-50 text-[#09090b] text-[10.5px] font-bold cursor-pointer"
+                            >
+                              <Play className="w-3 h-3" />
+                              <span>اجرای خودکار مرحله بعدی</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={sending}
+                              onClick={() => {
+                                const stagePrompt = buildStagePrompt(nextRef.stage);
+                                setSelectedRoadmapPrompt(stagePrompt);
+                                setActiveStage({
+                                  phaseId: nextRef.phaseId,
+                                  stageId: nextRef.stage.id,
+                                  title: nextRef.stage.title,
+                                });
+                                setInput(
+                                  `این پرامپت از نقشه راه («${nextRef.stage.title}») را تمیز، بدون تکرار و آماده تولید روی پروژه اجرا کن:\n\n${stagePrompt}`
+                                );
+                                textareaRef.current?.focus();
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-white/[0.15] bg-white/[0.04] hover:bg-white/[0.08] disabled:opacity-50 text-zinc-200 text-[10.5px] font-medium cursor-pointer"
+                            >
+                              <span>آماده‌سازی در کادر پیام</span>
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-emerald-200 leading-5">
+                          تبریک! تمام مراحل نقشه راه وبسایت شما کامل شده است.
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {msg.role === 'assistant' && msg.issueResolved && msg.issueMeta && (() => {
+                  const isReviewIssue = msg.issueMeta.kind === 'review_issue';
+                  const nextRef = isReviewIssue
+                    ? findNextOpenIssue(project.review, msg.issueMeta.id)
+                    : null;
+                  const kindLabel =
+                    msg.issueMeta.kind === 'design_issue'
+                      ? 'مورد استایل و رسپانسیو'
+                      : msg.issueMeta.kind === 'backend_section'
+                      ? 'بخش بک‌اند'
+                      : 'ایراد نقد و بررسی';
+                  return (
+                    <div className="rounded-xl border border-[#00d294]/40 bg-[#00d294]/[0.08] p-3 space-y-2">
+                      <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#00d294]">
+                        <CheckCheck className="w-3.5 h-3.5 shrink-0" />
+                        <span>{kindLabel} «{msg.issueMeta.title}» انجام شد و تیک خورد</span>
+                      </div>
+                      {isReviewIssue && (
+                        nextRef ? (
+                          <div className="space-y-2 pt-1.5 border-t border-[#00d294]/20">
+                            <div className="flex items-center justify-between gap-2 text-[10px]">
+                              <span className="font-semibold text-zinc-200">
+                                ایراد بعدی ({nextRef.stepNumber}/{nextRef.totalCount}):
+                              </span>
+                            </div>
+                            <p className="text-[11px] font-medium text-zinc-100 leading-5">
+                              {nextRef.issue.title}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={sending}
+                                onClick={() => {
+                                  const issuePrompt = buildIssuePrompt(nextRef.issue);
+                                  void handleSend(
+                                    issuePrompt,
+                                    undefined,
+                                    null,
+                                    {
+                                      kind: 'review_issue',
+                                      id: nextRef.issue.id,
+                                      title: nextRef.issue.title,
+                                    }
+                                  );
+                                }}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#00d294] hover:opacity-90 disabled:opacity-50 text-[#09090b] text-[10.5px] font-bold cursor-pointer"
+                              >
+                                <Wrench className="w-3 h-3" />
+                                <span>رفع خودکار ایراد بعدی</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={sending}
+                                onClick={() => {
+                                  setActiveStage(null);
+                                  setActiveIssue({
+                                    kind: 'review_issue',
+                                    id: nextRef.issue.id,
+                                    title: nextRef.issue.title,
+                                  });
+                                  setInput(buildIssuePrompt(nextRef.issue));
+                                  textareaRef.current?.focus();
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-white/[0.15] bg-white/[0.04] hover:bg-white/[0.08] disabled:opacity-50 text-zinc-200 text-[10.5px] font-medium cursor-pointer"
+                              >
+                                <span>آماده‌سازی در کادر پیام</span>
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <p className="text-[11px] text-emerald-200 leading-5">
+                            تبریک! همه ایرادات نقد و بررسی برطرف و تیک زده شده‌اند.
+                          </p>
+                        )
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             );
           })
@@ -1083,8 +1412,40 @@ export function CodeEditorChatPanel({
           onChangeSettings={onChangeSettings}
           textareaRef={textareaRef}
           topSlot={
-            activeFolderPath || pendingAttachments.length > 0 ? (
+            activeStage || activeIssue || activeFolderPath || pendingAttachments.length > 0 ? (
               <div className="space-y-1.5">
+                {activeStage && (
+                  <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-[#00d294]/10 border border-[#00d294]/30 text-[10.5px] text-[#00d294]">
+                    <MapIcon className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">
+                      متصل به مرحله: <strong className="font-semibold">{activeStage.title}</strong> (پس از ساخت فایل‌ها تیک می‌خورد)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveStage(null)}
+                      aria-label="لغو اتصال به مرحله"
+                      className="p-0.5 rounded hover:bg-white/[0.08] text-zinc-300 hover:text-white cursor-pointer shrink-0 mr-auto"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                )}
+                {activeIssue && (
+                  <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-[#00d294]/10 border border-[#00d294]/30 text-[10.5px] text-[#00d294]">
+                    <Wrench className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">
+                      متصل به {activeIssue.kind === 'design_issue' ? 'استایل و رسپانسیو' : activeIssue.kind === 'backend_section' ? 'بخش بک‌اند' : 'ایراد نقد'}: <strong className="font-semibold">{activeIssue.title}</strong> (پس از اعمال تغییرات تیک می‌خورد)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveIssue(null)}
+                      aria-label="لغو اتصال به مورد نقد"
+                      className="p-0.5 rounded hover:bg-white/[0.08] text-zinc-300 hover:text-white cursor-pointer shrink-0 mr-auto"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                )}
                 {pendingAttachments.length > 0 && (
                   <AttachmentPreviewStrip
                     attachments={pendingAttachments}
@@ -1255,6 +1616,11 @@ export function CodeEditorChatPanel({
                         closeMenu();
                         setRoadmapPickerOpen(false);
                         setSelectedRoadmapPrompt(st.prompt);
+                        setActiveStage({
+                          phaseId: st.phaseId,
+                          stageId: st.id,
+                          title: st.title,
+                        });
                         setInput(
                           `این پرامپت از نقشه راه («${st.title}») را پیاده‌سازی کن:\n\n${st.prompt}`
                         );

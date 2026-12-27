@@ -2,6 +2,10 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Blocks,
+  CheckCircle2,
+  ChevronDown,
+  Cpu,
   Download,
   FileJson,
   Loader2,
@@ -10,6 +14,7 @@ import {
   RefreshCw,
   Search,
   Sparkles,
+  Target,
   Upload,
 } from 'lucide-react';
 import type {
@@ -18,6 +23,7 @@ import type {
   GoalItem,
   PriorityLevel,
   ProjectData,
+  ProjectLaunchGuide,
   ProjectRoadmap,
   RoadmapPhase,
   StageItem,
@@ -38,6 +44,7 @@ import { SectionHelpButton } from './SectionHelpButton';
 import { RoadmapGoalCard } from './roadmap/RoadmapGoalCard';
 import { RoadmapProgressBanner } from './roadmap/RoadmapProgressBanner';
 import { RoadmapStageCard } from './roadmap/RoadmapStageCard';
+import { LaunchGuideSection } from './roadmap/LaunchGuideSection';
 
 interface RoadmapViewProps {
   project: ProjectData;
@@ -72,6 +79,7 @@ interface RoadmapViewProps {
   linkingIdeas?: boolean;
   onAutoLinkIdeas?: () => void;
   onRunInCodeEditor?: (stage: StageItem) => void;
+  onSaveLaunchGuide?: (guide: ProjectLaunchGuide) => void;
 }
 
 type StatusFilter = 'all' | 'pending' | 'done';
@@ -100,6 +108,7 @@ export function RoadmapView({
   linkingIdeas = false,
   onAutoLinkIdeas,
   onRunInCodeEditor,
+  onSaveLaunchGuide,
 }: RoadmapViewProps) {
   const [filter, setFilter] = useState<StatusFilter>('all');
   const [ideaFilter, setIdeaFilter] = useState<number | 'all' | 'unlinked'>('all');
@@ -111,6 +120,7 @@ export function RoadmapView({
     const first = project.roadmap.phases[0]?.stages[0]?.id;
     return first ? { [first]: true } : {};
   });
+  const [requirementsOpen, setRequirementsOpen] = useState(true);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const ideaItems = useMemo(() => {
@@ -391,6 +401,131 @@ export function RoadmapView({
         </div>
       )}
 
+      {(() => {
+        const stack = project.roadmap.targetStack || [];
+        const enabledSkills = (project.editorSkills || []).filter((s) => s.enabled);
+        if (stack.length === 0 && enabledSkills.length === 0) return null;
+        return (
+          <div className="rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#18181b] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+            {stack.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 text-zinc-500 dark:text-[#a1a1aa] ml-1">
+                  <Cpu className="w-3.5 h-3.5 text-emerald-600 dark:text-[#00d294]" />
+                  <span>استک:</span>
+                </span>
+                {stack.map((tech) => (
+                  <span
+                    key={tech}
+                    dir="ltr"
+                    className="px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-white/[0.06] border border-zinc-200 dark:border-white/[0.08] font-mono text-[11px] text-zinc-800 dark:text-zinc-200"
+                  >
+                    {tech}
+                  </span>
+                ))}
+              </div>
+            )}
+            {enabledSkills.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 text-zinc-500 dark:text-[#a1a1aa] ml-1">
+                  <Blocks className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                  <span>اسکیل‌های متصل ({enabledSkills.length}):</span>
+                </span>
+                {enabledSkills.slice(0, 5).map((sk) => (
+                  <span
+                    key={sk.id}
+                    className="px-2 py-0.5 rounded-md bg-sky-500/10 border border-sky-500/25 text-[11px] text-sky-700 dark:text-sky-300"
+                  >
+                    {sk.name}
+                  </span>
+                ))}
+                {enabledSkills.length > 5 && (
+                  <span className="text-[11px] text-zinc-500 dark:text-[#a1a1aa]">
+                    +{enabledSkills.length - 5}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
+      {(() => {
+        const reqs = project.roadmap.goalRequirements || [];
+        if (reqs.length === 0) return null;
+        const stageTitleMap = new Map(allStages.map((s) => [s.id, { title: s.title, done: s.done }]));
+        const coveredCount = reqs.filter((r) => r.stageIds.some((id) => stageTitleMap.has(id))).length;
+        return (
+          <div className="rounded-xl border border-emerald-500/25 bg-emerald-50/40 dark:bg-[#00d294]/[0.05] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setRequirementsOpen((v) => !v)}
+              className="w-full px-4 py-2.5 flex items-center justify-between gap-2 text-xs font-semibold text-zinc-900 dark:text-[#f4f4f5] cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Target className="w-3.5 h-3.5 text-emerald-600 dark:text-[#00d294]" />
+                <span>
+                  پوشش خواسته‌های هدف اصلی ({coveredCount}/{reqs.length})
+                </span>
+              </span>
+              <ChevronDown
+                className={`w-4 h-4 text-zinc-400 transition-transform ${requirementsOpen ? 'rotate-180' : ''}`}
+              />
+            </button>
+            {requirementsOpen && (
+              <div className="px-4 pb-3 pt-1 border-t border-emerald-500/15 grid grid-cols-1 md:grid-cols-2 gap-2">
+                {reqs.map((req, idx) => {
+                  const linked = req.stageIds
+                    .map((id) => ({ id, info: stageTitleMap.get(id) }))
+                    .filter((x): x is { id: string; info: { title: string; done: boolean } } => Boolean(x.info));
+                  const allDone = linked.length > 0 && linked.every((l) => l.info.done);
+                  return (
+                    <div
+                      key={`${idx}-${req.requirement.slice(0, 24)}`}
+                      className="rounded-lg border border-zinc-200/80 dark:border-white/[0.08] bg-white/80 dark:bg-[#121215] px-3 py-2 flex items-start justify-between gap-2"
+                    >
+                      <div className="flex items-start gap-2 min-w-0">
+                        <CheckCircle2
+                          className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                            allDone
+                              ? 'text-emerald-600 dark:text-[#00d294]'
+                              : linked.length > 0
+                              ? 'text-sky-600 dark:text-sky-400'
+                              : 'text-amber-500'
+                          }`}
+                        />
+                        <div className="min-w-0 space-y-1">
+                          <p className="text-[11.5px] text-zinc-800 dark:text-zinc-100 leading-5">
+                            {req.requirement}
+                          </p>
+                          {linked.length > 0 ? (
+                            <div className="flex flex-wrap gap-1">
+                              {linked.map((l) => (
+                                <button
+                                  key={l.id}
+                                  type="button"
+                                  onClick={() => handleScrollToStage(l.id)}
+                                  className="text-[10.5px] px-1.5 py-0.5 rounded bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-[#00d294] cursor-pointer truncate max-w-[200px]"
+                                >
+                                  {l.info.title}
+                                </button>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className="text-[10.5px] text-amber-600 dark:text-amber-400">
+                              هنوز به مرحله‌ای متصل نشده
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
       {onUpdateGoals && (
         <GoalsPanel
           goals={project.goals || []}
@@ -599,6 +734,17 @@ export function RoadmapView({
             );
           })}
         </div>
+      )}
+
+      {onSaveLaunchGuide && (
+        <LaunchGuideSection
+          project={project}
+          settings={settings}
+          doneCount={stats.done}
+          totalCount={stats.total}
+          percent={stats.percent}
+          onSaveLaunchGuide={onSaveLaunchGuide}
+        />
       )}
     </div>
   );

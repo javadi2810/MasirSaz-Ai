@@ -335,7 +335,11 @@ export async function deleteRepoEntry(
   return { path: normalizedRel, type };
 }
 
-async function resolveUniqueCopyPath(repoDir: string, normalizedRel: string): Promise<{ filePath: string; normalizedRel: string }> {
+async function resolveUniqueCopyPath(
+  repoDir: string,
+  normalizedRel: string,
+  isDir = false
+): Promise<{ filePath: string; normalizedRel: string }> {
   const candidate = path.resolve(repoDir, normalizedRel);
   const existsInitial = await fs.lstat(candidate).then(() => true).catch(() => false);
   if (!existsInitial) {
@@ -343,7 +347,7 @@ async function resolveUniqueCopyPath(repoDir: string, normalizedRel: string): Pr
   }
   const dir = path.posix.dirname(normalizedRel);
   const base = path.posix.basename(normalizedRel);
-  const dotIdx = base.lastIndexOf('.');
+  const dotIdx = isDir ? -1 : base.lastIndexOf('.');
   const stem = dotIdx > 0 ? base.slice(0, dotIdx) : base;
   const ext = dotIdx > 0 ? base.slice(dotIdx) : '';
 
@@ -438,7 +442,7 @@ export async function copyRepoEntry(
   });
 
   const target = opts?.autoRename !== false
-    ? await resolveUniqueCopyPath(to.repoDir, to.normalizedRel)
+    ? await resolveUniqueCopyPath(to.repoDir, to.normalizedRel, srcStat.isDirectory())
     : { filePath: to.filePath, normalizedRel: to.normalizedRel };
 
   if (opts?.autoRename === false) {

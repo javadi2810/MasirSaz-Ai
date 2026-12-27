@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from '@/lib/server/nextServerShim';
 import {
   getPreviewSnapshot,
+  resolveLiveHealthCheckPort,
   runRepoHealthChecks,
   startRepoPreview,
   stopPreviewProcess,
@@ -40,7 +41,7 @@ export async function POST(
     }
     if (action === 'check') {
       const snap = await getPreviewSnapshot(repoId);
-      const checks = await runRepoHealthChecks(repoId, snap.port);
+      const checks = await runRepoHealthChecks(repoId, resolveLiveHealthCheckPort(snap));
       return NextResponse.json({ preview: { ...snap, checks } });
     }
     const mode: PreviewMode | undefined =

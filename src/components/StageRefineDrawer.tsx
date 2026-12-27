@@ -6,6 +6,8 @@ import type {
   AISettings,
   ChatAttachment,
   ChatMessage,
+  EditorSkillItem,
+  GoalItem,
   IdeaItem,
   PriorityLevel,
   StageItem,
@@ -27,8 +29,12 @@ interface StageRefineDrawerProps {
   phaseTitle: string;
   stage: StageItem | null;
   repoId?: string;
+  mainGoal?: string;
+  goals?: GoalItem[];
   ideas: string;
   ideaItems?: IdeaItem[];
+  editorSkills?: EditorSkillItem[];
+  targetStack?: string[];
   settings: AISettings;
   onApplyStageUpdate: (
     stageId: string,
@@ -38,6 +44,10 @@ interface StageRefineDrawerProps {
         | 'title'
         | 'description'
         | 'priority'
+        | 'aiTask'
+        | 'userTask'
+        | 'stackTags'
+        | 'skillsUsed'
         | 'acceptanceCriteria'
         | 'targetFiles'
         | 'prompt'
@@ -57,8 +67,12 @@ export function StageRefineDrawer({
   phaseTitle,
   stage,
   repoId,
+  mainGoal = '',
+  goals = [],
   ideas,
   ideaItems = [],
+  editorSkills = [],
+  targetStack = [],
   settings,
   onApplyStageUpdate,
   onSaveStageHistory,
@@ -71,6 +85,10 @@ export function StageRefineDrawer({
     title: string;
     description: string;
     priority?: PriorityLevel;
+    aiTask?: string;
+    userTask?: string;
+    stackTags?: string[];
+    skillsUsed?: string[];
     acceptanceCriteria?: string[];
     targetFiles: string[];
     prompt: string;
@@ -130,8 +148,12 @@ export function StageRefineDrawer({
       const res = await refineStageApi({
         settings,
         repoId,
+        mainGoal,
+        goals,
         ideas,
         ideaItems,
+        editorSkills,
+        targetStack,
         phaseTitle,
         stage,
         history: nextHistory.map((m) => ({
@@ -159,9 +181,9 @@ export function StageRefineDrawer({
   };
 
   const quickSuggestions = [
-    'این مرحله را ساده‌تر و کوتاه‌تر کن',
-    'پرامپت را دقیق‌تر و با جزئیات بیشتر بنویس',
-    'نکات امنیتی و تست نهایی هم به این مرحله اضافه کن',
+    'پرامپت را لوکس، ضد کلیشه هوش مصنوعی و رسپانسیو کن',
+    'این مرحله را دقیقاً با اسکیل‌های فعال و استک پروژه بازنویسی کن',
+    'خیلی ساده توضیح بده هوش مصنوعی چیکار می‌کنه و من باید چیکار کنم',
   ];
 
   return (

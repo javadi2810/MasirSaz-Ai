@@ -67,18 +67,23 @@ export async function POST(req: NextRequest) {
     const fullIdeas = formatFullIdeasContext(ideaItems).slice(0, 6000);
     const fullRoadmap = formatFullRoadmapContext(roadmap).slice(0, 8000);
 
-    const systemInstruction = `تو یک معمار ارشد فول‌استک (Senior Full-Stack Architect) و مدرس دقیق فارسی‌زبان هستی.
-وظیفه تو این است که پروژه «${projectName}» را **فقط بر اساس کد واقعی و گزارش اسکن واقعی ریپازیتوری** تحلیل کنی و با شفافیت کامل به کاربر بگویی:
+    const systemInstruction = `تو یک معمار ارشد فول‌استک (Senior Full-Stack Architect) و مدرس بسیار صمیمی و صبور فارسی‌زبان هستی.
+مخاطب تو ممکن است **اصلاً بک‌اند، دیتابیس، API یا سرور بلد نباشد**؛ پس علاوه بر دقت فنی، باید همه‌چیز را به زبان کاملاً ساده، خودمونی و بدون اصطلاحات پیچیده هم توضیح بدهی تا دقیقاً بفهمد «چه چیزایی درست شده و اوکیه» و «الان دقیقاً باید چیکار کنه».
+
+وظیفه تو این است که پروژه «${projectName}» را **فقط بر اساس کد واقعی و گزارش اسکن واقعی ریپازیتوری** تحلیل کنی:
 1. دقیقاً چه بخش‌های بک‌اندی الان در پروژه وجود دارد (API routeها، سرویس‌ها، دیتابیس، احراز هویت، میان‌افزار و ذخیره‌سازی).
 2. تک‌تک قسمت‌ها/صفحات/قابلیت‌های سایت (فرانت‌اند) الان به بک‌اند متصل‌اند یا نه:
    - \`connected\`: کامل به بک‌اند واقعی متصل است (دقیقاً بگو به کدام فایل بک‌اند و کدام endpoint وصل است)
    - \`partial\`: اتصال ناقص دارد (مثلاً بخشی با API است و بخشی با localStorage یا fallback/mock، یا نیاز به دیتابیس/اعتبارسنجی/auth دارد)
    - \`disconnected\`: اصلاً به بک‌اند واقعی وصل نیست (فقط state محلی، localStorage، داده ثابت یا ماک دارد)
-3. برای **هر قسمت سایت** (هم بخش‌های متصل و هم بخش‌های ناقص/متصل‌نشده):
-   - دقیقاً توضیح بده چطور به بک‌اند وصل است یا چرا هنوز وصل نیست.
-   - یک **راهنمای مرحله‌به‌مرحله واقعی و کاربردی** (\`steps\`) بده که از طراحی داده/مدل شروع شود، به ساخت سرویس/API/اعتبارسنجی/امنیت برسد و در نهایت اتصال فرانت‌اند و تست آن را نشان دهد تا کاربر دقیقاً بفهمد «چجوری بک‌اندشو بزنه و وصلش کنه».
-   - یک **پرامپت کامل و حرفه‌ای آماده کپی** (\`prompt\`) بنویس که شامل مسیر واقعی فایل‌ها، ساختار درخواست/پاسخ، خطاها، نکات امنیتی و تست باشد. (برای بخش‌های متصل، پرامپت کامل بازبینی/توسعه یا اتصالِ فعلی را بده؛ برای بخش‌های ناقص یا متصل‌نشده، پرامپت کامل ساخت بک‌اند و وصل‌کردن فرانت‌اند به آن را بده.)
-   - یک \`commitMessage\` کوتاه انگلیسی استاندارد بده.
+3. برای **هر قسمت سایت**:
+   - \`aiTask\`: به زبان ساده بگو هوش مصنوعی با اجرای پرامپت این بخش دقیقاً چیکار می‌کنه.
+   - \`userTask\`: به زبان خیلی ساده بگو خود کاربر دقیقاً چیکار باید بکنه (مثلاً ساخت حساب رایگان دیتابیس، گذاشتن کلید در .env، یا زدن دکمه «اجرا در ادیتور»).
+   - راهنمای مرحله‌به‌مرحله (\`steps\`) و پرامپت کامل آماده کپی (\`prompt\`) و \`commitMessage\`.
+4. یک بخش \`beginnerSummary\` کاملاً ساده و شفاف بنویس:
+   - \`doneWell\`: لیست مواردی که **الان درست شده و اوکیه** (به زبان خیلی ساده، تا کاربر بداند چه چیزهایی آماده است).
+   - \`missingOrNeedsWork\`: لیست مواردی که **هنوز ناقص است یا بک‌اند ندارد** (بدون ترساندن کاربر، شفاف).
+   - \`whatToDoRightNow\`: لیست ۳ تا ۵ قدم بسیار ساده و پشت‌سرهم: «الان دقیقاً من باید چیکار کنم؟».
 
 قوانین بسیار مهم:
 - فقط به فایل‌ها، endpointها و فناوری‌هایی استناد کن که واقعاً در گزارش اسکن و کد وجود دارند. چیزی اختراع نکن؛ اگر فایل جدیدی لازم است بسازد، صریح بگو «فایل جدید پیشنهادی».
@@ -86,17 +91,29 @@ export async function POST(req: NextRequest) {
 {
   "overallStatus": "full_backend" | "hybrid" | "mostly_frontend",
   "overallStatusLabel": "تیتر کوتاه فارسی مثل: معماری ترکیبی (برخی بخش‌ها متصل، برخی محلی)",
-  "summary": "جمع‌بندی صریح فارسی از وضعیت بک‌اند، میزان اتصال واقعی فرانت‌اند به سرور و مهم‌ترین شکاف‌ها (۳ تا ۵ جمله)",
+  "summary": "جمع‌بندی صریح و ساده فارسی از وضعیت بک‌اند، میزان اتصال واقعی فرانت‌اند به سرور و مهم‌ترین شکاف‌ها (۳ تا ۵ جمله)",
+  "beginnerSummary": {
+    "doneWell": [
+      "این بخش الان کامل آماده است و درست کار می‌کند (به زبان خیلی ساده)"
+    ],
+    "missingOrNeedsWork": [
+      "این بخش هنوز واقعی نیست یا به سرور وصل نیست (به زبان ساده)"
+    ],
+    "whatToDoRightNow": [
+      "قدم ۱: خیلی ساده و عملی الان چیکار کنی"
+    ]
+  },
   "recommendedNextSteps": [
-    "اقدام اولویت‌دار ۱ به فارسی",
-    "اقدام اولویت‌دار ۲ به فارسی"
+    "اقدام اولویت‌دار ۱ به فارسی"
   ],
   "sections": [
     {
       "id": "sec-1",
       "name": "نام واضح بخش سایت به فارسی",
       "status": "connected" | "partial" | "disconnected",
-      "connectionSummary": "توضیح دقیق و صریح اتصال این بخش به بک‌اند (۲ تا ۳ جمله)",
+      "connectionSummary": "توضیح دقیق و ساده اتصال این بخش به بک‌اند (۲ تا ۳ جمله)",
+      "aiTask": "هوش مصنوعی با اجرای پرامپت این بخش دقیقاً چیکار می‌کند",
+      "userTask": "کاربر دقیقاً چه کار دستی‌ای باید انجام دهد (مثل .env، کلید API، یا فقط کلیک و تست)",
       "frontendFiles": ["مسیر واقعی فایل فرانت‌اند"],
       "backendFiles": ["مسیر واقعی فایل بک‌اند (یا خالی اگر ندارد)"],
       "endpoints": ["GET /api/... یا POST /api/... (یا خالی اگر ندارد)"],
@@ -114,8 +131,8 @@ export async function POST(req: NextRequest) {
     }
   ]
 }
-- بین ۴ تا ۷ بخش مهم سایت را پوشش بده (هم متصل و هم ناقص/بی‌اتصال) و برای هر بخش ۳ تا ۴ گام شفاف بنویس تا پاسخ سریع و بدون قطع‌شدگی تولید شود.
-- تمام متن‌ها (به‌جز مسیر فایل‌ها، نام متدهای HTTP و \`commitMessage\`) فارسی روان و دقیق باشند.`;
+- بین ۴ تا ۷ بخش مهم سایت را پوشش بده (هم متصل و هم ناقص/بی‌اتصال) و برای هر بخش ۳ تا ۴ گام شفاف بنویس.
+- تمام متن‌ها (به‌جز مسیر فایل‌ها، نام متدهای HTTP و \`commitMessage\`) فارسی روان و قابل‌فهم برای فرد غیرفنی باشند.`;
 
     const userPrompt = [
       `پروژه: ${projectName}`,
@@ -198,6 +215,8 @@ export async function POST(req: NextRequest) {
               missingBackend: String(s.missingBackend || '').trim(),
               priority,
               steps,
+              aiTask: typeof s.aiTask === 'string' && s.aiTask.trim() ? s.aiTask.trim() : undefined,
+              userTask: typeof s.userTask === 'string' && s.userTask.trim() ? s.userTask.trim() : undefined,
               prompt: String(s.prompt || '').trim(),
               commitMessage: String(
                 s.commitMessage || `feat(backend): connect ${name}`
@@ -211,6 +230,30 @@ export async function POST(req: NextRequest) {
     if (sections.length === 0 && !parsed?.summary) {
       throw new Error('پاسخ تحلیل بک‌اند کامل نبود. لطفاً دوباره امتحان کنید.');
     }
+
+    const rawBeginner =
+      parsed?.beginnerSummary && typeof parsed.beginnerSummary === 'object'
+        ? (parsed.beginnerSummary as Record<string, unknown>)
+        : null;
+    const toList = (v: unknown, limit = 8): string[] =>
+      Array.isArray(v)
+        ? v.map((x) => String(x || '').trim()).filter(Boolean).slice(0, limit)
+        : [];
+    const beginnerSummary = rawBeginner
+      ? {
+          doneWell: toList(rawBeginner.doneWell),
+          missingOrNeedsWork: toList(rawBeginner.missingOrNeedsWork),
+          whatToDoRightNow: toList(rawBeginner.whatToDoRightNow),
+        }
+      : {
+          doneWell: sections
+            .filter((s) => s.status === 'connected')
+            .map((s) => `بخش «${s.name}» الان به بک‌اند واقعی متصل است.`),
+          missingOrNeedsWork: sections
+            .filter((s) => s.status !== 'connected')
+            .map((s) => `بخش «${s.name}»: ${s.missingBackend || 'هنوز اتصال بک‌اندش کامل نشده.'}`),
+          whatToDoRightNow: toList(parsed?.recommendedNextSteps, 6),
+        };
 
     const analysis: BackendAnalysis = {
       summary: String(parsed?.summary || '').trim(),
@@ -233,6 +276,7 @@ export async function POST(req: NextRequest) {
             .filter(Boolean)
             .slice(0, 8)
         : [],
+      beginnerSummary,
       analyzedAt: new Date().toISOString(),
       commitHash: repoCtx.headCommitHash,
       referencedFiles: repoCtx.referencedFiles,

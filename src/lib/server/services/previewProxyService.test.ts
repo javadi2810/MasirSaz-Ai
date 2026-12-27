@@ -4,6 +4,8 @@ import {
   buildSafeProxyRequestHeaders,
   buildSafeProxyResponseHeaders,
   injectPreviewHead,
+  rewriteDevServerHtmlUrls,
+  rewriteDevServerJsUrls,
 } from './previewProxyService';
 
 test('buildSafeProxyRequestHeaders strips sensitive headers and pins loopback host', () => {
@@ -26,6 +28,7 @@ test('buildSafeProxyRequestHeaders strips sensitive headers and pins loopback ho
   assert.equal(headers['x-ai-key'], undefined);
   assert.equal(headers['transfer-encoding'], undefined);
   assert.equal(headers.accept, 'text/html');
+  assert.equal(headers['accept-encoding'], 'identity');
   assert.equal(headers.host, '127.0.0.1:4123');
   assert.equal(headers['content-length'], '42');
 });
@@ -50,4 +53,39 @@ test('injectPreviewHead inserts right after head tag or prepends when absent', (
     '<html><head><script/><title>x</title></head></html>'
   );
   assert.equal(injectPreviewHead('<div>hi</div>', '<script/>'), '<script/><div>hi</div>');
+});
+
+test('rewriteDevServerHtmlUrls routes Next.js and Vite assets through preview proxy without double-prefixing', () => {
+  const base = '/api/preview-proxy/demo/';
+  const input =
+    '<link rel="stylesheet" href="/_next/static/css/app.css">' +
+    '<script src="/_next/static/chunks/main.js"></script>' +
+    '<script type="module" src="/@vite/client"></script>' +
+    '<script>const p = "/_next/static/a.js"; const q = "\\/_next\\/static\\/b.js";</script>' +
+    '<a href="/api/preview-proxy/demo/about">about</a>';
+
+  const out = rewriteDevServerHtmlUrls(input, base);
+  assert.ok(out.includes('href="/api/preview-proxy/demo/_next/static/css/app.css"'));
+  assert.ok(out.includes('src="/api/preview-proxy/demo/_next/static/chunks/main.js"'));
+  assert.ok(out.includes('src="/api/preview-proxy/demo/@vite/client"'));
+  assert.ok(out.includes('"/api/preview-proxy/demo/_next/static/a.js"'));
+  assert.ok(out.includes('\\/api\\/preview-proxy\\/demo\\/_next\\/static\\/b.js'));
+  assert.ok(!out.includes('/api/preview-proxy/demo/api/preview-proxy/demo/'));
+});
+
+test('rewriteDevServerJsUrls rewrites Vite root-relative ESM imports cleanly', () => {
+  const base = '/api/preview-proxy/demo/';
+  const input =
+    'import "/@vite/client";\n' +
+    'import App from "/src/App.tsx";\n' +
+    'const lazy = () => import("/src/Page.tsx");\n' +
+    'import already from "/api/preview-proxy/demo/src/Ok.tsx";\n' +
+    'import ext from "https://cdn.example.com/lib.js";';
+
+  const out = rewriteDevServerJsUrls(input, base);
+  assert.ok(out.includes('import "/api/preview-proxy/demo/@vite/client"'));
+  assert.ok(out.includes('from "/api/preview-proxy/demo/src/App.tsx"'));
+  assert.ok(out.includes('import("/api/preview-proxy/demo/src/Page.tsx")'));
+  assert.ok(out.includes('from "/api/preview-proxy/demo/src/Ok.tsx"'));
+  assert.ok(out.includes('from "https://cdn.example.com/lib.js"'));
 });

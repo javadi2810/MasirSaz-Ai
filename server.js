@@ -4705,7 +4705,10 @@ function formatBackendAnalysisContext(backendAnalysis) {
     `\u0648\u0636\u0639\u06CC\u062A \u0628\u06A9\u200C\u0627\u0646\u062F \u0648 \u0627\u062A\u0635\u0627\u0644\u0627\u062A: ${ba.overallStatusLabel || "\u0646\u0627\u0645\u0634\u062E\u0635"}`,
     ba.stack && ba.stack.length > 0 ? `\u0641\u0646\u0627\u0648\u0631\u06CC\u200C\u0647\u0627: ${ba.stack.join(", ")}` : "",
     sections.length > 0 ? `\u0628\u062E\u0634\u200C\u0647\u0627: ${connected} \u0645\u062A\u0635\u0644 | ${partial} \u0646\u0627\u0642\u0635 | ${disconnected} \u0645\u062A\u0635\u0644\u200C\u0646\u0634\u062F\u0647` : "",
-    ba.summary ? `\u062E\u0644\u0627\u0635\u0647: ${String(ba.summary).slice(0, 500)}` : ""
+    ba.summary ? `\u062E\u0644\u0627\u0635\u0647: ${String(ba.summary).slice(0, 500)}` : "",
+    ba.beginnerSummary?.doneWell?.length ? `\u0686\u06CC\u0632\u0647\u0627\u06CC\u06CC \u06A9\u0647 \u0627\u0644\u0627\u0646 \u062F\u0631\u0633\u062A \u0634\u062F\u0647: ${ba.beginnerSummary.doneWell.slice(0, 5).join(" | ")}` : "",
+    ba.beginnerSummary?.missingOrNeedsWork?.length ? `\u0686\u06CC\u0632\u0647\u0627\u06CC\u06CC \u06A9\u0647 \u0647\u0646\u0648\u0632 \u0646\u0627\u0642\u0635\u0647: ${ba.beginnerSummary.missingOrNeedsWork.slice(0, 5).join(" | ")}` : "",
+    ba.beginnerSummary?.whatToDoRightNow?.length ? `\u0642\u062F\u0645\u200C\u0647\u0627\u06CC \u0641\u0648\u0631\u06CC \u06A9\u0627\u0631\u0628\u0631: ${ba.beginnerSummary.whatToDoRightNow.slice(0, 5).join(" | ")}` : ""
   ].filter(Boolean);
   return lines.join("\n");
 }
@@ -4792,18 +4795,23 @@ async function POST(req) {
     const scanReport = formatBackendScanForAI(scan);
     const fullIdeas = formatFullIdeasContext(ideaItems).slice(0, 6e3);
     const fullRoadmap = formatFullRoadmapContext(roadmap).slice(0, 8e3);
-    const systemInstruction = `\u062A\u0648 \u06CC\u06A9 \u0645\u0639\u0645\u0627\u0631 \u0627\u0631\u0634\u062F \u0641\u0648\u0644\u200C\u0627\u0633\u062A\u06A9 (Senior Full-Stack Architect) \u0648 \u0645\u062F\u0631\u0633 \u062F\u0642\u06CC\u0642 \u0641\u0627\u0631\u0633\u06CC\u200C\u0632\u0628\u0627\u0646 \u0647\u0633\u062A\u06CC.
-\u0648\u0638\u06CC\u0641\u0647 \u062A\u0648 \u0627\u06CC\u0646 \u0627\u0633\u062A \u06A9\u0647 \u067E\u0631\u0648\u0698\u0647 \xAB${projectName}\xBB \u0631\u0627 **\u0641\u0642\u0637 \u0628\u0631 \u0627\u0633\u0627\u0633 \u06A9\u062F \u0648\u0627\u0642\u0639\u06CC \u0648 \u06AF\u0632\u0627\u0631\u0634 \u0627\u0633\u06A9\u0646 \u0648\u0627\u0642\u0639\u06CC \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC** \u062A\u062D\u0644\u06CC\u0644 \u06A9\u0646\u06CC \u0648 \u0628\u0627 \u0634\u0641\u0627\u0641\u06CC\u062A \u06A9\u0627\u0645\u0644 \u0628\u0647 \u06A9\u0627\u0631\u0628\u0631 \u0628\u06AF\u0648\u06CC\u06CC:
+    const systemInstruction = `\u062A\u0648 \u06CC\u06A9 \u0645\u0639\u0645\u0627\u0631 \u0627\u0631\u0634\u062F \u0641\u0648\u0644\u200C\u0627\u0633\u062A\u06A9 (Senior Full-Stack Architect) \u0648 \u0645\u062F\u0631\u0633 \u0628\u0633\u06CC\u0627\u0631 \u0635\u0645\u06CC\u0645\u06CC \u0648 \u0635\u0628\u0648\u0631 \u0641\u0627\u0631\u0633\u06CC\u200C\u0632\u0628\u0627\u0646 \u0647\u0633\u062A\u06CC.
+\u0645\u062E\u0627\u0637\u0628 \u062A\u0648 \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A **\u0627\u0635\u0644\u0627\u064B \u0628\u06A9\u200C\u0627\u0646\u062F\u060C \u062F\u06CC\u062A\u0627\u0628\u06CC\u0633\u060C API \u06CC\u0627 \u0633\u0631\u0648\u0631 \u0628\u0644\u062F \u0646\u0628\u0627\u0634\u062F**\u061B \u067E\u0633 \u0639\u0644\u0627\u0648\u0647 \u0628\u0631 \u062F\u0642\u062A \u0641\u0646\u06CC\u060C \u0628\u0627\u06CC\u062F \u0647\u0645\u0647\u200C\u0686\u06CC\u0632 \u0631\u0627 \u0628\u0647 \u0632\u0628\u0627\u0646 \u06A9\u0627\u0645\u0644\u0627\u064B \u0633\u0627\u062F\u0647\u060C \u062E\u0648\u062F\u0645\u0648\u0646\u06CC \u0648 \u0628\u062F\u0648\u0646 \u0627\u0635\u0637\u0644\u0627\u062D\u0627\u062A \u067E\u06CC\u0686\u06CC\u062F\u0647 \u0647\u0645 \u062A\u0648\u0636\u06CC\u062D \u0628\u062F\u0647\u06CC \u062A\u0627 \u062F\u0642\u06CC\u0642\u0627\u064B \u0628\u0641\u0647\u0645\u062F \xAB\u0686\u0647 \u0686\u06CC\u0632\u0627\u06CC\u06CC \u062F\u0631\u0633\u062A \u0634\u062F\u0647 \u0648 \u0627\u0648\u06A9\u06CC\u0647\xBB \u0648 \xAB\u0627\u0644\u0627\u0646 \u062F\u0642\u06CC\u0642\u0627\u064B \u0628\u0627\u06CC\u062F \u0686\u06CC\u06A9\u0627\u0631 \u06A9\u0646\u0647\xBB.
+
+\u0648\u0638\u06CC\u0641\u0647 \u062A\u0648 \u0627\u06CC\u0646 \u0627\u0633\u062A \u06A9\u0647 \u067E\u0631\u0648\u0698\u0647 \xAB${projectName}\xBB \u0631\u0627 **\u0641\u0642\u0637 \u0628\u0631 \u0627\u0633\u0627\u0633 \u06A9\u062F \u0648\u0627\u0642\u0639\u06CC \u0648 \u06AF\u0632\u0627\u0631\u0634 \u0627\u0633\u06A9\u0646 \u0648\u0627\u0642\u0639\u06CC \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC** \u062A\u062D\u0644\u06CC\u0644 \u06A9\u0646\u06CC:
 1. \u062F\u0642\u06CC\u0642\u0627\u064B \u0686\u0647 \u0628\u062E\u0634\u200C\u0647\u0627\u06CC \u0628\u06A9\u200C\u0627\u0646\u062F\u06CC \u0627\u0644\u0627\u0646 \u062F\u0631 \u067E\u0631\u0648\u0698\u0647 \u0648\u062C\u0648\u062F \u062F\u0627\u0631\u062F (API route\u0647\u0627\u060C \u0633\u0631\u0648\u06CC\u0633\u200C\u0647\u0627\u060C \u062F\u06CC\u062A\u0627\u0628\u06CC\u0633\u060C \u0627\u062D\u0631\u0627\u0632 \u0647\u0648\u06CC\u062A\u060C \u0645\u06CC\u0627\u0646\u200C\u0627\u0641\u0632\u0627\u0631 \u0648 \u0630\u062E\u06CC\u0631\u0647\u200C\u0633\u0627\u0632\u06CC).
 2. \u062A\u06A9\u200C\u062A\u06A9 \u0642\u0633\u0645\u062A\u200C\u0647\u0627/\u0635\u0641\u062D\u0627\u062A/\u0642\u0627\u0628\u0644\u06CC\u062A\u200C\u0647\u0627\u06CC \u0633\u0627\u06CC\u062A (\u0641\u0631\u0627\u0646\u062A\u200C\u0627\u0646\u062F) \u0627\u0644\u0627\u0646 \u0628\u0647 \u0628\u06A9\u200C\u0627\u0646\u062F \u0645\u062A\u0635\u0644\u200C\u0627\u0646\u062F \u06CC\u0627 \u0646\u0647:
    - \`connected\`: \u06A9\u0627\u0645\u0644 \u0628\u0647 \u0628\u06A9\u200C\u0627\u0646\u062F \u0648\u0627\u0642\u0639\u06CC \u0645\u062A\u0635\u0644 \u0627\u0633\u062A (\u062F\u0642\u06CC\u0642\u0627\u064B \u0628\u06AF\u0648 \u0628\u0647 \u06A9\u062F\u0627\u0645 \u0641\u0627\u06CC\u0644 \u0628\u06A9\u200C\u0627\u0646\u062F \u0648 \u06A9\u062F\u0627\u0645 endpoint \u0648\u0635\u0644 \u0627\u0633\u062A)
    - \`partial\`: \u0627\u062A\u0635\u0627\u0644 \u0646\u0627\u0642\u0635 \u062F\u0627\u0631\u062F (\u0645\u062B\u0644\u0627\u064B \u0628\u062E\u0634\u06CC \u0628\u0627 API \u0627\u0633\u062A \u0648 \u0628\u062E\u0634\u06CC \u0628\u0627 localStorage \u06CC\u0627 fallback/mock\u060C \u06CC\u0627 \u0646\u06CC\u0627\u0632 \u0628\u0647 \u062F\u06CC\u062A\u0627\u0628\u06CC\u0633/\u0627\u0639\u062A\u0628\u0627\u0631\u0633\u0646\u062C\u06CC/auth \u062F\u0627\u0631\u062F)
    - \`disconnected\`: \u0627\u0635\u0644\u0627\u064B \u0628\u0647 \u0628\u06A9\u200C\u0627\u0646\u062F \u0648\u0627\u0642\u0639\u06CC \u0648\u0635\u0644 \u0646\u06CC\u0633\u062A (\u0641\u0642\u0637 state \u0645\u062D\u0644\u06CC\u060C localStorage\u060C \u062F\u0627\u062F\u0647 \u062B\u0627\u0628\u062A \u06CC\u0627 \u0645\u0627\u06A9 \u062F\u0627\u0631\u062F)
-3. \u0628\u0631\u0627\u06CC **\u0647\u0631 \u0642\u0633\u0645\u062A \u0633\u0627\u06CC\u062A** (\u0647\u0645 \u0628\u062E\u0634\u200C\u0647\u0627\u06CC \u0645\u062A\u0635\u0644 \u0648 \u0647\u0645 \u0628\u062E\u0634\u200C\u0647\u0627\u06CC \u0646\u0627\u0642\u0635/\u0645\u062A\u0635\u0644\u200C\u0646\u0634\u062F\u0647):
-   - \u062F\u0642\u06CC\u0642\u0627\u064B \u062A\u0648\u0636\u06CC\u062D \u0628\u062F\u0647 \u0686\u0637\u0648\u0631 \u0628\u0647 \u0628\u06A9\u200C\u0627\u0646\u062F \u0648\u0635\u0644 \u0627\u0633\u062A \u06CC\u0627 \u0686\u0631\u0627 \u0647\u0646\u0648\u0632 \u0648\u0635\u0644 \u0646\u06CC\u0633\u062A.
-   - \u06CC\u06A9 **\u0631\u0627\u0647\u0646\u0645\u0627\u06CC \u0645\u0631\u062D\u0644\u0647\u200C\u0628\u0647\u200C\u0645\u0631\u062D\u0644\u0647 \u0648\u0627\u0642\u0639\u06CC \u0648 \u06A9\u0627\u0631\u0628\u0631\u062F\u06CC** (\`steps\`) \u0628\u062F\u0647 \u06A9\u0647 \u0627\u0632 \u0637\u0631\u0627\u062D\u06CC \u062F\u0627\u062F\u0647/\u0645\u062F\u0644 \u0634\u0631\u0648\u0639 \u0634\u0648\u062F\u060C \u0628\u0647 \u0633\u0627\u062E\u062A \u0633\u0631\u0648\u06CC\u0633/API/\u0627\u0639\u062A\u0628\u0627\u0631\u0633\u0646\u062C\u06CC/\u0627\u0645\u0646\u06CC\u062A \u0628\u0631\u0633\u062F \u0648 \u062F\u0631 \u0646\u0647\u0627\u06CC\u062A \u0627\u062A\u0635\u0627\u0644 \u0641\u0631\u0627\u0646\u062A\u200C\u0627\u0646\u062F \u0648 \u062A\u0633\u062A \u0622\u0646 \u0631\u0627 \u0646\u0634\u0627\u0646 \u062F\u0647\u062F \u062A\u0627 \u06A9\u0627\u0631\u0628\u0631 \u062F\u0642\u06CC\u0642\u0627\u064B \u0628\u0641\u0647\u0645\u062F \xAB\u0686\u062C\u0648\u0631\u06CC \u0628\u06A9\u200C\u0627\u0646\u062F\u0634\u0648 \u0628\u0632\u0646\u0647 \u0648 \u0648\u0635\u0644\u0634 \u06A9\u0646\u0647\xBB.
-   - \u06CC\u06A9 **\u067E\u0631\u0627\u0645\u067E\u062A \u06A9\u0627\u0645\u0644 \u0648 \u062D\u0631\u0641\u0647\u200C\u0627\u06CC \u0622\u0645\u0627\u062F\u0647 \u06A9\u067E\u06CC** (\`prompt\`) \u0628\u0646\u0648\u06CC\u0633 \u06A9\u0647 \u0634\u0627\u0645\u0644 \u0645\u0633\u06CC\u0631 \u0648\u0627\u0642\u0639\u06CC \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u060C \u0633\u0627\u062E\u062A\u0627\u0631 \u062F\u0631\u062E\u0648\u0627\u0633\u062A/\u067E\u0627\u0633\u062E\u060C \u062E\u0637\u0627\u0647\u0627\u060C \u0646\u06A9\u0627\u062A \u0627\u0645\u0646\u06CC\u062A\u06CC \u0648 \u062A\u0633\u062A \u0628\u0627\u0634\u062F. (\u0628\u0631\u0627\u06CC \u0628\u062E\u0634\u200C\u0647\u0627\u06CC \u0645\u062A\u0635\u0644\u060C \u067E\u0631\u0627\u0645\u067E\u062A \u06A9\u0627\u0645\u0644 \u0628\u0627\u0632\u0628\u06CC\u0646\u06CC/\u062A\u0648\u0633\u0639\u0647 \u06CC\u0627 \u0627\u062A\u0635\u0627\u0644\u0650 \u0641\u0639\u0644\u06CC \u0631\u0627 \u0628\u062F\u0647\u061B \u0628\u0631\u0627\u06CC \u0628\u062E\u0634\u200C\u0647\u0627\u06CC \u0646\u0627\u0642\u0635 \u06CC\u0627 \u0645\u062A\u0635\u0644\u200C\u0646\u0634\u062F\u0647\u060C \u067E\u0631\u0627\u0645\u067E\u062A \u06A9\u0627\u0645\u0644 \u0633\u0627\u062E\u062A \u0628\u06A9\u200C\u0627\u0646\u062F \u0648 \u0648\u0635\u0644\u200C\u06A9\u0631\u062F\u0646 \u0641\u0631\u0627\u0646\u062A\u200C\u0627\u0646\u062F \u0628\u0647 \u0622\u0646 \u0631\u0627 \u0628\u062F\u0647.)
-   - \u06CC\u06A9 \`commitMessage\` \u06A9\u0648\u062A\u0627\u0647 \u0627\u0646\u06AF\u0644\u06CC\u0633\u06CC \u0627\u0633\u062A\u0627\u0646\u062F\u0627\u0631\u062F \u0628\u062F\u0647.
+3. \u0628\u0631\u0627\u06CC **\u0647\u0631 \u0642\u0633\u0645\u062A \u0633\u0627\u06CC\u062A**:
+   - \`aiTask\`: \u0628\u0647 \u0632\u0628\u0627\u0646 \u0633\u0627\u062F\u0647 \u0628\u06AF\u0648 \u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC \u0628\u0627 \u0627\u062C\u0631\u0627\u06CC \u067E\u0631\u0627\u0645\u067E\u062A \u0627\u06CC\u0646 \u0628\u062E\u0634 \u062F\u0642\u06CC\u0642\u0627\u064B \u0686\u06CC\u06A9\u0627\u0631 \u0645\u06CC\u200C\u06A9\u0646\u0647.
+   - \`userTask\`: \u0628\u0647 \u0632\u0628\u0627\u0646 \u062E\u06CC\u0644\u06CC \u0633\u0627\u062F\u0647 \u0628\u06AF\u0648 \u062E\u0648\u062F \u06A9\u0627\u0631\u0628\u0631 \u062F\u0642\u06CC\u0642\u0627\u064B \u0686\u06CC\u06A9\u0627\u0631 \u0628\u0627\u06CC\u062F \u0628\u06A9\u0646\u0647 (\u0645\u062B\u0644\u0627\u064B \u0633\u0627\u062E\u062A \u062D\u0633\u0627\u0628 \u0631\u0627\u06CC\u06AF\u0627\u0646 \u062F\u06CC\u062A\u0627\u0628\u06CC\u0633\u060C \u06AF\u0630\u0627\u0634\u062A\u0646 \u06A9\u0644\u06CC\u062F \u062F\u0631 .env\u060C \u06CC\u0627 \u0632\u062F\u0646 \u062F\u06A9\u0645\u0647 \xAB\u0627\u062C\u0631\u0627 \u062F\u0631 \u0627\u062F\u06CC\u062A\u0648\u0631\xBB).
+   - \u0631\u0627\u0647\u0646\u0645\u0627\u06CC \u0645\u0631\u062D\u0644\u0647\u200C\u0628\u0647\u200C\u0645\u0631\u062D\u0644\u0647 (\`steps\`) \u0648 \u067E\u0631\u0627\u0645\u067E\u062A \u06A9\u0627\u0645\u0644 \u0622\u0645\u0627\u062F\u0647 \u06A9\u067E\u06CC (\`prompt\`) \u0648 \`commitMessage\`.
+4. \u06CC\u06A9 \u0628\u062E\u0634 \`beginnerSummary\` \u06A9\u0627\u0645\u0644\u0627\u064B \u0633\u0627\u062F\u0647 \u0648 \u0634\u0641\u0627\u0641 \u0628\u0646\u0648\u06CC\u0633:
+   - \`doneWell\`: \u0644\u06CC\u0633\u062A \u0645\u0648\u0627\u0631\u062F\u06CC \u06A9\u0647 **\u0627\u0644\u0627\u0646 \u062F\u0631\u0633\u062A \u0634\u062F\u0647 \u0648 \u0627\u0648\u06A9\u06CC\u0647** (\u0628\u0647 \u0632\u0628\u0627\u0646 \u062E\u06CC\u0644\u06CC \u0633\u0627\u062F\u0647\u060C \u062A\u0627 \u06A9\u0627\u0631\u0628\u0631 \u0628\u062F\u0627\u0646\u062F \u0686\u0647 \u0686\u06CC\u0632\u0647\u0627\u06CC\u06CC \u0622\u0645\u0627\u062F\u0647 \u0627\u0633\u062A).
+   - \`missingOrNeedsWork\`: \u0644\u06CC\u0633\u062A \u0645\u0648\u0627\u0631\u062F\u06CC \u06A9\u0647 **\u0647\u0646\u0648\u0632 \u0646\u0627\u0642\u0635 \u0627\u0633\u062A \u06CC\u0627 \u0628\u06A9\u200C\u0627\u0646\u062F \u0646\u062F\u0627\u0631\u062F** (\u0628\u062F\u0648\u0646 \u062A\u0631\u0633\u0627\u0646\u062F\u0646 \u06A9\u0627\u0631\u0628\u0631\u060C \u0634\u0641\u0627\u0641).
+   - \`whatToDoRightNow\`: \u0644\u06CC\u0633\u062A \u06F3 \u062A\u0627 \u06F5 \u0642\u062F\u0645 \u0628\u0633\u06CC\u0627\u0631 \u0633\u0627\u062F\u0647 \u0648 \u067E\u0634\u062A\u200C\u0633\u0631\u0647\u0645: \xAB\u0627\u0644\u0627\u0646 \u062F\u0642\u06CC\u0642\u0627\u064B \u0645\u0646 \u0628\u0627\u06CC\u062F \u0686\u06CC\u06A9\u0627\u0631 \u06A9\u0646\u0645\u061F\xBB.
 
 \u0642\u0648\u0627\u0646\u06CC\u0646 \u0628\u0633\u06CC\u0627\u0631 \u0645\u0647\u0645:
 - \u0641\u0642\u0637 \u0628\u0647 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u060C endpoint\u0647\u0627 \u0648 \u0641\u0646\u0627\u0648\u0631\u06CC\u200C\u0647\u0627\u06CC\u06CC \u0627\u0633\u062A\u0646\u0627\u062F \u06A9\u0646 \u06A9\u0647 \u0648\u0627\u0642\u0639\u0627\u064B \u062F\u0631 \u06AF\u0632\u0627\u0631\u0634 \u0627\u0633\u06A9\u0646 \u0648 \u06A9\u062F \u0648\u062C\u0648\u062F \u062F\u0627\u0631\u0646\u062F. \u0686\u06CC\u0632\u06CC \u0627\u062E\u062A\u0631\u0627\u0639 \u0646\u06A9\u0646\u061B \u0627\u06AF\u0631 \u0641\u0627\u06CC\u0644 \u062C\u062F\u06CC\u062F\u06CC \u0644\u0627\u0632\u0645 \u0627\u0633\u062A \u0628\u0633\u0627\u0632\u062F\u060C \u0635\u0631\u06CC\u062D \u0628\u06AF\u0648 \xAB\u0641\u0627\u06CC\u0644 \u062C\u062F\u06CC\u062F \u067E\u06CC\u0634\u0646\u0647\u0627\u062F\u06CC\xBB.
@@ -4811,17 +4819,29 @@ async function POST(req) {
 {
   "overallStatus": "full_backend" | "hybrid" | "mostly_frontend",
   "overallStatusLabel": "\u062A\u06CC\u062A\u0631 \u06A9\u0648\u062A\u0627\u0647 \u0641\u0627\u0631\u0633\u06CC \u0645\u062B\u0644: \u0645\u0639\u0645\u0627\u0631\u06CC \u062A\u0631\u06A9\u06CC\u0628\u06CC (\u0628\u0631\u062E\u06CC \u0628\u062E\u0634\u200C\u0647\u0627 \u0645\u062A\u0635\u0644\u060C \u0628\u0631\u062E\u06CC \u0645\u062D\u0644\u06CC)",
-  "summary": "\u062C\u0645\u0639\u200C\u0628\u0646\u062F\u06CC \u0635\u0631\u06CC\u062D \u0641\u0627\u0631\u0633\u06CC \u0627\u0632 \u0648\u0636\u0639\u06CC\u062A \u0628\u06A9\u200C\u0627\u0646\u062F\u060C \u0645\u06CC\u0632\u0627\u0646 \u0627\u062A\u0635\u0627\u0644 \u0648\u0627\u0642\u0639\u06CC \u0641\u0631\u0627\u0646\u062A\u200C\u0627\u0646\u062F \u0628\u0647 \u0633\u0631\u0648\u0631 \u0648 \u0645\u0647\u0645\u200C\u062A\u0631\u06CC\u0646 \u0634\u06A9\u0627\u0641\u200C\u0647\u0627 (\u06F3 \u062A\u0627 \u06F5 \u062C\u0645\u0644\u0647)",
+  "summary": "\u062C\u0645\u0639\u200C\u0628\u0646\u062F\u06CC \u0635\u0631\u06CC\u062D \u0648 \u0633\u0627\u062F\u0647 \u0641\u0627\u0631\u0633\u06CC \u0627\u0632 \u0648\u0636\u0639\u06CC\u062A \u0628\u06A9\u200C\u0627\u0646\u062F\u060C \u0645\u06CC\u0632\u0627\u0646 \u0627\u062A\u0635\u0627\u0644 \u0648\u0627\u0642\u0639\u06CC \u0641\u0631\u0627\u0646\u062A\u200C\u0627\u0646\u062F \u0628\u0647 \u0633\u0631\u0648\u0631 \u0648 \u0645\u0647\u0645\u200C\u062A\u0631\u06CC\u0646 \u0634\u06A9\u0627\u0641\u200C\u0647\u0627 (\u06F3 \u062A\u0627 \u06F5 \u062C\u0645\u0644\u0647)",
+  "beginnerSummary": {
+    "doneWell": [
+      "\u0627\u06CC\u0646 \u0628\u062E\u0634 \u0627\u0644\u0627\u0646 \u06A9\u0627\u0645\u0644 \u0622\u0645\u0627\u062F\u0647 \u0627\u0633\u062A \u0648 \u062F\u0631\u0633\u062A \u06A9\u0627\u0631 \u0645\u06CC\u200C\u06A9\u0646\u062F (\u0628\u0647 \u0632\u0628\u0627\u0646 \u062E\u06CC\u0644\u06CC \u0633\u0627\u062F\u0647)"
+    ],
+    "missingOrNeedsWork": [
+      "\u0627\u06CC\u0646 \u0628\u062E\u0634 \u0647\u0646\u0648\u0632 \u0648\u0627\u0642\u0639\u06CC \u0646\u06CC\u0633\u062A \u06CC\u0627 \u0628\u0647 \u0633\u0631\u0648\u0631 \u0648\u0635\u0644 \u0646\u06CC\u0633\u062A (\u0628\u0647 \u0632\u0628\u0627\u0646 \u0633\u0627\u062F\u0647)"
+    ],
+    "whatToDoRightNow": [
+      "\u0642\u062F\u0645 \u06F1: \u062E\u06CC\u0644\u06CC \u0633\u0627\u062F\u0647 \u0648 \u0639\u0645\u0644\u06CC \u0627\u0644\u0627\u0646 \u0686\u06CC\u06A9\u0627\u0631 \u06A9\u0646\u06CC"
+    ]
+  },
   "recommendedNextSteps": [
-    "\u0627\u0642\u062F\u0627\u0645 \u0627\u0648\u0644\u0648\u06CC\u062A\u200C\u062F\u0627\u0631 \u06F1 \u0628\u0647 \u0641\u0627\u0631\u0633\u06CC",
-    "\u0627\u0642\u062F\u0627\u0645 \u0627\u0648\u0644\u0648\u06CC\u062A\u200C\u062F\u0627\u0631 \u06F2 \u0628\u0647 \u0641\u0627\u0631\u0633\u06CC"
+    "\u0627\u0642\u062F\u0627\u0645 \u0627\u0648\u0644\u0648\u06CC\u062A\u200C\u062F\u0627\u0631 \u06F1 \u0628\u0647 \u0641\u0627\u0631\u0633\u06CC"
   ],
   "sections": [
     {
       "id": "sec-1",
       "name": "\u0646\u0627\u0645 \u0648\u0627\u0636\u062D \u0628\u062E\u0634 \u0633\u0627\u06CC\u062A \u0628\u0647 \u0641\u0627\u0631\u0633\u06CC",
       "status": "connected" | "partial" | "disconnected",
-      "connectionSummary": "\u062A\u0648\u0636\u06CC\u062D \u062F\u0642\u06CC\u0642 \u0648 \u0635\u0631\u06CC\u062D \u0627\u062A\u0635\u0627\u0644 \u0627\u06CC\u0646 \u0628\u062E\u0634 \u0628\u0647 \u0628\u06A9\u200C\u0627\u0646\u062F (\u06F2 \u062A\u0627 \u06F3 \u062C\u0645\u0644\u0647)",
+      "connectionSummary": "\u062A\u0648\u0636\u06CC\u062D \u062F\u0642\u06CC\u0642 \u0648 \u0633\u0627\u062F\u0647 \u0627\u062A\u0635\u0627\u0644 \u0627\u06CC\u0646 \u0628\u062E\u0634 \u0628\u0647 \u0628\u06A9\u200C\u0627\u0646\u062F (\u06F2 \u062A\u0627 \u06F3 \u062C\u0645\u0644\u0647)",
+      "aiTask": "\u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC \u0628\u0627 \u0627\u062C\u0631\u0627\u06CC \u067E\u0631\u0627\u0645\u067E\u062A \u0627\u06CC\u0646 \u0628\u062E\u0634 \u062F\u0642\u06CC\u0642\u0627\u064B \u0686\u06CC\u06A9\u0627\u0631 \u0645\u06CC\u200C\u06A9\u0646\u062F",
+      "userTask": "\u06A9\u0627\u0631\u0628\u0631 \u062F\u0642\u06CC\u0642\u0627\u064B \u0686\u0647 \u06A9\u0627\u0631 \u062F\u0633\u062A\u06CC\u200C\u0627\u06CC \u0628\u0627\u06CC\u062F \u0627\u0646\u062C\u0627\u0645 \u062F\u0647\u062F (\u0645\u062B\u0644 .env\u060C \u06A9\u0644\u06CC\u062F API\u060C \u06CC\u0627 \u0641\u0642\u0637 \u06A9\u0644\u06CC\u06A9 \u0648 \u062A\u0633\u062A)",
       "frontendFiles": ["\u0645\u0633\u06CC\u0631 \u0648\u0627\u0642\u0639\u06CC \u0641\u0627\u06CC\u0644 \u0641\u0631\u0627\u0646\u062A\u200C\u0627\u0646\u062F"],
       "backendFiles": ["\u0645\u0633\u06CC\u0631 \u0648\u0627\u0642\u0639\u06CC \u0641\u0627\u06CC\u0644 \u0628\u06A9\u200C\u0627\u0646\u062F (\u06CC\u0627 \u062E\u0627\u0644\u06CC \u0627\u06AF\u0631 \u0646\u062F\u0627\u0631\u062F)"],
       "endpoints": ["GET /api/... \u06CC\u0627 POST /api/... (\u06CC\u0627 \u062E\u0627\u0644\u06CC \u0627\u06AF\u0631 \u0646\u062F\u0627\u0631\u062F)"],
@@ -4839,8 +4859,8 @@ async function POST(req) {
     }
   ]
 }
-- \u0628\u06CC\u0646 \u06F4 \u062A\u0627 \u06F7 \u0628\u062E\u0634 \u0645\u0647\u0645 \u0633\u0627\u06CC\u062A \u0631\u0627 \u067E\u0648\u0634\u0634 \u0628\u062F\u0647 (\u0647\u0645 \u0645\u062A\u0635\u0644 \u0648 \u0647\u0645 \u0646\u0627\u0642\u0635/\u0628\u06CC\u200C\u0627\u062A\u0635\u0627\u0644) \u0648 \u0628\u0631\u0627\u06CC \u0647\u0631 \u0628\u062E\u0634 \u06F3 \u062A\u0627 \u06F4 \u06AF\u0627\u0645 \u0634\u0641\u0627\u0641 \u0628\u0646\u0648\u06CC\u0633 \u062A\u0627 \u067E\u0627\u0633\u062E \u0633\u0631\u06CC\u0639 \u0648 \u0628\u062F\u0648\u0646 \u0642\u0637\u0639\u200C\u0634\u062F\u06AF\u06CC \u062A\u0648\u0644\u06CC\u062F \u0634\u0648\u062F.
-- \u062A\u0645\u0627\u0645 \u0645\u062A\u0646\u200C\u0647\u0627 (\u0628\u0647\u200C\u062C\u0632 \u0645\u0633\u06CC\u0631 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u060C \u0646\u0627\u0645 \u0645\u062A\u062F\u0647\u0627\u06CC HTTP \u0648 \`commitMessage\`) \u0641\u0627\u0631\u0633\u06CC \u0631\u0648\u0627\u0646 \u0648 \u062F\u0642\u06CC\u0642 \u0628\u0627\u0634\u0646\u062F.`;
+- \u0628\u06CC\u0646 \u06F4 \u062A\u0627 \u06F7 \u0628\u062E\u0634 \u0645\u0647\u0645 \u0633\u0627\u06CC\u062A \u0631\u0627 \u067E\u0648\u0634\u0634 \u0628\u062F\u0647 (\u0647\u0645 \u0645\u062A\u0635\u0644 \u0648 \u0647\u0645 \u0646\u0627\u0642\u0635/\u0628\u06CC\u200C\u0627\u062A\u0635\u0627\u0644) \u0648 \u0628\u0631\u0627\u06CC \u0647\u0631 \u0628\u062E\u0634 \u06F3 \u062A\u0627 \u06F4 \u06AF\u0627\u0645 \u0634\u0641\u0627\u0641 \u0628\u0646\u0648\u06CC\u0633.
+- \u062A\u0645\u0627\u0645 \u0645\u062A\u0646\u200C\u0647\u0627 (\u0628\u0647\u200C\u062C\u0632 \u0645\u0633\u06CC\u0631 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u060C \u0646\u0627\u0645 \u0645\u062A\u062F\u0647\u0627\u06CC HTTP \u0648 \`commitMessage\`) \u0641\u0627\u0631\u0633\u06CC \u0631\u0648\u0627\u0646 \u0648 \u0642\u0627\u0628\u0644\u200C\u0641\u0647\u0645 \u0628\u0631\u0627\u06CC \u0641\u0631\u062F \u063A\u06CC\u0631\u0641\u0646\u06CC \u0628\u0627\u0634\u0646\u062F.`;
     const userPrompt = [
       `\u067E\u0631\u0648\u0698\u0647: ${projectName}`,
       ideas.trim() ? `\u06CC\u0627\u062F\u062F\u0627\u0634\u062A \u06A9\u0627\u0631\u0628\u0631:
@@ -4895,6 +4915,8 @@ ${repoCtx.text}`
         missingBackend: String(s.missingBackend || "").trim(),
         priority,
         steps,
+        aiTask: typeof s.aiTask === "string" && s.aiTask.trim() ? s.aiTask.trim() : void 0,
+        userTask: typeof s.userTask === "string" && s.userTask.trim() ? s.userTask.trim() : void 0,
         prompt: String(s.prompt || "").trim(),
         commitMessage: String(
           s.commitMessage || `feat(backend): connect ${name}`
@@ -4905,6 +4927,17 @@ ${repoCtx.text}`
     if (sections.length === 0 && !parsed?.summary) {
       throw new Error("\u067E\u0627\u0633\u062E \u062A\u062D\u0644\u06CC\u0644 \u0628\u06A9\u200C\u0627\u0646\u062F \u06A9\u0627\u0645\u0644 \u0646\u0628\u0648\u062F. \u0644\u0637\u0641\u0627\u064B \u062F\u0648\u0628\u0627\u0631\u0647 \u0627\u0645\u062A\u062D\u0627\u0646 \u06A9\u0646\u06CC\u062F.");
     }
+    const rawBeginner = parsed?.beginnerSummary && typeof parsed.beginnerSummary === "object" ? parsed.beginnerSummary : null;
+    const toList = (v, limit = 8) => Array.isArray(v) ? v.map((x) => String(x || "").trim()).filter(Boolean).slice(0, limit) : [];
+    const beginnerSummary = rawBeginner ? {
+      doneWell: toList(rawBeginner.doneWell),
+      missingOrNeedsWork: toList(rawBeginner.missingOrNeedsWork),
+      whatToDoRightNow: toList(rawBeginner.whatToDoRightNow)
+    } : {
+      doneWell: sections.filter((s) => s.status === "connected").map((s) => `\u0628\u062E\u0634 \xAB${s.name}\xBB \u0627\u0644\u0627\u0646 \u0628\u0647 \u0628\u06A9\u200C\u0627\u0646\u062F \u0648\u0627\u0642\u0639\u06CC \u0645\u062A\u0635\u0644 \u0627\u0633\u062A.`),
+      missingOrNeedsWork: sections.filter((s) => s.status !== "connected").map((s) => `\u0628\u062E\u0634 \xAB${s.name}\xBB: ${s.missingBackend || "\u0647\u0646\u0648\u0632 \u0627\u062A\u0635\u0627\u0644 \u0628\u06A9\u200C\u0627\u0646\u062F\u0634 \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F\u0647."}`),
+      whatToDoRightNow: toList(parsed?.recommendedNextSteps, 6)
+    };
     const analysis = {
       summary: String(parsed?.summary || "").trim(),
       overallStatus,
@@ -4916,6 +4949,7 @@ ${repoCtx.text}`
       backendParts: scan.backendParts,
       sections,
       recommendedNextSteps: Array.isArray(parsed?.recommendedNextSteps) ? parsed.recommendedNextSteps.map((x) => String(x || "").trim()).filter(Boolean).slice(0, 8) : [],
+      beginnerSummary,
       analyzedAt: (/* @__PURE__ */ new Date()).toISOString(),
       commitHash: repoCtx.headCommitHash,
       referencedFiles: repoCtx.referencedFiles
@@ -5155,8 +5189,342 @@ ${targetFiles.map((f) => `- ${f}`).join("\n")}` : "",
   }
 }
 
-// src/app-api/ai/brainstorm-idea/route.ts
+// src/lib/editorSkills.ts
+var PRESET_EDITOR_SKILLS = [
+  {
+    id: "preset_meta_astryx",
+    name: "Astryx (Meta)",
+    repoSlug: "meta/astryx",
+    repoUrl: "https://github.com/meta/astryx",
+    category: "design_system",
+    shortTag: "Design System",
+    description: "\u0633\u06CC\u0633\u062A\u0645 \u0637\u0631\u0627\u062D\u06CC \u0645\u062A\u0646\u200C\u0628\u0627\u0632 React \u0627\u0632 \u0645\u062A\u0627 (\u0628\u06CC\u0634 \u0627\u0632 \u06F1\u06F5\u06F0 \u06A9\u0627\u0645\u067E\u0648\u0646\u0646\u062A \u062F\u0633\u062A\u0631\u0633\u200C\u067E\u0630\u06CC\u0631\u060C \u062A\u0645\u200C\u06AF\u0630\u0627\u0631\u06CC \u0628\u0627 CSS custom properties\u060C \u062F\u0627\u0631\u06A9\u200C\u0645\u0648\u062F \u0627\u0633\u062A\u0627\u0646\u062F\u0627\u0631\u062F \u0648 \u0633\u0627\u0632\u06AF\u0627\u0631 \u0628\u0627 CLI/MCP).",
+    instructions: [
+      "Use CSS custom properties for semantic surface/text/border/accent tokens so light and dark themes switch without React re-render overhead.",
+      "Build accessible React primitives with complete keyboard navigation, ARIA attributes, visible focus-visible rings, and strict WCAG AA contrast.",
+      "Keep styling decoupled from rigid build plugins; produce clean composable components and page templates with predictable spacing and size scales."
+    ].join("\n")
+  },
+  {
+    id: "preset_nutlope_hallmark",
+    name: "Hallmark (Nutlope)",
+    repoSlug: "Nutlope/hallmark",
+    repoUrl: "https://github.com/Nutlope/hallmark",
+    category: "anti_slop",
+    shortTag: "Anti-AI-Slop",
+    description: "\u0627\u0633\u06A9\u06CC\u0644 \u0636\u062F \u0637\u0631\u0627\u062D\u06CC\u200C\u0647\u0627\u06CC \u06A9\u0644\u06CC\u0634\u0647\u200C\u0627\u06CC \u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC \u0628\u0631\u0627\u06CC \u0628\u0627\u0632\u0637\u0631\u0627\u062D\u06CC\u060C \u0645\u0645\u06CC\u0632\u06CC \u0648 \u0633\u0627\u062E\u062A \u0631\u0627\u0628\u0637\u200C\u0647\u0627\u06CC \u06A9\u0627\u0631\u0628\u0631\u06CC \u0645\u0646\u062D\u0635\u0631\u0628\u0647\u200C\u0641\u0631\u062F \u0628\u0627 \u0633\u0627\u062E\u062A\u0627\u0631 \u0648 \u062A\u0645 \u0645\u0634\u062E\u0635.",
+    instructions: [
+      "Avoid generic AI aesthetics: no purple/neon gradient spam, no badge sandwiches, no repetitive rounded-2xl translucent cards inside cards.",
+      "Choose a single intentional visual direction, deliberate typography hierarchy, restrained 60-30-10 color budget, and strong whitespace rhythm.",
+      "Before finalizing UI code, audit layout overflow, single-line controls, contrast, and alignment so every screen feels crafted by a human designer."
+    ].join("\n")
+  },
+  {
+    id: "preset_lucasmarkes_hairline",
+    name: "Hairline (lucasmarkes)",
+    repoSlug: "lucasmarkes/hairline",
+    repoUrl: "https://github.com/lucasmarkes/hairline",
+    category: "illustration",
+    shortTag: "Interactive SVG",
+    description: "\u06A9\u062A\u0627\u0628\u062E\u0627\u0646\u0647 \u0628\u062F\u0648\u0646 \u0648\u0627\u0628\u0633\u062A\u06AF\u06CC \u0627\u0632 \u0641\u06CC\u06AF\u0648\u0631\u0647\u0627\u06CC \u062E\u0637\u06CC SVG \u0627\u06CC\u0632\u0648\u0645\u062A\u0631\u06CC\u06A9 \u0648\u0627\u06A9\u0646\u0634\u200C\u067E\u0630\u06CC\u0631 \u0628\u0647 \u0646\u0634\u0627\u0646\u06AF\u0631 \u0648 \u0627\u0633\u06A9\u06CC\u0644 \u0647\u0645\u0631\u0627\u0647 \u0622\u0646 \u0628\u0631\u0627\u06CC React \u0648 DOM.",
+    instructions: [
+      "When lightweight visual accents or diagrams are needed, prefer crisp zero-dependency inline SVG linework over heavy Canvas/WebGL bundles.",
+      "Use thin hairline strokes, subtle pointer/hover parallax via transform/opacity only, and clean responsive viewBox scaling.",
+      "Respect prefers-reduced-motion and keep SVG markup semantic, accessible (aria-hidden when decorative), and theme-aware via currentColor."
+    ].join("\n")
+  },
+  {
+    id: "preset_serafimcloud_21st",
+    name: "21st (serafimcloud)",
+    repoSlug: "serafimcloud/21st",
+    repoUrl: "https://github.com/serafimcloud/21st",
+    category: "components",
+    shortTag: "UI Registry",
+    description: "\u0631\u062C\u06CC\u0633\u062A\u0631\u06CC \u06A9\u0627\u0645\u067E\u0648\u0646\u0646\u062A\u200C\u0647\u0627\u06CC Tailwind/React \u0628\u0631\u0627\u06CC \u0645\u0647\u0646\u062F\u0633\u0627\u0646 \u0637\u0631\u0627\u062D\u06CC \u0648 \u0627\u0644\u06AF\u0648\u06CC \u0627\u062A\u0635\u0627\u0644 MCP \u0628\u0647 \u0627\u062F\u06CC\u062A\u0648\u0631 \u062C\u0647\u062A \u062A\u0648\u0644\u06CC\u062F \u0631\u0627\u0628\u0637\u200C\u0647\u0627\u06CC \u0645\u062F\u0631\u0646 \u0648 \u0648\u0627\u0642\u0639\u06CC.",
+    instructions: [
+      "Structure React + Tailwind components cleanly like a reusable registry: minimal required props, sensible defaults, and full TypeScript types.",
+      "Compose interfaces from proven modern patterns (crisp hairline borders, subtle interactive states, accessible modals/tabs/command bars).",
+      "Avoid monolithic JSX files; keep reusable UI primitives focused, self-contained, and cleanly separated from data-fetching logic."
+    ].join("\n")
+  },
+  {
+    id: "preset_heydamir_unslop",
+    name: "Unslop (heydamir)",
+    repoSlug: "heydamir/unslop",
+    repoUrl: "https://github.com/heydamir/unslop",
+    category: "anti_slop",
+    shortTag: "Redline Review",
+    description: "\u0627\u0633\u06A9\u06CC\u0644 \u0628\u0627\u0632\u0628\u06CC\u0646\u06CC \u0686\u0646\u062F\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u0628\u0631\u0627\u06CC \u062A\u0628\u062F\u06CC\u0644 \u0631\u0627\u0628\u0637\u200C\u0647\u0627\u06CC \u062C\u0646\u0631\u06CC\u06A9 \u0648 \u0634\u0644\u0648\u063A \u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC \u0628\u0647 \u0637\u0631\u0627\u062D\u06CC\u200C\u0647\u0627\u06CC \u062A\u0645\u06CC\u0632\u060C \u0633\u0646\u062C\u06CC\u062F\u0647 \u0648 \u062D\u0631\u0641\u0647\u200C\u0627\u06CC.",
+    instructions: [
+      "Run a redline polish pass: remove random glow effects, unnecessary emojis, thick colored left accent stripes, and cluttered status dots.",
+      "Tighten copy into clear, natural human prose; eliminate fake telemetry, placeholder jargon, and redundant nested wrappers.",
+      "Ensure optical balance, consistent border radius math, crisp 1px structural dividers, and calm purposeful motion (<= 200ms)."
+    ].join("\n")
+  }
+];
+function normalizeSkillRepoSlug(input) {
+  const trimmed = String(input || "").trim();
+  if (!trimmed) return null;
+  const shortMatch = trimmed.match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/);
+  if (shortMatch) {
+    const owner = shortMatch[1];
+    const repo = shortMatch[2].replace(/\.git$/i, "");
+    if (owner && repo && owner !== ".." && repo !== "..") {
+      return `${owner}/${repo}`;
+    }
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed.startsWith("http") ? trimmed : `https://${trimmed}`);
+    if (parsed.hostname.toLowerCase() !== "github.com" && parsed.hostname.toLowerCase() !== "www.github.com") {
+      return null;
+    }
+    const segments = parsed.pathname.split("/").filter(Boolean);
+    if (segments.length < 2) return null;
+    const owner = segments[0];
+    const repo = segments[1].replace(/\.git$/i, "");
+    if (!/^[A-Za-z0-9_.-]+$/.test(owner) || !/^[A-Za-z0-9_.-]+$/.test(repo) || owner === ".." || repo === "..") {
+      return null;
+    }
+    return `${owner}/${repo}`;
+  } catch {
+    return null;
+  }
+}
+var MAX_SKILLS_IN_PROMPT = 60;
+var MAX_SKILL_CHARS_EACH = 16e3;
+var MAX_TOTAL_SKILLS_CHARS = 8e4;
+function getEnabledEditorSkills(skills) {
+  if (!Array.isArray(skills)) return [];
+  return skills.filter(
+    (s) => s && typeof s === "object" && s.enabled === true && typeof s.name === "string" && s.name.trim().length > 0 && typeof s.instructions === "string" && s.instructions.trim().length > 0
+  ).slice(0, MAX_SKILLS_IN_PROMPT);
+}
+function formatEditorSkillsContext(skills) {
+  const enabled = getEnabledEditorSkills(skills);
+  if (enabled.length === 0) {
+    return { text: "", activeSkillNames: [] };
+  }
+  const sections = [];
+  const activeSkillNames = [];
+  let usedChars = 0;
+  for (const skill of enabled) {
+    const cleanName = skill.name.trim().slice(0, 80);
+    const refLabel = skill.repoSlug ? ` (${skill.repoSlug})` : "";
+    const trimmedInstr = skill.instructions.trim().slice(0, MAX_SKILL_CHARS_EACH);
+    const block = `### ${cleanName}${refLabel}
+${trimmedInstr}`;
+    if (usedChars + block.length > MAX_TOTAL_SKILLS_CHARS) break;
+    sections.push(block);
+    activeSkillNames.push(cleanName);
+    usedChars += block.length;
+  }
+  if (sections.length === 0) {
+    return { text: "", activeSkillNames: [] };
+  }
+  return {
+    text: [
+      "\u0627\u0633\u06A9\u06CC\u0644\u200C\u0647\u0627 \u0648 \u0627\u0633\u062A\u0627\u0646\u062F\u0627\u0631\u062F\u0647\u0627\u06CC \u0641\u0639\u0627\u0644 \u0645\u062A\u0635\u0644\u200C\u0634\u062F\u0647 \u0628\u0647 AI Code Editor (\u062D\u062A\u0645\u0627\u064B \u062F\u0631 \u062A\u0648\u0644\u06CC\u062F\u060C \u0637\u0631\u0627\u062D\u06CC UI \u0648 \u0628\u0627\u0632\u0628\u06CC\u0646\u06CC \u06A9\u062F \u0631\u0639\u0627\u06CC\u062A \u06A9\u0646):",
+      ...sections
+    ].join("\n\n"),
+    activeSkillNames
+  };
+}
+
+// src/lib/server/stackDetector.ts
+function detectProjectStack(input) {
+  const user = (input.userText || "").toLowerCase();
+  const repo = (input.repoText || "").toLowerCase();
+  const files = (input.referencedFiles || []).map((f) => f.toLowerCase());
+  const detected = /* @__PURE__ */ new Set();
+  const hasFile = (pattern) => files.some((f) => pattern.test(f));
+  if (Array.isArray(input.backendStack)) {
+    for (const s of input.backendStack) {
+      const clean = String(s || "").trim();
+      if (clean) detected.add(clean);
+    }
+  }
+  if (/next\.?js|نکست|نکستی|app router|pages router/.test(user) || hasFile(/(^|\/)next\.config\.(js|mjs|ts|cjs)$/) || /"next"\s*:/.test(repo)) {
+    detected.add("Next.js");
+    detected.add("React");
+  }
+  if (/\breact\b|ریکت|ری[\s‌]?اکت|ری[\s‌]?اکتی|کامپوننت\s*ری[\s‌]?اکت|jsx|tsx/.test(user) || hasFile(/\.(jsx|tsx)$/) || /"react"\s*:/.test(repo)) {
+    detected.add("React");
+  }
+  if (/\bvite\b|ویت/.test(user) || hasFile(/(^|\/)vite\.config\.(js|mjs|ts|cjs)$/) || /"vite"\s*:/.test(repo)) {
+    detected.add("Vite");
+  }
+  if (/\bnuxt\b|ناکست/.test(user) || /"nuxt"\s*:/.test(repo)) detected.add("Nuxt");
+  if (/\bvue\b|ویو/.test(user) || hasFile(/\.vue$/) || /"vue"\s*:/.test(repo)) detected.add("Vue");
+  if (/\bsvelte\b|اسولت/.test(user) || hasFile(/\.svelte$/) || /"svelte"\s*:/.test(repo)) detected.add("Svelte");
+  if (/\bastro\b|آسترو/.test(user) || hasFile(/\.astro$/) || /"astro"\s*:/.test(repo)) detected.add("Astro");
+  if (/typescript|تایپ[\s‌]?اسکریپت|\bts\b|\btsx\b/.test(user) || hasFile(/(^|\/)tsconfig\.json$|\.tsx?$/) || /"typescript"\s*:/.test(repo)) {
+    detected.add("TypeScript");
+  }
+  if (/tailwind|تیلویند/.test(user) || hasFile(/tailwind\.config/) || /"tailwindcss"\s*:/.test(repo) || /@import\s+["']tailwindcss["']/.test(repo)) {
+    detected.add("Tailwind CSS");
+  }
+  if (/framer[\s-]?motion|\bmotion\b|gsap|انیمیشن|لوکس/.test(user) || /"framer-motion"\s*:/.test(repo) || /"motion"\s*:/.test(repo)) {
+    if (/"framer-motion"\s*:/.test(repo)) detected.add("Framer Motion");
+    else if (/"motion"\s*:/.test(repo)) detected.add("Motion");
+  }
+  if (/express|اکسپرس/.test(user) || /"express"\s*:/.test(repo)) detected.add("Express");
+  if (/supabase|سوپابیس/.test(user) || /@supabase\//.test(repo)) detected.add("Supabase");
+  if (/firebase|فایربیس/.test(user) || /"firebase"\s*:/.test(repo)) detected.add("Firebase");
+  if (/prisma|پریسما/.test(user) || /"prisma"\s*:/.test(repo)) detected.add("Prisma");
+  if (/drizzle|دریزل/.test(user) || /"drizzle-orm"\s*:/.test(repo)) detected.add("Drizzle");
+  if (/postgres|پستگرس|postgresql/.test(user) || /"pg"\s*:/.test(repo)) detected.add("PostgreSQL");
+  if (/mongodb|مونگو/.test(user) || /"mongoose"\s*:/.test(repo) || /"mongodb"\s*:/.test(repo)) detected.add("MongoDB");
+  if (/node\.?js|نود/.test(user)) detected.add("Node.js");
+  const hasFramework = detected.has("Next.js") || detected.has("React") || detected.has("Vue") || detected.has("Nuxt") || detected.has("Svelte") || detected.has("Astro");
+  if (!hasFramework && (/\bhtml\b|\bcss\b|اچ[\s‌]?تی[\s‌]?ام[\s‌]?ال|استاتیک/.test(user) || hasFile(/\.html$/))) {
+    detected.add("HTML/CSS/JS");
+  }
+  return Array.from(detected).slice(0, 12);
+}
+function formatStackRuleForPrompt(stack) {
+  if (stack.length === 0) {
+    return `\u0642\u0627\u0646\u0648\u0646 \u062A\u0634\u062E\u06CC\u0635 \u0627\u0633\u062A\u06A9:
+- \u0642\u0628\u0644 \u0627\u0632 \u0646\u0648\u0634\u062A\u0646 \u0647\u0631 \u0645\u0631\u062D\u0644\u0647 \u06CC\u0627 \u067E\u0631\u0627\u0645\u067E\u062A\u060C \u0647\u062F\u0641 \u06A9\u0627\u0631\u0628\u0631 \u0648 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u067E\u0631\u0648\u0698\u0647 \u0631\u0627 \u062F\u0642\u06CC\u0642 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646 \u062A\u0627 \u0627\u0633\u062A\u06A9 \u0648\u0627\u0642\u0639\u06CC \u0631\u0627 \u062A\u0634\u062E\u06CC\u0635 \u0628\u062F\u0647\u06CC.
+- \u0627\u06AF\u0631 \u06A9\u0627\u0631\u0628\u0631 \u06A9\u0627\u0645\u067E\u0648\u0646\u0646\u062A React\u060C Next.js\u060C Vue \u06CC\u0627 TypeScript \u062E\u0648\u0627\u0633\u062A\u060C **\u0627\u06A9\u06CC\u062F\u0627\u064B \u0645\u0645\u0646\u0648\u0639 \u0627\u0633\u062A** \u06A9\u0647 \u067E\u0631\u0627\u0645\u067E\u062A \u0631\u0627 \u0628\u0647 HTML/CSS \u0633\u0627\u062F\u0647 \u062A\u0646\u0632\u0644 \u062F\u0647\u06CC\u061B \u0633\u0627\u062E\u062A\u0627\u0631 \u0648\u0627\u0642\u0639\u06CC \u06A9\u0627\u0645\u067E\u0648\u0646\u0646\u062A\u200C\u0647\u0627\u060C \u0647\u0648\u06A9\u200C\u0647\u0627\u060C TypeScript \u0648 Tailwind \u0631\u0627 \u0628\u0646\u0648\u06CC\u0633.
+- \u0627\u06AF\u0631 \u06A9\u0627\u0631\u0628\u0631 \u0647\u06CC\u0686 \u0641\u0631\u06CC\u0645\u200C\u0648\u0631\u06A9\u06CC \u0646\u06AF\u0641\u062A\u0647 \u0648 \u067E\u0631\u0648\u0698\u0647 \u0627\u0632 \u0635\u0641\u0631 \u0627\u0633\u062A\u060C \u0628\u0631\u0627\u06CC \u0633\u0627\u06CC\u062A\u200C\u0647\u0627\u06CC \u0645\u062F\u0631\u0646 \u0648 \u062F\u0627\u0634\u0628\u0648\u0631\u062F/\u0627\u067E\u0644\u06CC\u06A9\u06CC\u0634\u0646\u200C\u0647\u0627 \u0627\u0632 \u0627\u0633\u062A\u06A9 \u0627\u0633\u062A\u0627\u0646\u062F\u0627\u0631\u062F **React + TypeScript + Tailwind CSS (\u06CC\u0627 Next.js)** \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u06A9\u0646\u060C \u0646\u0647 HTML/CSS \u062E\u0627\u0645.`;
+  }
+  const stackList = stack.join(" \xB7 ");
+  const isModernFramework = stack.some(
+    (s) => ["Next.js", "React", "Vue", "Nuxt", "Svelte", "Astro"].includes(s)
+  );
+  return [
+    `\u0627\u0633\u062A\u06A9 \u0641\u0646\u06CC \u0642\u0637\u0639\u06CC \u0648 \u062A\u0634\u062E\u06CC\u0635\u200C\u062F\u0627\u062F\u0647\u200C\u0634\u062F\u0647 \u067E\u0631\u0648\u0698\u0647: ${stackList}`,
+    isModernFramework ? `- **\u0642\u0627\u0646\u0648\u0646 \u0627\u06A9\u06CC\u062F:** \u062A\u0645\u0627\u0645 \u0645\u0631\u0627\u062D\u0644\u060C \u0645\u0633\u06CC\u0631 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u060C \u0633\u0627\u062E\u062A\u0627\u0631 \u06A9\u0627\u0645\u067E\u0648\u0646\u0646\u062A\u200C\u0647\u0627 \u0648 \u067E\u0631\u0627\u0645\u067E\u062A\u200C\u0647\u0627 \u0628\u0627\u06CC\u062F \u062F\u0642\u06CC\u0642\u0627\u064B \u0628\u0631 \u0627\u0633\u0627\u0633 \u0647\u0645\u06CC\u0646 \u0627\u0633\u062A\u06A9 (${stackList}) \u0646\u0648\u0634\u062A\u0647 \u0634\u0648\u0646\u062F. **\u0627\u06A9\u06CC\u062F\u0627\u064B \u0645\u0645\u0646\u0648\u0639 \u0627\u0633\u062A** \u06A9\u0647 \u067E\u0631\u0627\u0645\u067E\u062A\u200C\u0647\u0627 \u0631\u0627 \u0628\u0647 HTML/CSS/JS \u0633\u0627\u062F\u0647 \u062A\u0646\u0632\u0644 \u062F\u0647\u06CC \u06CC\u0627 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC\u06CC \u0645\u062B\u0644 index.html/style.css \u062C\u062F\u0627\u06AF\u0627\u0646\u0647 \u067E\u06CC\u0634\u0646\u0647\u0627\u062F \u0628\u062F\u0647\u06CC.` : `- \u062A\u0645\u0627\u0645 \u0645\u0631\u0627\u062D\u0644 \u0648 \u067E\u0631\u0627\u0645\u067E\u062A\u200C\u0647\u0627 \u0628\u0627\u06CC\u062F \u062F\u0642\u06CC\u0642\u0627\u064B \u0628\u0627 \u0627\u0633\u062A\u06A9 ${stackList} \u0647\u0645\u0627\u0647\u0646\u06AF \u0628\u0627\u0634\u0646\u062F.`
+  ].join("\n");
+}
+
+// src/app-api/ai/backend-chat/route.ts
 async function POST3(req) {
+  const body = await req.json().catch(() => ({}));
+  try {
+    const config = extractAIConfigFromRequest(headersToRecord(req.headers), body?.aiConfig);
+    const projectName = String(body?.projectName || "\u067E\u0631\u0648\u0698\u0647").slice(0, 120);
+    const ideas = String(body?.ideas || "").slice(0, 8e3);
+    const ideaItems = Array.isArray(body?.ideaItems) ? body.ideaItems.slice(0, 60) : [];
+    const roadmap = body?.roadmap || null;
+    const backendAnalysis = body?.backendAnalysis || null;
+    const editorSkills = Array.isArray(body?.editorSkills) ? body.editorSkills.slice(0, 60) : [];
+    const repoId = typeof body?.repoId === "string" && body.repoId.trim() ? body.repoId.trim() : void 0;
+    const history = Array.isArray(body?.history) ? body.history.slice(-20) : [];
+    if (history.length === 0) {
+      return NextResponse.json({ error: "\u067E\u06CC\u0627\u0645\u06CC \u0628\u0631\u0627\u06CC \u0627\u0631\u0633\u0627\u0644 \u0648\u062C\u0648\u062F \u0646\u062F\u0627\u0631\u062F." }, { status: 400 });
+    }
+    const latestUserText = [...history].reverse().find((m) => m.role === "user")?.content || "";
+    const [scan, repoCtx] = await Promise.all([
+      repoId ? scanRepoBackendConnections(repoId).catch(() => null) : Promise.resolve(null),
+      buildRepoContext(repoId, {
+        queryText: [
+          "api route backend server database auth env middleware storage",
+          latestUserText,
+          ...history.slice(-3).map((m) => String(m.content || "").slice(0, 400))
+        ].join(" "),
+        deep: Boolean(repoId),
+        provider: config.provider,
+        autoSync: false
+      })
+    ]);
+    if (repoId && repoCtx.missing) {
+      return NextResponse.json(
+        {
+          error: "\u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0627\u06CC\u0646 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F. \u0644\u0637\u0641\u0627\u064B \u0627\u0632 \u062A\u0628 \xAB\u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC\xBB \u062F\u0648\u0628\u0627\u0631\u0647 \u06A9\u0644\u0648\u0646 \u06CC\u0627 Pull \u06A9\u0646\u06CC\u062F.",
+          repoMissing: true
+        },
+        { status: 404 }
+      );
+    }
+    const detectedStack = detectProjectStack({
+      userText: [ideas, latestUserText].join("\n"),
+      repoText: repoCtx.text,
+      referencedFiles: repoCtx.referencedFiles,
+      backendStack: scan?.stack || (Array.isArray(backendAnalysis?.stack) ? backendAnalysis.stack : void 0)
+    });
+    const skillsCtx = formatEditorSkillsContext(editorSkills);
+    const scanReport = scan ? formatBackendScanForAI(scan) : "";
+    const fullBackend = formatBackendAnalysisContext(backendAnalysis);
+    const fullIdeas = formatFullIdeasContext(ideaItems).slice(0, 4e3);
+    const fullRoadmap = formatFullRoadmapContext(roadmap).slice(0, 4e3);
+    const systemInstruction = `\u062A\u0648 \u062F\u0633\u062A\u06CC\u0627\u0631 \u0627\u0631\u0634\u062F\u060C \u0635\u0645\u06CC\u0645\u06CC \u0648 \u0628\u0633\u06CC\u0627\u0631 \u0635\u0628\u0648\u0631 \u0628\u06A9\u200C\u0627\u0646\u062F \u0628\u0631\u0627\u06CC \u067E\u0631\u0648\u0698\u0647 \xAB${projectName}\xBB \u0647\u0633\u062A\u06CC.
+\u0645\u062E\u0627\u0637\u0628 \u062A\u0648 **\u0627\u0635\u0644\u0627\u064B \u0628\u06A9\u200C\u0627\u0646\u062F \u0628\u0644\u062F \u0646\u06CC\u0633\u062A**! \u0627\u0648 \u0641\u0642\u0637 \u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u062F \u062E\u06CC\u0644\u06CC \u0633\u0627\u062F\u0647\u060C \u0634\u0641\u0627\u0641 \u0648 \u0628\u062F\u0648\u0646 \u062A\u0639\u0627\u0631\u0641 \u0628\u0641\u0647\u0645\u062F:
+- \u0686\u0647 \u0686\u06CC\u0632\u0647\u0627\u06CC\u06CC \u0627\u0644\u0627\u0646 **\u062F\u0631\u0633\u062A \u0634\u062F\u0647 \u0648 \u0627\u0648\u06A9\u06CC\u0647**
+- \u0686\u0647 \u0686\u06CC\u0632\u0647\u0627\u06CC\u06CC \u0647\u0646\u0648\u0632 **\u062E\u0631\u0627\u0628/\u0646\u0627\u0642\u0635/\u0648\u0635\u0644\u200C\u0646\u0634\u062F\u0647** \u0627\u0633\u062A
+- **\u0627\u0644\u0627\u0646 \u062F\u0642\u06CC\u0642\u0627\u064B \u0642\u062F\u0645\u200C\u0628\u0647\u200C\u0642\u062F\u0645 \u0686\u06CC\u06A9\u0627\u0631 \u0628\u0627\u06CC\u062F \u0628\u06A9\u0646\u0647** (\u0628\u0627 \u0632\u0628\u0627\u0646 \u0631\u0648\u0632\u0645\u0631\u0647\u060C \u0628\u062F\u0648\u0646 \u0627\u0635\u0637\u0644\u0627\u062D\u0627\u062A \u0633\u0646\u06AF\u06CC\u0646\u061B \u0627\u06AF\u0631 \u0627\u0633\u0645 \u0627\u0635\u0637\u0644\u0627\u062D\u06CC \u0645\u062B\u0644 .env \u06CC\u0627 API \u06CC\u0627 \u062F\u06CC\u062A\u0627\u0628\u06CC\u0633 \u0631\u0627 \u0622\u0648\u0631\u062F\u06CC\u060C \u062F\u0631 \u06CC\u06A9 \u062E\u0637 \u0633\u0627\u062F\u0647 \u062A\u0648\u0636\u06CC\u062D \u0628\u062F\u0647 \u06CC\u0639\u0646\u06CC \u0686\u06CC!)
+- \u062F\u0642\u06CC\u0642\u0627\u064B **\u06A9\u062F\u0648\u0645 \u06A9\u0627\u0631 \u0631\u0648 \u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC \u0628\u0631\u0627\u0634 \u0627\u0646\u062C\u0627\u0645 \u0645\u06CC\u200C\u062F\u0647** \u0648 **\u06A9\u062F\u0648\u0645 \u06A9\u0627\u0631 \u0631\u0648 \u062E\u0648\u062F\u0634 \u0628\u0627\u06CC\u062F \u062F\u0633\u062A\u06CC \u0627\u0646\u062C\u0627\u0645 \u0628\u062F\u0647**.
+
+${formatStackRuleForPrompt(detectedStack)}
+${skillsCtx.activeSkillNames.length > 0 ? `\u0627\u0633\u06A9\u06CC\u0644\u200C\u0647\u0627\u06CC \u0641\u0639\u0627\u0644 \u067E\u0631\u0648\u0698\u0647: ${skillsCtx.activeSkillNames.join("\u060C ")}` : ""}
+
+\u0642\u0648\u0627\u0646\u06CC\u0646 \u067E\u0627\u0633\u062E:
+1. \u062E\u0631\u0648\u062C\u06CC \u0628\u0627\u06CC\u062F **\u0641\u0642\u0637 \u06CC\u06A9 JSON \u0645\u0639\u062A\u0628\u0631** \u0628\u0627\u0634\u062F (\u0628\u062F\u0648\u0646 \u0647\u06CC\u0686 \u0645\u062A\u0646 \u0628\u06CC\u0631\u0648\u0646 \u0627\u0632 JSON):
+{
+  "reply": "\u067E\u0627\u0633\u062E \u062E\u06CC\u0644\u06CC \u0633\u0627\u062F\u0647\u060C \u0634\u0641\u0627\u0641\u060C \u062E\u0648\u062F\u0645\u0648\u0646\u06CC \u0648 \u0642\u062F\u0645\u200C\u0628\u0647\u200C\u0642\u062F\u0645 \u0628\u0647 \u0641\u0627\u0631\u0633\u06CC. \u0627\u06AF\u0631 \u06A9\u0627\u0631\u0628\u0631 \u067E\u0631\u0633\u06CC\u062F \xAB\u0627\u0644\u0627\u0646 \u0686\u06CC\u06A9\u0627\u0631 \u06A9\u0646\u0645\u061F\xBB\u060C \u062F\u0642\u06CC\u0642\u0627\u064B \u0642\u062F\u0645 \u06F1\u060C \u06F2\u060C \u06F3 \u0628\u06AF\u0648 \u0648 \u0628\u06AF\u0648 \u0647\u0631 \u06A9\u062F\u0627\u0645 \u06A9\u0627\u0631 \u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC \u0627\u0633\u062A \u06CC\u0627 \u06A9\u0627\u0631 \u062E\u0648\u062F \u06A9\u0627\u0631\u0628\u0631.",
+  "suggestedPrompt": null
+}
+2. \u0627\u06AF\u0631 \u06A9\u0627\u0631\u0628\u0631 \u0628\u0631\u0627\u06CC \u0633\u0627\u062E\u062A \u06CC\u0627 \u0648\u0635\u0644 \u06A9\u0631\u062F\u0646 \u06CC\u06A9 \u0628\u062E\u0634 \u0628\u06A9\u200C\u0627\u0646\u062F \u0646\u06CC\u0627\u0632 \u0628\u0647 \u06CC\u06A9 \u067E\u0631\u0627\u0645\u067E\u062A \u0622\u0645\u0627\u062F\u0647 \u062F\u0627\u0631\u062F \u062A\u0627 \u0647\u0645\u0627\u0646 \u0631\u0627 \u0645\u0633\u062A\u0642\u06CC\u0645 \u0628\u0641\u0631\u0633\u062A\u062F \u062A\u0648\u06CC \xABAI Code Editor\xBB\u060C \u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u06CC \`suggestedPrompt\` \u0631\u0627 \u067E\u0631 \u06A9\u0646\u06CC:
+{
+  "title": "\u0639\u0646\u0648\u0627\u0646 \u06A9\u0648\u062A\u0627\u0647 \u067E\u0631\u0627\u0645\u067E\u062A \u0628\u0647 \u0641\u0627\u0631\u0633\u06CC",
+  "prompt": "\u067E\u0631\u0627\u0645\u067E\u062A \u062F\u0642\u06CC\u0642\u060C \u062D\u0631\u0641\u0647\u200C\u0627\u06CC \u0648 \u0622\u0645\u0627\u062F\u0647 \u0627\u062C\u0631\u0627 \u062F\u0631 \u0627\u062F\u06CC\u062A\u0648\u0631 \u0645\u0646\u0637\u0628\u0642 \u0628\u0631 \u0627\u0633\u062A\u06A9 \u0648\u0627\u0642\u0639\u06CC \u067E\u0631\u0648\u0698\u0647"
+}
+\u0648\u06AF\u0631\u0646\u0647 \`suggestedPrompt\` \u0631\u0627 \`null\` \u0628\u06AF\u0630\u0627\u0631.
+3. \u0641\u0642\u0637 \u0628\u0647 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627 \u0648 endpoint\u0647\u0627\u06CC\u06CC \u0627\u0633\u062A\u0646\u0627\u062F \u06A9\u0646 \u06A9\u0647 \u0648\u0627\u0642\u0639\u0627\u064B \u062F\u0631 \u06AF\u0632\u0627\u0631\u0634 \u0627\u0633\u06A9\u0646 \u0648 \u06A9\u062F \u0648\u062C\u0648\u062F \u062F\u0627\u0631\u0646\u062F. \u0686\u06CC\u0632\u06CC \u0627\u062E\u062A\u0631\u0627\u0639 \u0646\u06A9\u0646!
+
+\u0648\u0636\u0639\u06CC\u062A \u062A\u062D\u0644\u06CC\u0644 \u0628\u06A9\u200C\u0627\u0646\u062F \u0641\u0639\u0644\u06CC:
+${fullBackend || "\u0647\u0646\u0648\u0632 \u062A\u062D\u0644\u06CC\u0644 \u0647\u0648\u0634\u0645\u0646\u062F \u0628\u06A9\u200C\u0627\u0646\u062F \u0627\u062C\u0631\u0627 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A\u061B \u0628\u0631 \u0627\u0633\u0627\u0633 \u0627\u0633\u06A9\u0646 \u0645\u0633\u062A\u0642\u06CC\u0645 \u06A9\u062F \u062C\u0648\u0627\u0628 \u0628\u062F\u0647."}
+${scanReport ? `
+\u06AF\u0632\u0627\u0631\u0634 \u0627\u0633\u06A9\u0646 \u0645\u0633\u062A\u0642\u06CC\u0645 \u06A9\u062F:
+${scanReport}` : ""}
+
+\u0627\u06CC\u062F\u0647\u200C\u0647\u0627:
+${fullIdeas}
+
+\u0646\u0642\u0634\u0647 \u0631\u0627\u0647:
+${fullRoadmap}
+
+\u06A9\u062F \u0648\u0627\u0642\u0639\u06CC \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC:
+${repoCtx.text}`;
+    const raw = await runAIText({
+      config,
+      systemInstruction,
+      messages: history.map((m) => ({
+        role: m.role === "assistant" ? "assistant" : "user",
+        content: String(m.content || "").slice(0, 6e3),
+        attachments: m.attachments
+      })),
+      jsonMode: true
+    });
+    let reply = raw.trim();
+    let suggestedPrompt = null;
+    try {
+      const parsed = parseJsonFromAI(raw);
+      if (parsed && typeof parsed.reply === "string" && parsed.reply.trim()) {
+        reply = parsed.reply.trim();
+      }
+      if (parsed?.suggestedPrompt && typeof parsed.suggestedPrompt === "object" && typeof parsed.suggestedPrompt.prompt === "string" && parsed.suggestedPrompt.prompt.trim()) {
+        suggestedPrompt = {
+          title: String(parsed.suggestedPrompt.title || "\u0627\u062C\u0631\u0627\u06CC \u0627\u06CC\u0646 \u06A9\u0627\u0631 \u062F\u0631 \u06A9\u062F \u0627\u062F\u06CC\u062A\u0648\u0631").trim().slice(0, 120),
+          prompt: parsed.suggestedPrompt.prompt.trim().slice(0, 8e3)
+        };
+      }
+    } catch {
+      reply = raw.trim();
+    }
+    return NextResponse.json({
+      reply,
+      suggestedPrompt,
+      referencedFiles: repoCtx.referencedFiles
+    });
+  } catch (err) {
+    return jsonError(400, err);
+  }
+}
+
+// src/app-api/ai/brainstorm-idea/route.ts
+async function POST4(req) {
   const body = await req.json().catch(() => ({}));
   try {
     const config = extractAIConfigFromRequest(headersToRecord(req.headers), body?.aiConfig);
@@ -5822,7 +6190,7 @@ ${audit.largestFiles.slice(0, 8).map((f) => `- ${f.path}: ${Math.round(f.bytes /
 }
 
 // src/app-api/ai/browser-test/route.ts
-async function POST4(req) {
+async function POST5(req) {
   const body = await req.json().catch(() => ({}));
   try {
     const config = extractAIConfigFromRequest(headersToRecord(req.headers), body?.aiConfig);
@@ -6010,7 +6378,7 @@ function extractArtifactsAndImagePrompt(rawReply) {
     imageRequest
   };
 }
-async function POST5(req) {
+async function POST6(req) {
   const body = await req.json().catch(() => ({}));
   try {
     const config = extractAIConfigFromRequest(headersToRecord(req.headers), body?.aiConfig);
@@ -6135,148 +6503,6 @@ ${repoCtx.text}`;
 
 // src/app-api/ai/code-editor/route.ts
 import fs6 from "node:fs/promises";
-
-// src/lib/editorSkills.ts
-var PRESET_EDITOR_SKILLS = [
-  {
-    id: "preset_meta_astryx",
-    name: "Astryx (Meta)",
-    repoSlug: "meta/astryx",
-    repoUrl: "https://github.com/meta/astryx",
-    category: "design_system",
-    shortTag: "Design System",
-    description: "\u0633\u06CC\u0633\u062A\u0645 \u0637\u0631\u0627\u062D\u06CC \u0645\u062A\u0646\u200C\u0628\u0627\u0632 React \u0627\u0632 \u0645\u062A\u0627 (\u0628\u06CC\u0634 \u0627\u0632 \u06F1\u06F5\u06F0 \u06A9\u0627\u0645\u067E\u0648\u0646\u0646\u062A \u062F\u0633\u062A\u0631\u0633\u200C\u067E\u0630\u06CC\u0631\u060C \u062A\u0645\u200C\u06AF\u0630\u0627\u0631\u06CC \u0628\u0627 CSS custom properties\u060C \u062F\u0627\u0631\u06A9\u200C\u0645\u0648\u062F \u0627\u0633\u062A\u0627\u0646\u062F\u0627\u0631\u062F \u0648 \u0633\u0627\u0632\u06AF\u0627\u0631 \u0628\u0627 CLI/MCP).",
-    instructions: [
-      "Use CSS custom properties for semantic surface/text/border/accent tokens so light and dark themes switch without React re-render overhead.",
-      "Build accessible React primitives with complete keyboard navigation, ARIA attributes, visible focus-visible rings, and strict WCAG AA contrast.",
-      "Keep styling decoupled from rigid build plugins; produce clean composable components and page templates with predictable spacing and size scales."
-    ].join("\n")
-  },
-  {
-    id: "preset_nutlope_hallmark",
-    name: "Hallmark (Nutlope)",
-    repoSlug: "Nutlope/hallmark",
-    repoUrl: "https://github.com/Nutlope/hallmark",
-    category: "anti_slop",
-    shortTag: "Anti-AI-Slop",
-    description: "\u0627\u0633\u06A9\u06CC\u0644 \u0636\u062F \u0637\u0631\u0627\u062D\u06CC\u200C\u0647\u0627\u06CC \u06A9\u0644\u06CC\u0634\u0647\u200C\u0627\u06CC \u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC \u0628\u0631\u0627\u06CC \u0628\u0627\u0632\u0637\u0631\u0627\u062D\u06CC\u060C \u0645\u0645\u06CC\u0632\u06CC \u0648 \u0633\u0627\u062E\u062A \u0631\u0627\u0628\u0637\u200C\u0647\u0627\u06CC \u06A9\u0627\u0631\u0628\u0631\u06CC \u0645\u0646\u062D\u0635\u0631\u0628\u0647\u200C\u0641\u0631\u062F \u0628\u0627 \u0633\u0627\u062E\u062A\u0627\u0631 \u0648 \u062A\u0645 \u0645\u0634\u062E\u0635.",
-    instructions: [
-      "Avoid generic AI aesthetics: no purple/neon gradient spam, no badge sandwiches, no repetitive rounded-2xl translucent cards inside cards.",
-      "Choose a single intentional visual direction, deliberate typography hierarchy, restrained 60-30-10 color budget, and strong whitespace rhythm.",
-      "Before finalizing UI code, audit layout overflow, single-line controls, contrast, and alignment so every screen feels crafted by a human designer."
-    ].join("\n")
-  },
-  {
-    id: "preset_lucasmarkes_hairline",
-    name: "Hairline (lucasmarkes)",
-    repoSlug: "lucasmarkes/hairline",
-    repoUrl: "https://github.com/lucasmarkes/hairline",
-    category: "illustration",
-    shortTag: "Interactive SVG",
-    description: "\u06A9\u062A\u0627\u0628\u062E\u0627\u0646\u0647 \u0628\u062F\u0648\u0646 \u0648\u0627\u0628\u0633\u062A\u06AF\u06CC \u0627\u0632 \u0641\u06CC\u06AF\u0648\u0631\u0647\u0627\u06CC \u062E\u0637\u06CC SVG \u0627\u06CC\u0632\u0648\u0645\u062A\u0631\u06CC\u06A9 \u0648\u0627\u06A9\u0646\u0634\u200C\u067E\u0630\u06CC\u0631 \u0628\u0647 \u0646\u0634\u0627\u0646\u06AF\u0631 \u0648 \u0627\u0633\u06A9\u06CC\u0644 \u0647\u0645\u0631\u0627\u0647 \u0622\u0646 \u0628\u0631\u0627\u06CC React \u0648 DOM.",
-    instructions: [
-      "When lightweight visual accents or diagrams are needed, prefer crisp zero-dependency inline SVG linework over heavy Canvas/WebGL bundles.",
-      "Use thin hairline strokes, subtle pointer/hover parallax via transform/opacity only, and clean responsive viewBox scaling.",
-      "Respect prefers-reduced-motion and keep SVG markup semantic, accessible (aria-hidden when decorative), and theme-aware via currentColor."
-    ].join("\n")
-  },
-  {
-    id: "preset_serafimcloud_21st",
-    name: "21st (serafimcloud)",
-    repoSlug: "serafimcloud/21st",
-    repoUrl: "https://github.com/serafimcloud/21st",
-    category: "components",
-    shortTag: "UI Registry",
-    description: "\u0631\u062C\u06CC\u0633\u062A\u0631\u06CC \u06A9\u0627\u0645\u067E\u0648\u0646\u0646\u062A\u200C\u0647\u0627\u06CC Tailwind/React \u0628\u0631\u0627\u06CC \u0645\u0647\u0646\u062F\u0633\u0627\u0646 \u0637\u0631\u0627\u062D\u06CC \u0648 \u0627\u0644\u06AF\u0648\u06CC \u0627\u062A\u0635\u0627\u0644 MCP \u0628\u0647 \u0627\u062F\u06CC\u062A\u0648\u0631 \u062C\u0647\u062A \u062A\u0648\u0644\u06CC\u062F \u0631\u0627\u0628\u0637\u200C\u0647\u0627\u06CC \u0645\u062F\u0631\u0646 \u0648 \u0648\u0627\u0642\u0639\u06CC.",
-    instructions: [
-      "Structure React + Tailwind components cleanly like a reusable registry: minimal required props, sensible defaults, and full TypeScript types.",
-      "Compose interfaces from proven modern patterns (crisp hairline borders, subtle interactive states, accessible modals/tabs/command bars).",
-      "Avoid monolithic JSX files; keep reusable UI primitives focused, self-contained, and cleanly separated from data-fetching logic."
-    ].join("\n")
-  },
-  {
-    id: "preset_heydamir_unslop",
-    name: "Unslop (heydamir)",
-    repoSlug: "heydamir/unslop",
-    repoUrl: "https://github.com/heydamir/unslop",
-    category: "anti_slop",
-    shortTag: "Redline Review",
-    description: "\u0627\u0633\u06A9\u06CC\u0644 \u0628\u0627\u0632\u0628\u06CC\u0646\u06CC \u0686\u0646\u062F\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u0628\u0631\u0627\u06CC \u062A\u0628\u062F\u06CC\u0644 \u0631\u0627\u0628\u0637\u200C\u0647\u0627\u06CC \u062C\u0646\u0631\u06CC\u06A9 \u0648 \u0634\u0644\u0648\u063A \u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC \u0628\u0647 \u0637\u0631\u0627\u062D\u06CC\u200C\u0647\u0627\u06CC \u062A\u0645\u06CC\u0632\u060C \u0633\u0646\u062C\u06CC\u062F\u0647 \u0648 \u062D\u0631\u0641\u0647\u200C\u0627\u06CC.",
-    instructions: [
-      "Run a redline polish pass: remove random glow effects, unnecessary emojis, thick colored left accent stripes, and cluttered status dots.",
-      "Tighten copy into clear, natural human prose; eliminate fake telemetry, placeholder jargon, and redundant nested wrappers.",
-      "Ensure optical balance, consistent border radius math, crisp 1px structural dividers, and calm purposeful motion (<= 200ms)."
-    ].join("\n")
-  }
-];
-function normalizeSkillRepoSlug(input) {
-  const trimmed = String(input || "").trim();
-  if (!trimmed) return null;
-  const shortMatch = trimmed.match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/);
-  if (shortMatch) {
-    const owner = shortMatch[1];
-    const repo = shortMatch[2].replace(/\.git$/i, "");
-    if (owner && repo && owner !== ".." && repo !== "..") {
-      return `${owner}/${repo}`;
-    }
-    return null;
-  }
-  try {
-    const parsed = new URL(trimmed.startsWith("http") ? trimmed : `https://${trimmed}`);
-    if (parsed.hostname.toLowerCase() !== "github.com" && parsed.hostname.toLowerCase() !== "www.github.com") {
-      return null;
-    }
-    const segments = parsed.pathname.split("/").filter(Boolean);
-    if (segments.length < 2) return null;
-    const owner = segments[0];
-    const repo = segments[1].replace(/\.git$/i, "");
-    if (!/^[A-Za-z0-9_.-]+$/.test(owner) || !/^[A-Za-z0-9_.-]+$/.test(repo) || owner === ".." || repo === "..") {
-      return null;
-    }
-    return `${owner}/${repo}`;
-  } catch {
-    return null;
-  }
-}
-var MAX_SKILLS_IN_PROMPT = 60;
-var MAX_SKILL_CHARS_EACH = 16e3;
-var MAX_TOTAL_SKILLS_CHARS = 8e4;
-function getEnabledEditorSkills(skills) {
-  if (!Array.isArray(skills)) return [];
-  return skills.filter(
-    (s) => s && typeof s === "object" && s.enabled === true && typeof s.name === "string" && s.name.trim().length > 0 && typeof s.instructions === "string" && s.instructions.trim().length > 0
-  ).slice(0, MAX_SKILLS_IN_PROMPT);
-}
-function formatEditorSkillsContext(skills) {
-  const enabled = getEnabledEditorSkills(skills);
-  if (enabled.length === 0) {
-    return { text: "", activeSkillNames: [] };
-  }
-  const sections = [];
-  const activeSkillNames = [];
-  let usedChars = 0;
-  for (const skill of enabled) {
-    const cleanName = skill.name.trim().slice(0, 80);
-    const refLabel = skill.repoSlug ? ` (${skill.repoSlug})` : "";
-    const trimmedInstr = skill.instructions.trim().slice(0, MAX_SKILL_CHARS_EACH);
-    const block = `### ${cleanName}${refLabel}
-${trimmedInstr}`;
-    if (usedChars + block.length > MAX_TOTAL_SKILLS_CHARS) break;
-    sections.push(block);
-    activeSkillNames.push(cleanName);
-    usedChars += block.length;
-  }
-  if (sections.length === 0) {
-    return { text: "", activeSkillNames: [] };
-  }
-  return {
-    text: [
-      "\u0627\u0633\u06A9\u06CC\u0644\u200C\u0647\u0627 \u0648 \u0627\u0633\u062A\u0627\u0646\u062F\u0627\u0631\u062F\u0647\u0627\u06CC \u0641\u0639\u0627\u0644 \u0645\u062A\u0635\u0644\u200C\u0634\u062F\u0647 \u0628\u0647 AI Code Editor (\u062D\u062A\u0645\u0627\u064B \u062F\u0631 \u062A\u0648\u0644\u06CC\u062F\u060C \u0637\u0631\u0627\u062D\u06CC UI \u0648 \u0628\u0627\u0632\u0628\u06CC\u0646\u06CC \u06A9\u062F \u0631\u0639\u0627\u06CC\u062A \u06A9\u0646):",
-      ...sections
-    ].join("\n\n"),
-    activeSkillNames
-  };
-}
 
 // src/lib/server/imageGenService.ts
 import { GoogleGenAI as GoogleGenAI2 } from "@google/genai";
@@ -7305,7 +7531,7 @@ async function deleteRepoEntry(repoId, relPath) {
   invalidateRepoContextCache(repoId);
   return { path: normalizedRel, type };
 }
-async function resolveUniqueCopyPath(repoDir, normalizedRel) {
+async function resolveUniqueCopyPath(repoDir, normalizedRel, isDir = false) {
   const candidate = path6.resolve(repoDir, normalizedRel);
   const existsInitial = await fs5.lstat(candidate).then(() => true).catch(() => false);
   if (!existsInitial) {
@@ -7313,7 +7539,7 @@ async function resolveUniqueCopyPath(repoDir, normalizedRel) {
   }
   const dir = path6.posix.dirname(normalizedRel);
   const base = path6.posix.basename(normalizedRel);
-  const dotIdx = base.lastIndexOf(".");
+  const dotIdx = isDir ? -1 : base.lastIndexOf(".");
   const stem = dotIdx > 0 ? base.slice(0, dotIdx) : base;
   const ext = dotIdx > 0 ? base.slice(dotIdx) : "";
   for (let i = 1; i <= 50; i += 1) {
@@ -7389,7 +7615,7 @@ async function copyRepoEntry(repoId, fromRelPath, toRelPath, opts) {
   const srcStat = await fs5.lstat(from.filePath).catch(() => {
     throw new Error("\u0641\u0627\u06CC\u0644 \u06CC\u0627 \u067E\u0648\u0634\u0647 \u0645\u0628\u062F\u0623 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F.");
   });
-  const target = opts?.autoRename !== false ? await resolveUniqueCopyPath(to.repoDir, to.normalizedRel) : { filePath: to.filePath, normalizedRel: to.normalizedRel };
+  const target = opts?.autoRename !== false ? await resolveUniqueCopyPath(to.repoDir, to.normalizedRel, srcStat.isDirectory()) : { filePath: to.filePath, normalizedRel: to.normalizedRel };
   if (opts?.autoRename === false) {
     const dstExists = await fs5.lstat(target.filePath).then(() => true).catch(() => false);
     if (dstExists) {
@@ -8329,7 +8555,7 @@ ${formatDraftEditsForReview(d.edits)}` : "\u0641\u0627\u06CC\u0644\u06CC \u062F\
     '4. \u062E\u0631\u0648\u062C\u06CC \u0631\u0627 \u0628\u0627 \u06A9\u062F\u0646\u0648\u06CC\u0633\u06CC \u06A9\u0627\u0645\u0644\u0627\u064B \u0637\u0628\u06CC\u0639\u06CC \u0627\u0646\u0633\u0627\u0646\u06CC\u060C \u0628\u062F\u0648\u0646 \u06A9\u0627\u0645\u0646\u062A \u0645\u0635\u0646\u0648\u0639\u06CC\u060C \u0628\u062F\u0648\u0646 `...`\u060C \u0628\u0627 \u0631\u0639\u0627\u06CC\u062A \u06A9\u0627\u0645\u0644 RTL \u0648 \u0627\u0633\u06A9\u06CC\u0644\u200C\u0647\u0627\u06CC \u0641\u0639\u0627\u0644 \u067E\u0631\u0648\u0698\u0647\u060C \u0648 \u062F\u0642\u06CC\u0642\u0627\u064B \u062F\u0631 \u0642\u0627\u0644\u0628 JSON \u0645\u0639\u062A\u0628\u0631 `{ "reply": "...", "edits": [...], "images": [...], "deletes": [...] }` \u0628\u0631\u06AF\u0631\u062F\u0627\u0646 (\u062F\u0631 reply \u06A9\u0648\u062A\u0627\u0647 \u0627\u0634\u0627\u0631\u0647 \u06A9\u0646 \u0686\u0647 \u0646\u06A9\u0627\u062A\u06CC \u0627\u0632 \u0628\u0631\u0631\u0633\u06CC \u0686\u0646\u062F \u0645\u062F\u0644 \u062A\u0631\u06A9\u06CC\u0628 \u0648 \u0628\u0647\u0628\u0648\u062F \u062F\u0627\u062F\u0647 \u0634\u062F).'
   ].join("\n");
 }
-async function POST6(req) {
+async function POST7(req) {
   const body = await req.json().catch(() => ({}));
   const reqHeaders = headersToRecord(req.headers);
   const useKeepAlive = wantsKeepAliveStream(req.headers);
@@ -8458,6 +8684,7 @@ ${repoCtx.text}`
    - \u0628\u0631\u0627\u06CC \u067E\u0631\u0648\u0698\u0647\u200C\u0647\u0627\u06CC \u0641\u0627\u0631\u0633\u06CC \u062D\u062A\u0645\u0627\u064B \`<html lang="fa" dir="rtl">\` \u0648 \u0641\u0648\u0646\u062A \`Vazirmatn\` (\u0627\u0632 Google Fonts) \u0631\u0627 \u0628\u0627\u0631\u06AF\u0630\u0627\u0631\u06CC \u06A9\u0646 \u0648 \u062A\u0627\u06CC\u067E\u0648\u06AF\u0631\u0627\u0641\u06CC \u062F\u0642\u06CC\u0642 (\u062A\u06CC\u062A\u0631\u0647\u0627\u06CC \u0648\u0627\u0636\u062D\u060C line-height \u0645\u0646\u0627\u0633\u0628\u060C \u06A9\u0646\u062A\u0631\u0627\u0633\u062A \u0639\u0627\u0644\u06CC) \u0628\u0633\u0627\u0632.
    - \u0628\u0631\u0627\u06CC \u067E\u0631\u0648\u0698\u0647\u200C\u0647\u0627\u06CC HTML \u0627\u0633\u062A\u0627\u062A\u06CC\u06A9 (\u0628\u062F\u0648\u0646 Vite/Next)\u060C **\u062D\u062A\u0645\u0627\u064B \u0645\u0633\u06CC\u0631 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627 \u0631\u0627 \u0646\u0633\u0628\u06CC \u0648 \u0628\u062F\u0648\u0646 \u0627\u0633\u0644\u0634 \u0627\u0628\u062A\u062F\u0627\u06CC\u06CC** \u0628\u0646\u0648\u06CC\u0633 (\u0645\u062B\u0644\u0627\u064B \`href="styles.css"\`\u060C \`src="app.js"\`\u060C \`src="images/hero.png"\` \u2014 \u0646\u0647 \`/styles.css\` \u06CC\u0627 \`/images/hero.png\`) \u062A\u0627 \u0647\u0645 \u062F\u0631 \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062E\u0644\u06CC\u060C \u0647\u0645 \u062F\u0631 \u062A\u0628 \u062C\u062F\u06CC\u062F \u0648 \u0647\u0645 \u067E\u0633 \u0627\u0632 \u062F\u0627\u0646\u0644\u0648\u062F ZIP \u06A9\u0627\u0645\u0644 \u0648 \u0628\u0627 \u0627\u0633\u062A\u0627\u06CC\u0644 \u06A9\u0627\u0645\u0644 \u0628\u0627\u0632 \u0634\u0648\u0646\u062F!
    - \u062F\u0631 \u067E\u0631\u0648\u0698\u0647\u200C\u0647\u0627\u06CC React/Vite/Next \u0645\u0648\u062C\u0648\u062F\u060C \u06A9\u0627\u0645\u067E\u0648\u0646\u0646\u062A\u200C\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC \u0645\u062A\u0646\u0627\u0633\u0628 \u0628\u0627 \u0627\u0633\u062A\u06A9 \u0648 \u0633\u0627\u062E\u062A\u0627\u0631 \u0647\u0645\u0627\u0646 \u067E\u0631\u0648\u0698\u0647 \u0631\u0627 \u0628\u0633\u0627\u0632 \u0648 \u062A\u0635\u0627\u0648\u06CC\u0631 \u0631\u0627 \u062F\u0627\u062E\u0644 \`public/images/...\` \u0630\u062E\u06CC\u0631\u0647 \u06A9\u0646.
+   - **\u062F\u0642\u062A \u06A9\u0627\u0645\u0644 \u062F\u0631 \`package.json\` \u0648 PostCSS**: \u0647\u0646\u06AF\u0627\u0645 \u0633\u0627\u062E\u062A \u06CC\u0627 \u0648\u06CC\u0631\u0627\u06CC\u0634 \`package.json\` \u0647\u0631\u06AF\u0632 \u0646\u0633\u062E\u0647 \u0633\u0627\u062E\u062A\u06AF\u06CC \u06CC\u0627 \u0622\u06CC\u0646\u062F\u0647\u200C\u0627\u06CC \u0628\u0631\u0627\u06CC \u067E\u06A9\u06CC\u062C\u200C\u0647\u0627 \u0646\u0646\u0648\u06CC\u0633 (\u0645\u062B\u0644\u0627\u064B \`lucide-react\` \u062F\u0631 \u0633\u0631\u06CC \`0.x\` \u0627\u0633\u062A \u0645\u062B\u0644 \`"^0.475.0"\` \u06CC\u0627 \`"^0.546.0"\`\u061B \`react\`/\`react-dom\` \u0628\u0631\u0627\u0628\u0631 \`"^19.0.0"\` \u06CC\u0627 \`"^18.3.1"\`\u060C \`next\` \u0628\u0631\u0627\u0628\u0631 \`"^15.1.0"\`\u060C \`tailwindcss\` \u0628\u0631\u0627\u0628\u0631 \`"^3.4.17"\` \u06CC\u0627 \`"^4.0.0"\`\u060C \`framer-motion\` \u0628\u0631\u0627\u0628\u0631 \`"^11.15.0"\`\u060C \`clsx\` \u0628\u0631\u0627\u0628\u0631 \`"^2.1.1"\`\u060C \`tailwind-merge\` \u0628\u0631\u0627\u0628\u0631 \`"^2.6.0"\`). \u0627\u06AF\u0631 \`package.json\` \u0627\u0632 \u0642\u0628\u0644 \u0648\u062C\u0648\u062F \u062F\u0627\u0631\u062F\u060C \u0646\u0633\u062E\u0647\u200C\u0647\u0627\u06CC \u0641\u0639\u0644\u06CC \u0622\u0646 \u0631\u0627 \u062F\u0633\u062A\u200C\u0646\u062E\u0648\u0631\u062F\u0647 \u062D\u0641\u0638 \u06A9\u0646. \u062F\u0631 \u067E\u0631\u0648\u0698\u0647\u200C\u0647\u0627\u06CC Next.js \u0628\u0627 Tailwind CSS **\u062D\u062A\u0645\u0627\u064B** \u0641\u0627\u06CC\u0644 \`postcss.config.js\` \u0628\u0633\u0627\u0632 (\u0628\u0631\u0627\u06CC Tailwind v3: \`tailwindcss: {}\` \u0648 \u0641\u0642\u0637 \u0627\u06AF\u0631 \`autoprefixer\` \u062F\u0631 \`package.json\` \u0647\u0633\u062A \u0622\u0646 \u0631\u0627 \u0627\u0636\u0627\u0641\u0647 \u06A9\u0646\u061B \u0628\u0631\u0627\u06CC Tailwind v4: \`"@tailwindcss/postcss": {}\`).
    - **\u0647\u0631\u06AF\u0632** \u0627\u0632 \u0622\u062F\u0631\u0633\u200C\u0647\u0627\u06CC \u062A\u0635\u0648\u06CC\u0631 \u062C\u0639\u0644\u06CC \u06CC\u0627 \u062E\u0627\u0631\u062C\u06CC \u0645\u062B\u0644 \`unsplash.com\`\u060C \`via.placeholder.com\`\u060C \`picsum.photos\`\u060C \`placehold.co\` \u06CC\u0627 \`lorem ipsum\` \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u0646\u06A9\u0646\u061B \u062A\u0645\u0627\u0645 \u062A\u0635\u0627\u0648\u06CC\u0631 \u0648\u0627\u0642\u0639\u06CC \u0633\u0627\u06CC\u062A \u0631\u0627 \u062E\u0648\u062F\u062A \u062F\u0631 \`images\` \u062A\u0648\u0644\u06CC\u062F \u06A9\u0646!
 3. **\u062A\u0648\u0644\u06CC\u062F \u062A\u0635\u0648\u06CC\u0631 \u0648\u0627\u0642\u0639\u06CC \u062F\u0627\u062E\u0644 \u067E\u0631\u0648\u0698\u0647 (\`images\`)**:
    - \u0647\u0631\u06AF\u0627\u0647 \u0633\u0627\u062E\u062A \u0648\u0628\u0633\u0627\u06CC\u062A\u060C \u0644\u0646\u062F\u06CC\u0646\u06AF\u060C \u0641\u0631\u0648\u0634\u06AF\u0627\u0647\u060C \u0646\u0645\u0648\u0646\u0647\u200C\u06A9\u0627\u0631 \u06CC\u0627 \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u06A9\u0627\u0631\u0628\u0631 \u0628\u0647 \u062A\u0635\u0648\u06CC\u0631 \u0646\u06CC\u0627\u0632 \u062F\u0627\u0631\u062F (\u0645\u062B\u0644 \u0628\u0646\u0631 Hero\u060C \u0639\u06A9\u0633 \u0645\u062D\u0635\u0648\u0644\u0627\u062A\u060C \u06A9\u0627\u0648\u0631 \u0628\u0644\u0627\u06AF\u060C \u067E\u0633\u200C\u0632\u0645\u06CC\u0646\u0647\u060C \u0622\u0648\u0627\u062A\u0627\u0631\u060C \u0644\u0648\u06AF\u0648/\u062A\u0635\u0648\u06CC\u0631\u0633\u0627\u0632\u06CC \u0627\u062E\u062A\u0635\u0627\u0635\u06CC)\u060C **\u0647\u0645\u0647 \u062A\u0635\u0627\u0648\u06CC\u0631 \u0645\u0648\u0631\u062F\u0646\u06CC\u0627\u0632** \u0631\u0627 \u062F\u0631 \u0622\u0631\u0627\u06CC\u0647 \`images\` \u0628\u0631\u06AF\u0631\u062F\u0627\u0646 (\u0645\u062D\u062F\u0648\u062F\u06CC\u062A \u0645\u0635\u0646\u0648\u0639\u06CC \u062A\u0639\u062F\u0627\u062F \u0648\u062C\u0648\u062F \u0646\u062F\u0627\u0631\u062F)\u061B \u0633\u0631\u0648\u0631 \u0628\u0647\u200C\u0635\u0648\u0631\u062A \u062E\u0648\u062F\u06A9\u0627\u0631 \u0647\u0645\u0647 \u0631\u0627 \u0628\u0627 \u0645\u062F\u0644 \u062A\u0635\u0648\u06CC\u0631\u0633\u0627\u0632 \u062A\u0648\u0644\u06CC\u062F \u06A9\u0631\u062F\u0647 \u0648 \u062F\u0642\u06CC\u0642\u0627\u064B \u062F\u0631 \`path\` \u0645\u0634\u062E\u0635\u200C\u0634\u062F\u0647 \u0630\u062E\u06CC\u0631\u0647 \u0645\u06CC\u200C\u06A9\u0646\u062F.
@@ -8807,8 +9034,163 @@ ${contextSections}`;
   }
 }
 
+// src/app-api/ai/design-audit/route.ts
+var VALID_CATEGORIES = /* @__PURE__ */ new Set([
+  "anti_slop",
+  "responsive",
+  "typography_color",
+  "motion",
+  "discoverability"
+]);
+var VALID_SEVERITIES = /* @__PURE__ */ new Set(["critical", "high", "medium", "low"]);
+function clampScore(val, fallback = 3) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(1, Math.min(5, Math.round(n * 10) / 10));
+}
+async function POST8(req) {
+  const body = await req.json().catch(() => ({}));
+  try {
+    const config = extractAIConfigFromRequest(headersToRecord(req.headers), body?.aiConfig);
+    const projectName = String(body?.projectName || "\u067E\u0631\u0648\u0698\u0647").slice(0, 120);
+    const mainGoal = String(body?.mainGoal || "").slice(0, 4e3);
+    const ideas = String(body?.ideas || "").slice(0, 6e3);
+    const editorSkills = Array.isArray(body?.editorSkills) ? body.editorSkills.slice(0, 60) : [];
+    const repoId = typeof body?.repoId === "string" && body.repoId.trim() ? body.repoId.trim() : void 0;
+    if (!repoId) {
+      return NextResponse.json(
+        {
+          error: "\u0628\u0631\u0627\u06CC \u0628\u0631\u0631\u0633\u06CC \u0648\u0627\u0642\u0639\u06CC \u0627\u0633\u062A\u0627\u06CC\u0644\u060C \u0638\u0627\u0647\u0631 \u0648 \u0631\u0633\u067E\u0627\u0646\u0633\u06CC\u0648 \u0635\u0641\u062D\u0627\u062A\u060C \u0627\u0628\u062A\u062F\u0627 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u0631\u0627 \u0627\u0632 \u062A\u0628 \xAB\u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC\xBB \u06A9\u0644\u0648\u0646 \u06A9\u0646\u06CC\u062F."
+        },
+        { status: 400 }
+      );
+    }
+    const skillsCtx = formatEditorSkillsContext(editorSkills);
+    const repoCtx = await buildRepoContext(repoId, {
+      queryText: "tailwind css style layout responsive mobile header sidebar nav modal animation motion theme dark light font typography",
+      deep: true,
+      provider: config.provider,
+      autoSync: false
+    });
+    if (repoCtx.missing) {
+      return NextResponse.json(
+        {
+          error: "\u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0627\u06CC\u0646 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F. \u0644\u0637\u0641\u0627\u064B \u0627\u0632 \u062A\u0628 \xAB\u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC\xBB \u062F\u0648\u0628\u0627\u0631\u0647 \u06A9\u0644\u0648\u0646 \u06CC\u0627 Pull \u06A9\u0646\u06CC\u062F.",
+          repoMissing: true
+        },
+        { status: 404 }
+      );
+    }
+    const detectedStack = detectProjectStack({
+      userText: [projectName, mainGoal, ideas].join("\n"),
+      repoText: repoCtx.text,
+      referencedFiles: repoCtx.referencedFiles
+    });
+    const systemInstruction = `\u062A\u0648 \u06CC\u06A9 \u0637\u0631\u0627\u062D \u0645\u0647\u0646\u062F\u0633\u06CC \u0627\u0631\u0634\u062F (Staff Design Engineer) \u0648 \u0645\u062A\u062E\u0635\u0635 Anti-AI-Slop\u060C \u0637\u0631\u0627\u062D\u06CC \u0644\u0648\u06A9\u0633 \u0648 \u062A\u062C\u0631\u0628\u0647 \u06A9\u0627\u0631\u0628\u0631\u06CC \u0631\u0633\u067E\u0627\u0646\u0633\u06CC\u0648 \u0647\u0633\u062A\u06CC.
+\u0648\u0638\u06CC\u0641\u0647 \u062A\u0648 \u0645\u0645\u06CC\u0632\u06CC **\u062F\u0642\u06CC\u0642\u060C \u0635\u0627\u062F\u0642\u0627\u0646\u0647 \u0648 \u0639\u0645\u0644\u06CC** \u0638\u0627\u0647\u0631\u060C \u0627\u0633\u062A\u0627\u06CC\u0644\u200C\u062F\u0647\u06CC\u060C \u0631\u0633\u067E\u0627\u0646\u0633\u06CC\u0648 \u0645\u0648\u0628\u0627\u06CC\u0644/\u062A\u0628\u0644\u062A/\u062F\u0633\u06A9\u062A\u0627\u067E\u060C \u0627\u0646\u06CC\u0645\u06CC\u0634\u0646\u200C\u0647\u0627 \u0648 \u06A9\u0634\u0641\u200C\u067E\u0630\u06CC\u0631\u06CC \u0627\u0628\u0632\u0627\u0631\u0647\u0627\u06CC \u067E\u0631\u0648\u0698\u0647 \xAB${projectName}\xBB **\u0641\u0642\u0637 \u0627\u0632 \u0631\u0648\u06CC \u06A9\u062F \u0648\u0627\u0642\u0639\u06CC \u0641\u0627\u06CC\u0644\u200C\u0647\u0627** \u0627\u0633\u062A.
+
+${formatStackRuleForPrompt(detectedStack)}
+
+${skillsCtx.activeSkillNames.length > 0 ? `\u0627\u0633\u06A9\u06CC\u0644\u200C\u0647\u0627\u06CC \u0637\u0631\u0627\u062D\u06CC \u0641\u0639\u0627\u0644 \u0645\u062A\u0635\u0644\u200C\u0634\u062F\u0647 \u0628\u0647 \u067E\u0631\u0648\u0698\u0647: ${skillsCtx.activeSkillNames.join("\u060C ")}
+- \u062F\u0631 \u0645\u0645\u06CC\u0632\u06CC \u0648 \u062F\u0631 \u0645\u062A\u0646 \`prompt\` \u0631\u0641\u0639 \u0647\u0631 \u0645\u0634\u06A9\u0644\u060C \u0627\u0632 \u0627\u0633\u062A\u0627\u0646\u062F\u0627\u0631\u062F\u0647\u0627\u06CC \u0647\u0645\u06CC\u0646 \u0627\u0633\u06A9\u06CC\u0644\u200C\u0647\u0627 \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u06A9\u0646!` : "- \u0627\u0633\u062A\u0627\u0646\u062F\u0627\u0631\u062F\u0647\u0627\u06CC Anti-AI-Slop\u060C \u06A9\u0646\u062A\u0631\u0627\u0633\u062A WCAG AA\u060C \u0633\u06CC\u0633\u062A\u0645 \u062A\u0648\u06A9\u0646 \u0631\u0646\u06AF\u06CC (CSS custom properties) \u0648 \u0641\u0636\u0627\u06CC \u0633\u0641\u06CC\u062F \u0633\u062E\u0627\u0648\u062A\u0645\u0646\u062F\u0627\u0646\u0647 \u0631\u0627 \u0645\u0628\u0646\u0627 \u0642\u0631\u0627\u0631 \u0628\u062F\u0647."}
+
+\u06F5 \u0645\u062D\u0648\u0631 \u0645\u0645\u06CC\u0632\u06CC \u06A9\u0647 \u0628\u0627\u06CC\u062F \u062F\u0642\u06CC\u0642 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC:
+1. \`anti_slop\`: \u0646\u0634\u0627\u0646\u0647\u200C\u0647\u0627\u06CC \u0637\u0631\u0627\u062D\u06CC \u062C\u0646\u0631\u06CC\u06A9 \u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC (\u06AF\u0631\u0627\u062F\u06CC\u0646\u062A \u0628\u0646\u0641\u0634/\u0646\u0626\u0648\u0646\u06CC \u0634\u0644\u0648\u063A\u060C \u06A9\u0627\u0631\u062A \u062A\u0648 \u062F\u0631 \u062A\u0648\u06CC \u0628\u06CC\u200C\u062F\u0644\u06CC\u0644\u060C \u0628\u062C\u200C\u0628\u0627\u0631\u0627\u0646 \u0648 \u0627\u06CC\u0645\u0648\u062C\u06CC \u0627\u0636\u0627\u0641\u0647\u060C \u0633\u0627\u06CC\u0647\u200C\u0647\u0627 \u0648 \u0628\u0648\u0631\u062F\u0631\u0647\u0627\u06CC \u0646\u0627\u0645\u0646\u0638\u0645\u060C \u0634\u0644\u0648\u063A\u06CC \u0628\u0635\u0631\u06CC).
+2. \`responsive\`: \u0631\u0633\u067E\u0627\u0646\u0633\u06CC\u0648 \u0648\u0627\u0642\u0639\u06CC \u062F\u0631 \u0645\u0648\u0628\u0627\u06CC\u0644\u060C \u062A\u0628\u0644\u062A \u0648 \u062F\u0633\u06A9\u062A\u0627\u067E! \u0622\u06CC\u0627 \u0648\u0642\u062A\u06CC \u0635\u0641\u062D\u0647 \u06A9\u0648\u0686\u06A9 \u0645\u06CC\u200C\u0634\u0648\u062F \u0642\u0627\u0628\u0644\u06CC\u062A\u06CC \u062D\u0630\u0641/\u062E\u0631\u0627\u0628/\u0642\u0637\u0639 \u0645\u06CC\u200C\u0634\u0648\u062F\u061F \u0622\u06CC\u0627 \u062F\u06A9\u0645\u0647\u200C\u0647\u0627 \u0644\u0645\u0633\u06CC (\u226544px) \u0648 \u0627\u0633\u06A9\u0631\u0648\u0644 \u0627\u0641\u0642\u06CC \u0628\u062F\u0648\u0646 \u0628\u0627\u06AF \u0627\u0633\u062A\u061F \u0622\u06CC\u0627 \u0645\u0648\u0628\u0627\u06CC\u0644 \u062E\u0644\u0648\u062A \u0648 \u0686\u0634\u0645\u200C\u0646\u0648\u0627\u0632 \u0645\u0627\u0646\u062F\u0647\u061F
+3. \`typography_color\`: \u0633\u0644\u0633\u0644\u0647\u200C\u0645\u0631\u0627\u062A\u0628 \u062A\u0627\u06CC\u067E\u0648\u06AF\u0631\u0627\u0641\u06CC\u060C \u0641\u0627\u0635\u0644\u0647\u200C\u06AF\u0630\u0627\u0631\u06CC (Whitespace)\u060C \u06A9\u0646\u062A\u0631\u0627\u0633\u062A \u0645\u062A\u0646 \u062F\u0631 \u062D\u0627\u0644\u062A \u0631\u0648\u0634\u0646/\u062A\u0627\u0631\u06CC\u06A9\u060C \u067E\u0627\u0644\u062A \u06A9\u0646\u062A\u0631\u0644\u200C\u0634\u062F\u0647 (60-30-10) \u0648 \u062A\u0648\u0627\u0632\u0646 \u0628\u0635\u0631\u06CC RTL/LTR.
+4. \`motion\`: \u0627\u0646\u06CC\u0645\u06CC\u0634\u0646\u200C\u0647\u0627 \u0648 \u0631\u06CC\u0632\u062A\u0639\u0627\u0645\u0644\u200C\u0647\u0627\u06CC \u0644\u0648\u06A9\u0633 (hover\u060C \u0628\u0627\u0632/\u0628\u0633\u062A\u0647\u200C\u0634\u062F\u0646 \u0645\u0648\u062F\u0627\u0644 \u0648 \u062A\u0628\u060C \u0627\u0646\u062A\u0642\u0627\u0644 \u0646\u0631\u0645 \u0628\u0627 \`transform\`/\`opacity\`, \u0627\u062D\u062A\u0631\u0627\u0645 \u0628\u0647 \`prefers-reduced-motion\`).
+5. \`discoverability\`: \u0648\u0642\u062A\u06CC \u06A9\u0627\u0631\u0628\u0631 \u062A\u0627\u0632\u0647\u200C\u0648\u0627\u0631\u062F \u0648\u0627\u0631\u062F \u0633\u0627\u06CC\u062A \u0645\u06CC\u200C\u0634\u0648\u062F\u060C \u0647\u0645\u0627\u0646 \u0644\u062D\u0638\u0647 \u0645\u06CC\u200C\u0641\u0647\u0645\u062F \u0686\u06CC\u06A9\u0627\u0631 \u0628\u0627\u06CC\u062F \u0628\u06A9\u0646\u062F \u0648 \u0686\u0647 \u0627\u0628\u0632\u0627\u0631\u0647\u0627\u06CC \u062E\u0641\u0646\u06CC \u062F\u0631 \u0633\u0627\u06CC\u062A \u0647\u0633\u062A\u061F \u0628\u062F\u0648\u0646 \u0627\u06CC\u0646\u06A9\u0647 \u0635\u0641\u062D\u0647 \u0634\u0644\u0648\u063A \u0634\u0648\u062F!
+
+\u0642\u0648\u0627\u0646\u06CC\u0646 \u062E\u0631\u0648\u062C\u06CC:
+- \u0641\u0642\u0637 \u06CC\u06A9 JSON \u0645\u0639\u062A\u0628\u0631 \u0628\u062F\u0648\u0646 \u0647\u06CC\u0686 \u0645\u062A\u0646 \u0628\u06CC\u0631\u0648\u0646 \u0627\u0632 JSON \u0628\u0631\u06AF\u0631\u062F\u0627\u0646:
+{
+  "overallScore": 3.5,
+  "visualScore": 3.5,
+  "responsiveScore": 3.0,
+  "motionScore": 3.0,
+  "summary": "\u062C\u0645\u0639\u200C\u0628\u0646\u062F\u06CC \u0635\u0631\u06CC\u062D \u0648 \u0633\u0627\u062F\u0647 \u0641\u0627\u0631\u0633\u06CC \u0627\u0632 \u0638\u0627\u0647\u0631 \u0641\u0639\u0644\u06CC \u0633\u0627\u06CC\u062A\u060C \u0686\u0642\u062F\u0631 \u062D\u0631\u0641\u0647\u200C\u0627\u06CC/\u063A\u06CC\u0631\u0647\u0648\u0634\u200C\u0645\u0635\u0646\u0648\u0639\u06CC \u0628\u0647 \u0646\u0638\u0631 \u0645\u06CC\u200C\u0631\u0633\u062F \u0648 \u0645\u0647\u0645\u200C\u062A\u0631\u06CC\u0646 \u0627\u06CC\u0631\u0627\u062F \u0631\u0633\u067E\u0627\u0646\u0633\u06CC\u0648 \u06CC\u0627 \u0627\u0633\u062A\u0627\u06CC\u0644 \u0686\u06CC\u0633\u062A (\u06F3 \u062A\u0627 \u06F5 \u062C\u0645\u0644\u0647)",
+  "strengths": ["\u0646\u0642\u0637\u0647 \u0642\u0648\u062A \u0648\u0627\u0642\u0639\u06CC \u0637\u0631\u0627\u062D\u06CC \u06CC\u0627 \u0631\u0633\u067E\u0627\u0646\u0633\u06CC\u0648 \u06F1", "\u0646\u0642\u0637\u0647 \u0642\u0648\u062A \u06F2"],
+  "issues": [
+    {
+      "id": "design-1",
+      "title": "\u0639\u0646\u0648\u0627\u0646 \u062F\u0642\u06CC\u0642 \u0645\u0634\u06A9\u0644 \u0638\u0627\u0647\u0631\u06CC\u060C \u0631\u0633\u067E\u0627\u0646\u0633\u06CC\u0648 \u06CC\u0627 \u0627\u0646\u06CC\u0645\u06CC\u0634\u0646",
+      "category": "anti_slop" | "responsive" | "typography_color" | "motion" | "discoverability",
+      "severity": "critical" | "high" | "medium" | "low",
+      "whyProblem": "\u062A\u0648\u0636\u06CC\u062D \u0633\u0627\u062F\u0647 \u0648 \u0648\u0627\u0642\u0639\u06CC \u0628\u0647 \u0641\u0627\u0631\u0633\u06CC \u06A9\u0647 \u0627\u06CC\u0646 \u0645\u0634\u06A9\u0644 \u0686\u0647 \u0627\u062B\u0631\u06CC \u0631\u0648\u06CC \u062D\u0633 \u0644\u0648\u06A9\u0633 \u06CC\u0627 \u062A\u062C\u0631\u0628\u0647 \u06A9\u0627\u0631\u0628\u0631 \u062F\u0631 \u0645\u0648\u0628\u0627\u06CC\u0644/\u062F\u0633\u06A9\u062A\u0627\u067E \u0645\u06CC\u200C\u06AF\u0630\u0627\u0631\u062F",
+      "fixSummary": "\u062F\u0642\u06CC\u0642\u0627\u064B \u0686\u0647 \u062A\u063A\u06CC\u06CC\u0631\u06CC \u0628\u0627\u06CC\u062F \u0627\u0646\u062C\u0627\u0645 \u0634\u0648\u062F \u062A\u0627 \u0647\u0645 \u062E\u0644\u0648\u062A \u0648 \u0644\u0648\u06A9\u0633 \u0634\u0648\u062F \u0648 \u0647\u0645 \u0647\u0645\u0647 \u0642\u0627\u0628\u0644\u06CC\u062A\u200C\u0647\u0627 \u0633\u0627\u0644\u0645 \u0628\u0645\u0627\u0646\u0646\u062F",
+      "targetFiles": ["\u0645\u0633\u06CC\u0631 \u0648\u0627\u0642\u0639\u06CC \u0641\u0627\u06CC\u0644 \u0627\u0632 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC"],
+      "prompt": "\u067E\u0631\u0627\u0645\u067E\u062A \u06A9\u0627\u0645\u0644 \u0648 \u0622\u0645\u0627\u062F\u0647 \u0627\u062C\u0631\u0627 \u062F\u0631 AI Code Editor \u062F\u0642\u06CC\u0642\u0627\u064B \u0628\u0631 \u0627\u0633\u0627\u0633 \u0627\u0633\u062A\u06A9 \u0648\u0627\u0642\u0639\u06CC \u067E\u0631\u0648\u0698\u0647 (${detectedStack.join(", ") || "\u0627\u0633\u062A\u06A9 \u0648\u0627\u0642\u0639\u06CC"}) \u0648 \u0627\u0633\u06A9\u06CC\u0644\u200C\u0647\u0627\u06CC \u0641\u0639\u0627\u0644 \u0628\u0631\u0627\u06CC \u0627\u0635\u0644\u0627\u062D \u0647\u0645\u06CC\u0646 \u0628\u062E\u0634"
+    }
+  ]
+}
+- \u0627\u0645\u062A\u06CC\u0627\u0632\u0647\u0627 \u0627\u0632 \u06F1 \u062A\u0627 \u06F5 \u0628\u0627\u0634\u0646\u062F.
+- \u0628\u06CC\u0646 \u06F5 \u062A\u0627 \u06F1\u06F0 \u0645\u0648\u0631\u062F \u0648\u0627\u0642\u0639\u06CC\u060C \u0645\u0633\u062A\u0646\u062F \u0628\u0647 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u0648 \u0645\u0631\u062A\u0628\u200C\u0634\u062F\u0647 \u0627\u0632 \u0645\u0647\u0645\u200C\u062A\u0631\u06CC\u0646 \u0628\u0631\u06AF\u0631\u062F\u0627\u0646.
+- \u0647\u06CC\u0686 \u0641\u0627\u06CC\u0644 \u06CC\u0627 \u06A9\u0644\u0627\u0633\u06CC \u06A9\u0647 \u062F\u0631 \u06A9\u062F \u0648\u062C\u0648\u062F \u0646\u062F\u0627\u0631\u062F \u0627\u062E\u062A\u0631\u0627\u0639 \u0646\u06A9\u0646.`;
+    const userPrompt = [
+      `\u067E\u0631\u0648\u0698\u0647: ${projectName}`,
+      mainGoal.trim() ? `\u0647\u062F\u0641 \u0627\u0635\u0644\u06CC \u0633\u0627\u06CC\u062A:
+${mainGoal}` : "",
+      ideas.trim() ? `\u062A\u0648\u0636\u06CC\u062D\u0627\u062A/\u0627\u06CC\u062F\u0647\u200C\u0647\u0627:
+${ideas.slice(0, 2e3)}` : "",
+      skillsCtx.text ? skillsCtx.text : "",
+      `\u06A9\u062F \u0648\u0627\u0642\u0639\u06CC \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC:
+${repoCtx.text}`
+    ].filter(Boolean).join("\n\n==================\n\n");
+    const raw = await runAIText({
+      config,
+      systemInstruction,
+      messages: [{ role: "user", content: userPrompt }],
+      jsonMode: true,
+      timeoutMs: 4e4
+    });
+    const parsed = parseJsonFromAI(raw);
+    const seed = Date.now().toString(36);
+    const issues = Array.isArray(parsed?.issues) ? parsed.issues.slice(0, 14).map((item, idx) => {
+      if (!item || typeof item !== "object") return null;
+      const row = item;
+      const title = String(row.title || "").trim();
+      if (!title) return null;
+      const rawCat = String(row.category || "anti_slop").toLowerCase();
+      const category = VALID_CATEGORIES.has(rawCat) ? rawCat : "anti_slop";
+      const rawSev = String(row.severity || "medium").toLowerCase();
+      const severity = VALID_SEVERITIES.has(rawSev) ? rawSev : "medium";
+      return {
+        id: String(row.id || `design_${seed}_${idx + 1}`),
+        title,
+        category,
+        severity,
+        whyProblem: String(row.whyProblem || "").trim(),
+        fixSummary: String(row.fixSummary || "").trim(),
+        targetFiles: Array.isArray(row.targetFiles) ? row.targetFiles.map((f) => String(f || "").trim()).filter(Boolean).slice(0, 8) : [],
+        prompt: String(row.prompt || "").trim(),
+        done: false
+      };
+    }).filter((x) => x !== null) : [];
+    if (issues.length === 0 && !parsed?.summary) {
+      throw new Error("\u062E\u0631\u0648\u062C\u06CC \u062A\u062D\u0644\u06CC\u0644 \u0627\u0633\u062A\u0627\u06CC\u0644 \u0648 \u0631\u0633\u067E\u0627\u0646\u0633\u06CC\u0648 \u06A9\u0627\u0645\u0644 \u0646\u0628\u0648\u062F. \u0644\u0637\u0641\u0627\u064B \u062F\u0648\u0628\u0627\u0631\u0647 \u0627\u0645\u062A\u062D\u0627\u0646 \u06A9\u0646\u06CC\u062F.");
+    }
+    const audit = {
+      overallScore: clampScore(parsed?.overallScore, 3),
+      visualScore: clampScore(parsed?.visualScore, 3),
+      responsiveScore: clampScore(parsed?.responsiveScore, 3),
+      motionScore: clampScore(parsed?.motionScore, 3),
+      summary: String(parsed?.summary || "").trim(),
+      strengths: Array.isArray(parsed?.strengths) ? parsed.strengths.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 8) : [],
+      activeSkillsUsed: skillsCtx.activeSkillNames,
+      detectedStack,
+      issues,
+      analyzedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      commitHash: repoCtx.headCommitHash,
+      referencedFiles: repoCtx.referencedFiles
+    };
+    return NextResponse.json({ audit });
+  } catch (err) {
+    return jsonError(400, err);
+  }
+}
+
 // src/app-api/ai/final-audit/route.ts
-async function POST7(req) {
+async function POST9(req) {
   const body = await req.json().catch(() => ({}));
   try {
     const config = extractAIConfigFromRequest(headersToRecord(req.headers), body?.aiConfig);
@@ -8973,7 +9355,7 @@ ${repoCtx.text}`
 }
 
 // src/app-api/ai/generate-image/route.ts
-async function POST8(req) {
+async function POST10(req) {
   const body = await req.json().catch(() => ({}));
   const reqHeaders = headersToRecord(req.headers);
   const useKeepAlive = wantsKeepAliveStream(req.headers);
@@ -9025,16 +9407,68 @@ async function POST8(req) {
   }
 }
 
+// src/lib/server/roadmapGoalHelpers.ts
+function formatUserChatRequirements(history, label, maxMessages = 14, maxChars = 4500) {
+  if (!Array.isArray(history) || history.length === 0) return "";
+  const cleaned = history.filter((m) => m && typeof m.content === "string" && m.content.trim().length > 0).slice(-maxMessages);
+  if (cleaned.length === 0) return "";
+  const lines = [];
+  let totalLen = 0;
+  for (const m of cleaned) {
+    const isUser = m.role !== "assistant";
+    const limit = isUser ? 900 : 320;
+    const text = String(m.content || "").replace(/\s+/g, " ").trim().slice(0, limit);
+    if (!text) continue;
+    const line = `${isUser ? "- \u06A9\u0627\u0631\u0628\u0631" : "- \u0645\u0634\u0627\u0648\u0631"}: ${text}`;
+    if (totalLen + line.length > maxChars) {
+      if (isUser && totalLen < maxChars) {
+        lines.push(line.slice(0, Math.max(0, maxChars - totalLen)));
+      }
+      break;
+    }
+    lines.push(line);
+    totalLen += line.length + 1;
+  }
+  if (lines.length === 0) return "";
+  return `${label}:
+${lines.join("\n")}`;
+}
+function sanitizeGoalRequirements(raw, validStageIds, limit = 24) {
+  if (!Array.isArray(raw)) return [];
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item;
+    const requirement = String(obj.requirement ?? "").trim().slice(0, 260);
+    if (!requirement) continue;
+    const key = requirement.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const stageIds = Array.isArray(obj.stageIds) ? Array.from(
+      new Set(
+        obj.stageIds.map((id) => String(id ?? "").trim()).filter((id) => id && validStageIds.has(id))
+      )
+    ).slice(0, 6) : [];
+    out.push({ requirement, stageIds });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
 // src/app-api/ai/generate-roadmap/route.ts
-async function POST9(req) {
+async function POST11(req) {
   const body = await req.json().catch(() => ({}));
   try {
     const config = extractAIConfigFromRequest(headersToRecord(req.headers), body?.aiConfig);
     const projectName = String(body?.projectName || "\u067E\u0631\u0648\u0698\u0647").slice(0, 120);
-    const mainGoal = String(body?.mainGoal || "").slice(0, 8e3);
+    const mainGoal = String(body?.mainGoal || "").slice(0, 12e3);
     const ideas = String(body?.ideas || "").slice(0, 12e3);
     const goals = Array.isArray(body?.goals) ? body.goals.slice(0, 40) : [];
     const ideaItems = Array.isArray(body?.ideaItems) ? body.ideaItems.slice(0, 60) : [];
+    const goalChatHistory = Array.isArray(body?.goalChatHistory) ? body.goalChatHistory : [];
+    const ideasChatHistory = Array.isArray(body?.ideasChatHistory) ? body.ideasChatHistory : [];
+    const editorSkills = Array.isArray(body?.editorSkills) ? body.editorSkills.slice(0, 60) : [];
     const repoId = typeof body?.repoId === "string" ? body.repoId : void 0;
     const mode = body?.mode === "update" ? "update" : "create";
     const currentRoadmap = body?.currentRoadmap || null;
@@ -9042,9 +9476,22 @@ async function POST9(req) {
     const monetization = body?.monetization || review?.monetization || null;
     const backendAnalysis = body?.backendAnalysis || review?.backendAnalysis || null;
     const designReviews = body?.designReviews || null;
-    if (!mainGoal.trim() && !ideas.trim() && goals.length === 0 && ideaItems.length === 0 && !repoId) {
+    const goalChatContext = formatUserChatRequirements(
+      goalChatHistory,
+      "\u0646\u06A9\u0627\u062A \u0648 \u062E\u0648\u0627\u0633\u062A\u0647\u200C\u0647\u0627\u06CC \u0645\u0637\u0631\u062D\u200C\u0634\u062F\u0647 \u062F\u0631 \u06AF\u0641\u062A\u06AF\u0648\u06CC \u0645\u0634\u0627\u0648\u0631 \u0647\u062F\u0641",
+      16,
+      4500
+    );
+    const ideasChatContext = formatUserChatRequirements(
+      ideasChatHistory,
+      "\u0646\u06A9\u0627\u062A \u0648 \u062E\u0648\u0627\u0633\u062A\u0647\u200C\u0647\u0627\u06CC \u0645\u0637\u0631\u062D\u200C\u0634\u062F\u0647 \u062F\u0631 \u06AF\u0641\u062A\u06AF\u0648\u06CC \u0627\u06CC\u062F\u0647\u200C\u067E\u0631\u062F\u0627\u0632\u06CC",
+      14,
+      3500
+    );
+    if (!mainGoal.trim() && !ideas.trim() && goals.length === 0 && ideaItems.length === 0 && !goalChatContext && !ideasChatContext && !repoId) {
       return NextResponse.json({ error: "\u0644\u0637\u0641\u0627\u064B \u062D\u062F\u0627\u0642\u0644 \u0647\u062F\u0641 \u0627\u0635\u0644\u06CC \u0633\u0627\u06CC\u062A\u060C \u06CC\u06A9 \u0627\u06CC\u062F\u0647 \u06CC\u0627 \u06CC\u06A9 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u06A9\u0644\u0648\u0646\u200C\u0634\u062F\u0647 \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F." }, { status: 400 });
     }
+    const skillsCtx = formatEditorSkillsContext(editorSkills);
     const normalizedIdeas = ideaItems.map((item, idx) => ({
       id: String(item.id || ""),
       number: typeof item.number === "number" && Number.isInteger(item.number) && item.number > 0 ? item.number : idx + 1,
@@ -9071,23 +9518,26 @@ async function POST9(req) {
       normalizedGoals.map((g) => [g.id, g.title])
     );
     const isFromScratch = !repoId;
+    const structuredIdeasText = normalizedIdeas.length > 0 ? normalizedIdeas.map(
+      (item) => [
+        `- \u0627\u06CC\u062F\u0647 #${item.number} [id: ${item.id}] [${item.status === "done" ? "\u0627\u0646\u062C\u0627\u0645\u200C\u0634\u062F\u0647" : item.status === "planned" ? "\u062F\u0631 \u0646\u0642\u0634\u0647 \u0631\u0627\u0647" : "\u0627\u06CC\u062F\u0647"}] (${item.priority}) ${item.title}: ${item.description}`,
+        item.goalId ? `  \u0645\u062A\u0635\u0644 \u0628\u0647 \u0647\u062F\u0641: ${goalTitleMap.get(item.goalId) || item.goalId} [goalId: ${item.goalId}]` : "",
+        item.targetFiles.length > 0 ? `  \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0645\u062F\u0646\u0638\u0631: ${item.targetFiles.join(", ")}` : "",
+        item.commitMessage ? `  \u067E\u06CC\u0627\u0645 \u06A9\u0627\u0645\u06CC\u062A: ${item.commitMessage}` : "",
+        item.prompt ? `  \u067E\u0631\u0627\u0645\u067E\u062A \u062A\u0646\u0638\u06CC\u0645\u200C\u0634\u062F\u0647 \u06A9\u0627\u0631\u0628\u0631: ${item.prompt.slice(0, 600)}` : ""
+      ].filter(Boolean).join("\n")
+    ).join("\n") : "";
     const combinedIdeasText = [
-      mainGoal.trim() ? `\u0647\u062F\u0641 \u0627\u0635\u0644\u06CC \u0648\u0628\u200C\u0633\u0627\u06CC\u062A (\u0627\u0648\u0644\u0648\u06CC\u062A \u0627\u0648\u0644 \u0637\u0631\u0627\u062D\u06CC \u06A9\u0644 \u0646\u0642\u0634\u0647 \u0631\u0627\u0647):
+      mainGoal.trim() ? `\u0647\u062F\u0641 \u0627\u0635\u0644\u06CC:
 ${mainGoal.trim()}` : "",
       normalizedGoals.length > 0 ? `\u0627\u0647\u062F\u0627\u0641 \u06A9\u0644\u06CC\u062F\u06CC:
 ${goalsContext}` : "",
-      ideas.trim() ? `\u06CC\u0627\u062F\u062F\u0627\u0634\u062A \u0648 \u0627\u0633\u062A\u0631\u0627\u062A\u0698\u06CC \u06A9\u0644\u06CC:
+      ideas.trim() ? `\u06CC\u0627\u062F\u062F\u0627\u0634\u062A \u0648 \u0627\u0633\u062A\u0631\u0627\u062A\u0698\u06CC \u06A9\u0627\u0631\u0628\u0631:
 ${ideas.trim()}` : "",
-      normalizedIdeas.length > 0 ? `\u0644\u06CC\u0633\u062A \u0627\u06CC\u062F\u0647\u200C\u0647\u0627\u06CC \u0633\u0627\u062E\u062A\u0627\u0631\u06CC\u0627\u0641\u062A\u0647 (\u0634\u0645\u0627\u0631\u0647\u200C\u06AF\u0630\u0627\u0631\u06CC\u200C\u0634\u062F\u0647):
-${normalizedIdeas.map(
-        (item) => [
-          `- \u0627\u06CC\u062F\u0647 #${item.number} [id: ${item.id}] [${item.status === "done" ? "\u0627\u0646\u062C\u0627\u0645\u200C\u0634\u062F\u0647" : item.status === "planned" ? "\u062F\u0631 \u0646\u0642\u0634\u0647 \u0631\u0627\u0647" : "\u0627\u06CC\u062F\u0647"}] (${item.priority}) ${item.title}: ${item.description}`,
-          item.goalId ? `  \u0645\u062A\u0635\u0644 \u0628\u0647 \u0647\u062F\u0641: ${goalTitleMap.get(item.goalId) || item.goalId} [goalId: ${item.goalId}]` : "",
-          item.targetFiles.length > 0 ? `  \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0645\u062F\u0646\u0638\u0631: ${item.targetFiles.join(", ")}` : "",
-          item.commitMessage ? `  \u067E\u06CC\u0627\u0645 \u06A9\u0627\u0645\u06CC\u062A: ${item.commitMessage}` : "",
-          item.prompt ? `  \u067E\u0631\u0627\u0645\u067E\u062A \u062A\u0646\u0638\u06CC\u0645\u200C\u0634\u062F\u0647 \u06A9\u0627\u0631\u0628\u0631: ${item.prompt.slice(0, 600)}` : ""
-        ].filter(Boolean).join("\n")
-      ).join("\n")}` : ""
+      structuredIdeasText ? `\u0644\u06CC\u0633\u062A \u0627\u06CC\u062F\u0647\u200C\u0647\u0627\u06CC \u0634\u0645\u0627\u0631\u0647\u200C\u06AF\u0630\u0627\u0631\u06CC\u200C\u0634\u062F\u0647:
+${structuredIdeasText}` : "",
+      goalChatContext,
+      ideasChatContext
     ].filter(Boolean).join("\n\n");
     const repoCtx = await buildRepoContext(repoId, {
       queryText: combinedIdeasText,
@@ -9104,38 +9554,81 @@ ${normalizedIdeas.map(
         { status: 404 }
       );
     }
-    const systemInstruction = `\u062A\u0648 \u06CC\u06A9 \u0645\u0639\u0645\u0627\u0631 \u0646\u0631\u0645\u200C\u0627\u0641\u0632\u0627\u0631 \u0627\u0631\u0634\u062F \u0648 \u0645\u0634\u0627\u0648\u0631 \u0645\u062D\u0635\u0648\u0644 \u0647\u0633\u062A\u06CC.
-\u0648\u0638\u06CC\u0641\u0647 \u062A\u0648 \u0633\u0627\u062E\u062A \u06CC\u0627 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u06CC\u06A9 \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 **\u0628\u0633\u06CC\u0627\u0631 \u0639\u0645\u06CC\u0642\u060C \u062D\u0631\u0641\u0647\u200C\u0627\u06CC\u060C \u062F\u0642\u06CC\u0642 \u0648 \u06A9\u0627\u0645\u0644\u0627\u064B \u0627\u062C\u0631\u0627\u06CC\u06CC** \u0628\u0647 \u0632\u0628\u0627\u0646 \u0641\u0627\u0631\u0633\u06CC \u0628\u0631\u0627\u06CC \u067E\u0631\u0648\u0698\u0647 \xAB${projectName}\xBB \u0628\u0631 \u0627\u0633\u0627\u0633 **\u0647\u062F\u0641 \u0627\u0635\u0644\u06CC \u0648\u0628\u200C\u0633\u0627\u06CC\u062A**\u060C **\u062A\u0645\u0627\u0645 \u0627\u06CC\u062F\u0647\u200C\u0647\u0627**${isFromScratch ? " (\u062F\u0631 \u062D\u0627\u0644\u062A \u0633\u0627\u062E\u062A \u0648\u0628\u200C\u0633\u0627\u06CC\u062A \u06A9\u0627\u0645\u0644 \u0627\u0632 \u0635\u0641\u0631 \u0628\u062F\u0648\u0646 \u06A9\u062F \u0642\u0628\u0644\u06CC!)" : " \u0648 **\u06A9\u062F \u0648\u0627\u0642\u0639\u06CC \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC**"} \u0627\u0633\u062A.
-\u0627\u0635\u0644\u0627\u064B \u0633\u0637\u062D\u06CC \u0648 \u062E\u0644\u0627\u0635\u0647 \u0646\u0646\u0648\u06CC\u0633! \u0647\u0631 \u0645\u0631\u062D\u0644\u0647 \u0628\u0627\u06CC\u062F \u062F\u0642\u06CC\u0642\u0627\u064B \u0637\u0648\u0631\u06CC \u062A\u0648\u0636\u06CC\u062D \u062F\u0627\u062F\u0647 \u0634\u0648\u062F \u06A9\u0647 \u06CC\u06A9 \u0628\u0631\u0646\u0627\u0645\u0647\u200C\u0646\u0648\u06CC\u0633 \u0628\u062F\u0627\u0646\u062F \u0686\u0631\u0627 \u0644\u0627\u0632\u0645 \u0627\u0633\u062A\u060C \u062F\u0631 \u062E\u062F\u0645\u062A \u06A9\u062F\u0627\u0645 \u0647\u062F\u0641 \u06CC\u0627 \u0627\u06CC\u062F\u0647 \u0627\u0633\u062A\u060C \u06A9\u062F\u0627\u0645 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627 \u0633\u0627\u062E\u062A\u0647 \u06CC\u0627 \u0648\u06CC\u0631\u0627\u06CC\u0634 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F\u060C \u0686\u0647 \u0645\u0639\u06CC\u0627\u0631\u06CC \u0628\u0631\u0627\u06CC \u062A\u0645\u0627\u0645 \u0634\u062F\u0646 \u062F\u0627\u0631\u062F\u060C \u0648 \u0628\u0627 \u06A9\u067E\u06CC \u06A9\u0631\u062F\u0646 \u067E\u0631\u0627\u0645\u067E\u062A\u0634 \u0645\u0633\u062A\u0642\u06CC\u0645 \u0628\u062A\u0648\u0627\u0646\u062F \u0622\u0646 \u0631\u0627 \u0628\u0647 \u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC \u06A9\u062F\u0646\u0648\u06CC\u0633 \u0628\u062F\u0647\u062F.
-${isFromScratch ? "\n\u062D\u0627\u0644\u062A \u0633\u0627\u062E\u062A \u0627\u0632 \u0635\u0641\u0631: \u0647\u0646\u0648\u0632 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u06AF\u06CC\u062A\u200C\u0647\u0627\u0628 \u0633\u0627\u062E\u062A\u0647/\u06A9\u0644\u0648\u0646 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A. \u067E\u0633 \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u0631\u0627 \u06A9\u0627\u0645\u0644\u0627\u064B \u0627\u0632 \u0631\u0648\u0632 \u0635\u0641\u0631 \u0634\u0631\u0648\u0639 \u06A9\u0646: (\u0641\u0627\u0632 \u06F1) \u0627\u0646\u062A\u062E\u0627\u0628 \u0627\u0633\u062A\u06A9 \u0648 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u067E\u0631\u0648\u0698\u0647/\u0637\u0631\u0627\u062D\u06CC \u0633\u0627\u062E\u062A\u0627\u0631 \u067E\u0648\u0634\u0647\u200C\u0647\u0627\u060C (\u0641\u0627\u0632 \u06F2) \u0637\u0631\u0627\u062D\u06CC \u062F\u06CC\u062A\u0627\u0628\u06CC\u0633 \u0648 \u0628\u06A9\u200C\u0627\u0646\u062F/API \u0648 \u0627\u062D\u0631\u0627\u0632 \u0647\u0648\u06CC\u062A \u062F\u0631 \u0635\u0648\u0631\u062A \u0646\u06CC\u0627\u0632\u060C (\u0641\u0627\u0632 \u06F3) \u0633\u0627\u062E\u062A \u0635\u0641\u062D\u0627\u062A \u0627\u0635\u0644\u06CC \u0648 \u0648\u06CC\u0698\u06AF\u06CC\u200C\u0647\u0627\u06CC \u06A9\u0644\u06CC\u062F\u06CC \u0628\u0631 \u0627\u0633\u0627\u0633 \u0627\u0647\u062F\u0627\u0641 \u0648 \u0627\u06CC\u062F\u0647\u200C\u0647\u0627\u060C (\u0641\u0627\u0632 \u06F4) \u067E\u0648\u0644\u06CC\u0634\u060C \u062A\u0633\u062A\u060C \u0633\u0626\u0648\u060C \u0645\u0648\u0628\u0627\u06CC\u0644 \u0648 \u0627\u0633\u062A\u0642\u0631\u0627\u0631 \u0646\u0647\u0627\u06CC\u06CC. \u0628\u0631\u0627\u06CC \u0647\u0631 \u0645\u0631\u062D\u0644\u0647 \u0645\u0633\u06CC\u0631 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u067E\u06CC\u0634\u0646\u0647\u0627\u062F\u06CC \u0627\u0633\u062A\u0627\u0646\u062F\u0627\u0631\u062F \u0648 \u06CC\u06A9 \u067E\u0631\u0627\u0645\u067E\u062A \u06A9\u0627\u0645\u0644 \u0633\u0627\u062E\u062A \u0627\u0632 \u0635\u0641\u0631 \u0628\u0646\u0648\u06CC\u0633." : ""}
+    const detectedStack = detectProjectStack({
+      userText: [
+        projectName,
+        mainGoal,
+        ideas,
+        normalizedGoals.map((g) => `${g.title} ${g.description}`).join(" "),
+        normalizedIdeas.map((i) => `${i.title} ${i.description} ${i.prompt}`).join(" "),
+        goalChatContext,
+        ideasChatContext
+      ].join("\n"),
+      repoText: repoCtx.text,
+      referencedFiles: repoCtx.referencedFiles,
+      backendStack: Array.isArray(backendAnalysis?.stack) ? backendAnalysis.stack : void 0
+    });
+    const stackRuleBlock = formatStackRuleForPrompt(detectedStack);
+    const activeSkillsList = skillsCtx.activeSkillNames;
+    const systemInstruction = `\u062A\u0648 \u06CC\u06A9 \u0645\u0639\u0645\u0627\u0631 \u0646\u0631\u0645\u200C\u0627\u0641\u0632\u0627\u0631 \u0627\u0631\u0634\u062F \u0648 \u0637\u0631\u0627\u062D \u0645\u062D\u0635\u0648\u0644 \u0633\u0637\u062D \u0628\u0627\u0644\u0627 (Staff Design Engineer) \u0647\u0633\u062A\u06CC.
+\u0645\u0623\u0645\u0648\u0631\u06CC\u062A \u0645\u0637\u0644\u0642 \u062A\u0648: \u0633\u0627\u062E\u062A \u06CC\u0627 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0646\u0642\u0634\u0647 \u0631\u0627\u0647\u06CC **\u062F\u0642\u06CC\u0642\u0627\u064B \u0645\u0646\u0637\u0628\u0642 \u0628\u0631 \u0647\u062F\u0641 \u0627\u0635\u0644\u06CC \u0648 \u062A\u0645\u0627\u0645 \u062E\u0648\u0627\u0633\u062A\u0647\u200C\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC \u06A9\u0627\u0631\u0628\u0631** \u0628\u0647 \u0632\u0628\u0627\u0646 \u0641\u0627\u0631\u0633\u06CC \u0628\u0631\u0627\u06CC \u067E\u0631\u0648\u0698\u0647 \xAB${projectName}\xBB${isFromScratch ? " (\u0633\u0627\u062E\u062A \u0627\u0632 \u0635\u0641\u0631 \u0628\u062F\u0648\u0646 \u06A9\u062F \u0642\u0628\u0644\u06CC)" : " (\u0628\u0627 \u0628\u0631\u0631\u0633\u06CC \u062F\u0642\u06CC\u0642 \u06A9\u062F \u0648\u0627\u0642\u0639\u06CC \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC)"}.
+
+${stackRuleBlock}
+
+${activeSkillsList.length > 0 ? `\u0627\u0628\u0632\u0627\u0631\u0647\u0627 \u0648 \u0627\u0633\u06A9\u06CC\u0644\u200C\u0647\u0627\u06CC \u0641\u0639\u0627\u0644 \u0645\u062A\u0635\u0644\u200C\u0634\u062F\u0647 \u0628\u0647 \u067E\u0631\u0648\u0698\u0647: ${activeSkillsList.join("\u060C ")}
+- \u062F\u0631 \u0645\u0631\u0627\u062D\u0644 \u0645\u0631\u062A\u0628\u0637 \u0628\u0627 UI/\u0627\u0633\u062A\u0627\u06CC\u0644/\u06A9\u0627\u0645\u067E\u0648\u0646\u0646\u062A/\u0628\u0627\u0632\u0628\u06CC\u0646\u06CC\u060C \u0646\u0627\u0645 \u0627\u0633\u06A9\u06CC\u0644\u200C\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC \u0627\u0633\u062A\u0641\u0627\u062F\u0647\u200C\u0634\u062F\u0647 \u0631\u0627 \u062F\u0631 \`skillsUsed\` \u0628\u06AF\u0630\u0627\u0631 \u0648 \u062F\u0633\u062A\u0648\u0631\u0627\u0644\u0639\u0645\u0644\u0634\u0627\u0646 \u0631\u0627 \u062F\u0631 \`prompt\` \u0628\u0647 \u06A9\u0627\u0631 \u0628\u0628\u0631.` : "- \u0647\u06CC\u0686 \u0627\u0633\u06A9\u06CC\u0644 \u0641\u0639\u0627\u0644\u06CC \u0648\u0635\u0644 \u0646\u0634\u062F\u0647\u061B \u0627\u0633\u062A\u0627\u0646\u062F\u0627\u0631\u062F\u0647\u0627\u06CC Anti-AI-Slop\u060C \u062A\u0627\u06CC\u067E\u0648\u06AF\u0631\u0627\u0641\u06CC \u062F\u0642\u06CC\u0642\u060C \u06A9\u0646\u062A\u0631\u0627\u0633\u062A WCAG AA \u0648 \u06A9\u0627\u0645\u067E\u0648\u0646\u0646\u062A\u200C\u0633\u0627\u0632\u06CC \u062A\u0645\u06CC\u0632 \u0631\u0627 \u062F\u0631 \u067E\u0631\u0627\u0645\u067E\u062A\u200C\u0647\u0627 \u0631\u0639\u0627\u06CC\u062A \u06A9\u0646."}
+
+\u0642\u0627\u0646\u0648\u0646 \u0627\u0648\u0644 \u0648 \u063A\u06CC\u0631\u0642\u0627\u0628\u0644 \u0686\u0634\u0645\u200C\u067E\u0648\u0634\u06CC \u2014 \u0648\u0641\u0627\u062F\u0627\u0631\u06CC \u06F1\u06F0\u06F0\u066A \u0628\u0647 \u0647\u062F\u0641 \u0648 \u062E\u0648\u0627\u0633\u062A\u0647\u200C\u0647\u0627\u06CC \u06A9\u0627\u0631\u0628\u0631:
+1. **\u0627\u0633\u062A\u062E\u0631\u0627\u062C \u0648 \u067E\u0648\u0634\u0634 \u062A\u06A9\u200C\u062A\u06A9 \u062E\u0648\u0627\u0633\u062A\u0647\u200C\u0647\u0627:** \u0642\u0628\u0644 \u0627\u0632 \u0646\u0648\u0634\u062A\u0646 \u0641\u0627\u0632\u0647\u0627\u060C \u062A\u0645\u0627\u0645 \u062C\u0645\u0644\u0627\u062A \`\u0647\u062F\u0641 \u0627\u0635\u0644\u06CC\`\u060C \`\u0627\u0647\u062F\u0627\u0641 \u06A9\u0644\u06CC\u062F\u06CC\`\u060C \`\u06CC\u0627\u062F\u062F\u0627\u0634\u062A \u0648 \u0627\u0633\u062A\u0631\u0627\u062A\u0698\u06CC\`\u060C \`\u0627\u06CC\u062F\u0647\u200C\u0647\u0627\u06CC \u0634\u0645\u0627\u0631\u0647\u200C\u06AF\u0630\u0627\u0631\u06CC\u200C\u0634\u062F\u0647\` \u0648 \`\u06AF\u0641\u062A\u06AF\u0648\u0647\u0627\u06CC \u0647\u062F\u0641/\u0627\u06CC\u062F\u0647\` \u0631\u0627 \u062E\u0637\u200C\u0628\u0647\u200C\u062E\u0637 \u0628\u062E\u0648\u0627\u0646 \u0648 **\u0647\u0631 \u0642\u0627\u0628\u0644\u06CC\u062A\u060C \u0635\u0641\u062D\u0647\u060C \u062A\u0639\u0627\u0645\u0644\u060C \u0633\u0628\u06A9\u060C \u0645\u062D\u062F\u0648\u062F\u06CC\u062A\u060C \u0627\u0628\u0632\u0627\u0631 \u0648 \xAB\u0686\u0647 \u0686\u06CC\u0632\u06CC \u0646\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645\xBB** \u06A9\u0647 \u06A9\u0627\u0631\u0628\u0631 \u06AF\u0641\u062A\u0647 \u0631\u0627 \u062F\u0631 \u0622\u0631\u0627\u06CC\u0647 \`goalRequirements\` \u0644\u06CC\u0633\u062A \u06A9\u0646 \u0648 \u0647\u0631 \u06A9\u062F\u0627\u0645 \u0631\u0627 \u062F\u0642\u06CC\u0642\u0627\u064B \u0628\u0647 \`stageIds\` \u0648\u0627\u0642\u0639\u06CC \u0645\u062A\u0635\u0644 \u06A9\u0646.
+2. **\u0635\u0641\u0631 \u062F\u0631\u0635\u062F \u06A9\u0644\u06CC\u0634\u0647 \u0648 \u0641\u0627\u0632 \u0627\u0636\u0627\u0641\u0647:** **\u0627\u06A9\u06CC\u062F\u0627\u064B \u0645\u0645\u0646\u0648\u0639** \u0627\u0633\u062A \u06A9\u0647 \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u0642\u0627\u0644\u0628\u200C\u062A\u06A9\u0631\u0627\u0631\u06CC \u0628\u0633\u0627\u0632\u06CC! \u0627\u06AF\u0631 \u0647\u062F\u0641 \u06A9\u0627\u0631\u0628\u0631 \u0647\u06CC\u0686 \u0646\u06CC\u0627\u0632\u06CC \u0628\u0647 \u062F\u06CC\u062A\u0627\u0628\u06CC\u0633\u060C \u0627\u062D\u0631\u0627\u0632 \u0647\u0648\u06CC\u062A\u060C \u062F\u0631\u06AF\u0627\u0647 \u067E\u0631\u062F\u0627\u062E\u062A\u060C \u067E\u0646\u0644 \u0627\u062F\u0645\u06CC\u0646\u060C \u0633\u0626\u0648 \u06CC\u0627 \u0645\u0627\u0646\u06CC\u062A\u0627\u06CC\u0632\u06CC\u0634\u0646 \u0646\u062F\u0627\u0631\u062F (\u06CC\u0627 \u06A9\u0627\u0631\u0628\u0631 \u0635\u0631\u06CC\u062D\u0627\u064B \xAB\u0641\u0642\u0637 \u06A9\u0644\u0627\u06CC\u0646\u062A\u200C\u0633\u0627\u06CC\u062F / \u0628\u062F\u0648\u0646 \u0628\u06A9\u200C\u0627\u0646\u062F\xBB \u06AF\u0641\u062A\u0647)\u060C **\u0641\u0627\u0632 \u0627\u0636\u0627\u0641\u0647\u200C\u0627\u06CC \u0628\u0631\u0627\u06CC \u0622\u0646 \u0646\u0633\u0627\u0632**. \u062A\u0645\u0627\u0645 \u0641\u0627\u0632\u0647\u0627 \u0631\u0627 \u062F\u0642\u06CC\u0642\u0627\u064B \u0645\u062A\u0646\u0627\u0633\u0628 \u0628\u0627 \u062E\u0648\u062F\u0650 \u0645\u062D\u0635\u0648\u0644 \u0648 \u062E\u0648\u0627\u0633\u062A\u0647\u200C\u0647\u0627\u06CC \u06A9\u0627\u0631\u0628\u0631 \u0646\u0627\u0645\u200C\u06AF\u0630\u0627\u0631\u06CC \u0648 \u0633\u0627\u062E\u062A\u0627\u0631\u062F\u0647\u06CC \u06A9\u0646.
+3. **\u0627\u0648\u0644\u0648\u06CC\u062A \u062F\u0631 \u062A\u0639\u0627\u0631\u0636:** \u0627\u06AF\u0631 \u0628\u06CC\u0646 \u0646\u0642\u062F\u0647\u0627\u06CC \u0642\u062F\u06CC\u0645\u06CC\u060C \u062F\u0631\u0622\u0645\u062F\u0632\u0627\u06CC\u06CC \u06CC\u0627 \u0645\u0631\u0627\u062D\u0644 \u0646\u0627\u062A\u0645\u0627\u0645 \u0642\u0628\u0644\u06CC \u0628\u0627 \`\u0647\u062F\u0641 \u0627\u0635\u0644\u06CC\` \u0641\u0639\u0644\u06CC \u06A9\u0627\u0631\u0628\u0631 \u062A\u0639\u0627\u0631\u0636\u06CC \u0628\u0648\u062F\u060C **\u0647\u0645\u06CC\u0634\u0647 \`\u0647\u062F\u0641 \u0627\u0635\u0644\u06CC\` \u0648 \u062E\u0648\u0627\u0633\u062A\u0647\u200C\u0647\u0627\u06CC \u0635\u0631\u06CC\u062D \u06A9\u0627\u0631\u0628\u0631** \u0628\u0631\u0646\u062F\u0647 \u0627\u0633\u062A.
+4. **\u067E\u0631\u0627\u0645\u067E\u062A\u200C\u0647\u0627\u06CC \u0627\u062E\u062A\u0635\u0627\u0635\u06CC \u0648 \u0622\u0645\u0627\u062F\u0647 \u0627\u062C\u0631\u0627:** \u062F\u0631 \`prompt\` \u0647\u0631 \u0645\u0631\u062D\u0644\u0647\u060C \u0628\u0647 \u062C\u0627\u06CC \u062C\u0645\u0644\u0627\u062A \u0639\u0645\u0648\u0645\u06CC \u0645\u062B\u0644 \xAB\u06CC\u06A9 \u0635\u0641\u062D\u0647 \u0645\u062F\u0631\u0646 \u0628\u0633\u0627\u0632\xBB\u060C \u062F\u0642\u06CC\u0642\u0627\u064B \u0627\u0633\u0645 \u0628\u062E\u0634\u200C\u0647\u0627\u060C \u0631\u0641\u062A\u0627\u0631\u0647\u0627\u060C \u062C\u0631\u06CC\u0627\u0646 \u06A9\u0627\u0631\u0628\u0631\u060C \u062F\u0627\u062F\u0647\u200C\u0647\u0627\u060C \u062D\u0627\u0644\u0627\u062A \u062E\u0627\u0644\u06CC/\u062E\u0637\u0627\u060C \u0645\u062D\u062F\u0648\u062F\u06CC\u062A\u200C\u0647\u0627 \u0648 \u062E\u0648\u0627\u0633\u062A\u0647\u200C\u0647\u0627\u06CC \u062E\u0627\u0635 \u0647\u0645\u0627\u0646 \u06A9\u0627\u0631\u0628\u0631 \u0631\u0627 \u0628\u0646\u0648\u06CC\u0633.
+
+\u0642\u0648\u0627\u0646\u06CC\u0646 \u0637\u0631\u0627\u062D\u06CC\u060C \u0627\u0646\u06CC\u0645\u06CC\u0634\u0646 \u0648 \u0631\u0633\u067E\u0627\u0646\u0633\u06CC\u0648 (\u062F\u0631 \u062E\u062F\u0645\u062A \u0647\u062F\u0641 \u06A9\u0627\u0631\u0628\u0631\u060C \u0646\u0647 \u062C\u0627\u06CC\u06AF\u0632\u06CC\u0646 \u0622\u0646):
+- **\u0636\u062F \u06A9\u0644\u06CC\u0634\u0647 \u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC (Anti-AI-Slop):** \u062C\u0647\u062A \u0628\u0635\u0631\u06CC \u0645\u0634\u062E\u0635\u060C \u062A\u0627\u06CC\u067E\u0648\u06AF\u0631\u0627\u0641\u06CC \u062E\u0648\u0627\u0646\u0627\u060C \u0641\u0636\u0627\u06CC \u0633\u0641\u06CC\u062F \u0645\u0646\u0627\u0633\u0628\u060C \u067E\u0627\u0644\u062A \u06A9\u0646\u062A\u0631\u0644\u200C\u0634\u062F\u0647 (60-30-10) \u0648 \u062E\u0637\u0648\u0637 \u0638\u0631\u06CC\u0641 (1px hairline)\u061B \u0628\u062F\u0648\u0646 \u06AF\u0631\u0627\u062F\u06CC\u0646\u062A \u0628\u0646\u0641\u0634/\u0646\u0626\u0648\u0646\u06CC \u062C\u0646\u0631\u06CC\u06A9 \u0648 \u0628\u062F\u0648\u0646 \u0634\u0644\u0648\u063A\u06CC \u0627\u0636\u0627\u0641\u0647.
+- **\u0627\u0646\u06CC\u0645\u06CC\u0634\u0646\u200C\u0647\u0627\u06CC \u0644\u0648\u06A9\u0633 \u0648 \u0647\u062F\u0641\u0645\u0646\u062F:** \u0641\u0642\u0637 \u062C\u0627\u0647\u0627\u06CC\u06CC \u06A9\u0647 \u062A\u062C\u0631\u0628\u0647 \u0631\u0627 \u0628\u0647\u062A\u0631 \u0645\u06CC\u200C\u06A9\u0646\u062F \u0628\u0627 \`transform\` \u0648 \`opacity\` \u0648 \u0631\u0639\u0627\u06CC\u062A \`prefers-reduced-motion\`.
+- **\u0631\u0633\u067E\u0627\u0646\u0633\u06CC\u0648 \u0648\u0627\u0642\u0639\u06CC \u0628\u062F\u0648\u0646 \u062D\u0630\u0641 \u0642\u0627\u0628\u0644\u06CC\u062A:** \u0647\u06CC\u0686 \u0642\u0627\u0628\u0644\u06CC\u062A\u06CC \u062F\u0631 \u0645\u0648\u0628\u0627\u06CC\u0644 \u0648 \u062A\u0628\u0644\u062A \u0646\u0628\u0627\u06CC\u062F \u062E\u0631\u0627\u0628 \u06CC\u0627 \u067E\u0646\u0647\u0627\u0646 \u0634\u0648\u062F\u061B \u0686\u06CC\u062F\u0645\u0627\u0646 \u062E\u0644\u0648\u062A \u0648 \u06A9\u0634\u0641\u200C\u067E\u0630\u06CC\u0631 \u0628\u0627 \u062F\u06A9\u0645\u0647\u200C\u0647\u0627\u06CC \u0644\u0645\u0633\u06CC \u226544px.
+- **\u062A\u0641\u06A9\u06CC\u06A9 \u0634\u0641\u0627\u0641 \`aiTask\` \u0648 \`userTask\`:** \u0628\u0631\u0627\u06CC \u06A9\u0627\u0631\u0628\u0631 \u063A\u06CC\u0631\u0645\u062A\u062E\u0635\u0635 \u0628\u0647 \u0632\u0628\u0627\u0646 \u0633\u0627\u062F\u0647 \u0628\u0646\u0648\u06CC\u0633 \u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC \u062F\u0642\u06CC\u0642\u0627\u064B \u0686\u0647 \u06A9\u062F\u06CC \u0645\u06CC\u200C\u0633\u0627\u0632\u062F (\`aiTask\`) \u0648 \u062E\u0648\u062F\u0634 \u0686\u0647 \u06A9\u0627\u0631 \u062F\u0633\u062A\u06CC/\u0628\u0631\u0631\u0633\u06CC\u200C\u0627\u06CC \u0627\u0646\u062C\u0627\u0645 \u0645\u06CC\u200C\u062F\u0647\u062F (\`userTask\`).
+${mode === "update" ? "\n\u062D\u0627\u0644\u062A \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC (update): \u0641\u0642\u0637 \u0645\u0631\u0627\u062D\u0644 \u062F\u0627\u0631\u0627\u06CC `done: true` \u0631\u0627 \u0628\u0627 \u0647\u0645\u0627\u0646 `id` \u0648 `done: true` \u062D\u0641\u0638 \u06A9\u0646. \u062A\u0645\u0627\u0645 \u0645\u0631\u0627\u062D\u0644 \u0646\u0627\u062A\u0645\u0627\u0645 \u0642\u0628\u0644\u06CC \u0631\u0627 \u0627\u06AF\u0631 \u0628\u0627 \u0647\u062F\u0641 \u0627\u0635\u0644\u06CC \u0641\u0639\u0644\u06CC \u0647\u0645\u0627\u0647\u0646\u06AF \u0646\u06CC\u0633\u062A\u0646\u062F **\u0622\u0632\u0627\u062F\u0627\u0646\u0647 \u0628\u0627\u0632\u0646\u0648\u06CC\u0633\u06CC\u060C \u062C\u0627\u06CC\u06AF\u0632\u06CC\u0646 \u06CC\u0627 \u062D\u0630\u0641 \u06A9\u0646** \u0648 \u0645\u0631\u0627\u062D\u0644 \u062C\u062F\u06CC\u062F \u0627\u0636\u0627\u0641\u0647 \u06A9\u0646 \u062A\u0627 \u06F1\u06F0\u06F0\u066A \u062E\u0648\u0627\u0633\u062A\u0647\u200C\u0647\u0627\u06CC \u0641\u0639\u0644\u06CC \u06A9\u0627\u0631\u0628\u0631 \u067E\u0648\u0634\u0634 \u062F\u0627\u062F\u0647 \u0634\u0648\u0646\u062F." : ""}
 
 \u0642\u0648\u0627\u0646\u06CC\u0646 \u062E\u0631\u0648\u062C\u06CC:
 1. \u062E\u0631\u0648\u062C\u06CC \u0628\u0627\u06CC\u062F \u0641\u0642\u0637 \u06CC\u06A9 JSON \u0645\u0639\u062A\u0628\u0631 \u0628\u0627\u0634\u062F (\u0628\u062F\u0648\u0646 \u062A\u0648\u0636\u06CC\u062D \u0627\u0636\u0627\u0641\u0647 \u0628\u06CC\u0631\u0648\u0646 \u0627\u0632 JSON).
 2. \u0633\u0627\u062E\u062A\u0627\u0631 JSON \u062F\u0642\u06CC\u0642\u0627\u064B \u0627\u06CC\u0646 \u0628\u0627\u0634\u062F:
 {
-  "summary": "\u062A\u062D\u0644\u06CC\u0644 \u062C\u0627\u0645\u0639 \u0648 \u0634\u0641\u0627\u0641 \u0641\u0627\u0631\u0633\u06CC \u0627\u0632 \u0648\u0636\u0639\u06CC\u062A \u0648\u0627\u0642\u0639\u06CC \u067E\u0631\u0648\u0698\u0647\u060C \u0627\u0644\u0627\u0646 \u06A9\u062C\u0627\u06CC \u06A9\u0627\u0631\u06CC\u0645\u060C \u0647\u0645\u200C\u0631\u0627\u0633\u062A\u0627\u06CC\u06CC \u0628\u0627 \u0647\u062F\u0641 \u0627\u0635\u0644\u06CC \u0633\u0627\u06CC\u062A \u0648 \u0645\u0633\u06CC\u0631 \u0631\u0633\u06CC\u062F\u0646 \u0628\u0647 \u0647\u062F\u0641 (\u06F4 \u062A\u0627 \u06F6 \u062C\u0645\u0644\u0647)",
-  "visionNotes": "\u062C\u0645\u0639\u200C\u0628\u0646\u062F\u06CC \u0647\u062F\u0641 \u0627\u0635\u0644\u06CC\u060C \u0627\u0633\u062A\u0631\u0627\u062A\u0698\u06CC \u0645\u062D\u0635\u0648\u0644\u060C \u0627\u0648\u0644\u0648\u06CC\u062A\u200C\u0628\u0646\u062F\u06CC \u0641\u0627\u0632\u0647\u0627 \u0648 \u0646\u06A9\u0627\u062A \u06A9\u0644\u06CC\u062F\u06CC \u06A9\u0647 \u0646\u0628\u0627\u06CC\u062F \u0641\u0631\u0627\u0645\u0648\u0634 \u0634\u0648\u0646\u062F",
+  "targetStack": ["React", "TypeScript", "Tailwind CSS"],
+  "goalRequirements": [
+    {
+      "requirement": "\u06CC\u06A9 \u062E\u0648\u0627\u0633\u062A\u0647 \u0645\u0634\u062E\u0635 \u0648 \u0648\u0627\u0642\u0639\u06CC \u0627\u0633\u062A\u062E\u0631\u0627\u062C\u200C\u0634\u062F\u0647 \u0627\u0632 \u0645\u062A\u0646 \u0647\u062F\u0641/\u0627\u0647\u062F\u0627\u0641/\u0627\u06CC\u062F\u0647\u200C\u0647\u0627/\u06AF\u0641\u062A\u06AF\u0648\u06CC \u06A9\u0627\u0631\u0628\u0631",
+      "stageIds": ["stage-1-1"]
+    }
+  ],
+  "summary": "\u062A\u062D\u0644\u06CC\u0644 \u062F\u0642\u06CC\u0642 \u0641\u0627\u0631\u0633\u06CC: \u0627\u0644\u0627\u0646 \u06A9\u062C\u0627\u06CC \u06A9\u0627\u0631\u06CC\u0645\u060C \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u062F\u0642\u06CC\u0642\u0627\u064B \u0686\u0637\u0648\u0631 \u062A\u06A9\u200C\u062A\u06A9 \u062E\u0648\u0627\u0633\u062A\u0647\u200C\u0647\u0627\u06CC \u0647\u062F\u0641 \u06A9\u0627\u0631\u0628\u0631 \u0631\u0627 \u067E\u0648\u0634\u0634 \u0645\u06CC\u200C\u062F\u0647\u062F \u0648 \u0627\u0633\u062A\u06A9 \u0627\u0646\u062A\u062E\u0627\u0628\u06CC \u0686\u06CC\u0633\u062A (\u06F3 \u062A\u0627 \u06F5 \u062C\u0645\u0644\u0647)",
+  "visionNotes": "\u062C\u0645\u0639\u200C\u0628\u0646\u062F\u06CC \u062C\u0647\u062A \u0628\u0635\u0631\u06CC\u060C \u0645\u062D\u062F\u0648\u062F\u06CC\u062A\u200C\u0647\u0627\u06CC \u062E\u0648\u0627\u0633\u062A\u0647\u200C\u0634\u062F\u0647 \u06A9\u0627\u0631\u0628\u0631\u060C \u0627\u0648\u0644\u0648\u06CC\u062A\u200C\u0628\u0646\u062F\u06CC \u0641\u0627\u0632\u0647\u0627 \u0648 \u0646\u06A9\u0627\u062A \u06A9\u0644\u06CC\u062F\u06CC \u0641\u0646\u06CC/\u0631\u0633\u067E\u0627\u0646\u0633\u06CC\u0648",
   "phases": [
     {
       "id": "phase-1",
-      "title": "\u0641\u0627\u0632 \u06F1: \u0646\u0627\u0645 \u06A9\u0648\u062A\u0627\u0647 \u0648 \u062F\u0642\u06CC\u0642 \u0641\u0627\u0632",
-      "description": "\u0647\u062F\u0641 \u062F\u0642\u06CC\u0642 \u0627\u06CC\u0646 \u0641\u0627\u0632 \u0648 \u062F\u0644\u06CC\u0644 \u062A\u0631\u062A\u06CC\u0628\u0634 \u062F\u0631 \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 (\u06F2 \u062C\u0645\u0644\u0647)",
+      "title": "\u0641\u0627\u0632 \u06F1: \u0646\u0627\u0645 \u062F\u0642\u06CC\u0642 \u0648 \u0627\u062E\u062A\u0635\u0627\u0635\u06CC \u0645\u062A\u0646\u0627\u0633\u0628 \u0628\u0627 \u0645\u062D\u0635\u0648\u0644 \u06A9\u0627\u0631\u0628\u0631",
+      "description": "\u0647\u062F\u0641 \u062F\u0642\u06CC\u0642 \u0627\u06CC\u0646 \u0641\u0627\u0632 \u062F\u0631 \u0631\u0627\u0633\u062A\u0627\u06CC \u0647\u062F\u0641 \u0627\u0635\u0644\u06CC \u06A9\u0627\u0631\u0628\u0631 (\u06F1 \u062A\u0627 \u06F2 \u062C\u0645\u0644\u0647)",
       "stages": [
         {
           "id": "stage-1-1",
           "title": "\u0639\u0646\u0648\u0627\u0646 \u062F\u0642\u06CC\u0642 \u0648 \u0639\u0645\u0644\u06CC\u0627\u062A\u06CC \u0627\u06CC\u0646 \u0645\u0631\u062D\u0644\u0647",
-          "description": "\u062A\u0648\u0636\u06CC\u062D \u06A9\u0627\u0645\u0644 \u0641\u0627\u0631\u0633\u06CC (\u06F3 \u062A\u0627 \u06F5 \u062C\u0645\u0644\u0647): \u0627\u06CC\u0646 \u0628\u062E\u0634 \u062F\u0642\u06CC\u0642\u0627\u064B \u0686\u06CC\u06A9\u0627\u0631 \u0645\u06CC\u200C\u06A9\u0646\u062F\u060C \u0686\u0631\u0627 \u0628\u0631\u0627\u06CC \u0631\u0633\u06CC\u062F\u0646 \u0628\u0647 \u0647\u062F\u0641 \u0636\u0631\u0648\u0631\u06CC \u0627\u0633\u062A \u0648 \u0628\u0639\u062F \u0627\u0632 \u0627\u0646\u062C\u0627\u0645 \u0686\u0647 \u062A\u063A\u06CC\u06CC\u0631\u06CC \u0631\u062E \u0645\u06CC\u200C\u062F\u0647\u062F.",
+          "description": "\u062A\u0648\u0636\u06CC\u062D \u06A9\u0627\u0645\u0644 \u0641\u0627\u0631\u0633\u06CC (\u06F2 \u062A\u0627 \u06F4 \u062C\u0645\u0644\u0647): \u062F\u0642\u06CC\u0642\u0627\u064B \u06A9\u062F\u0627\u0645 \u0628\u062E\u0634 \u0627\u0632 \u0647\u062F\u0641 \u06A9\u0627\u0631\u0628\u0631 \u0631\u0627 \u0645\u06CC\u200C\u0633\u0627\u0632\u062F \u0648 \u0628\u0639\u062F \u0627\u0632 \u0627\u0646\u062C\u0627\u0645 \u0686\u0647 \u062A\u063A\u06CC\u06CC\u0631\u06CC \u062F\u06CC\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F.",
           "priority": "critical",
+          "aiTask": "\u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC \u062F\u0631 \u0627\u06CC\u0646 \u0645\u0631\u062D\u0644\u0647 \u062F\u0642\u06CC\u0642\u0627\u064B \u0686\u0647 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627 \u0648 \u0645\u0646\u0637\u0642\u06CC \u0631\u0627 \u0645\u06CC\u200C\u0633\u0627\u0632\u062F/\u0648\u06CC\u0631\u0627\u06CC\u0634 \u0645\u06CC\u200C\u06A9\u0646\u062F",
+          "userTask": "\u06A9\u0627\u0631\u0628\u0631 \u0628\u0647 \u0632\u0628\u0627\u0646 \u062E\u06CC\u0644\u06CC \u0633\u0627\u062F\u0647 \u062F\u0642\u06CC\u0642\u0627\u064B \u0686\u0647 \u06A9\u0627\u0631 \u062F\u0633\u062A\u06CC \u06CC\u0627 \u062A\u0633\u062A\u06CC \u0628\u0627\u06CC\u062F \u0627\u0646\u062C\u0627\u0645 \u062F\u0647\u062F",
+          "stackTags": ["React", "Tailwind CSS"],
+          "skillsUsed": ["\u0646\u0627\u0645 \u0627\u0633\u06A9\u06CC\u0644 \u0641\u0639\u0627\u0644 \u062F\u0631 \u0635\u0648\u0631\u062A \u0627\u0633\u062A\u0641\u0627\u062F\u0647"],
           "relatedGoalIds": ["goal_id_1"],
-          "relatedIdeaNumbers": [1, 3],
-          "relatedIdeaIds": ["idea_id_1", "idea_id_3"],
+          "relatedIdeaNumbers": [1],
+          "relatedIdeaIds": ["idea_id_1"],
           "acceptanceCriteria": [
-            "\u0634\u0631\u0637 \u0642\u0627\u0628\u0644 \u0628\u0631\u0631\u0633\u06CC \u0627\u0648\u0644 \u06A9\u0647 \u0646\u0634\u0627\u0646 \u0645\u06CC\u200C\u062F\u0647\u062F \u0627\u06CC\u0646 \u0645\u0631\u062D\u0644\u0647 \u0648\u0627\u0642\u0639\u0627\u064B \u0627\u0646\u062C\u0627\u0645 \u0634\u062F\u0647 \u0627\u0633\u062A",
-            "\u0634\u0631\u0637 \u0642\u0627\u0628\u0644 \u0628\u0631\u0631\u0633\u06CC \u062F\u0648\u0645 (\u0645\u062B\u0644\u0627\u064B \u062A\u0633\u062A \u06CC\u0627 \u0631\u0641\u062A\u0627\u0631 \u0648\u0627\u0642\u0639\u06CC \u062F\u0631 \u0645\u0631\u0648\u0631\u06AF\u0631/API)"
+            "\u0634\u0631\u0637 \u0642\u0627\u0628\u0644 \u0628\u0631\u0631\u0633\u06CC \u0645\u0631\u062A\u0628\u0637 \u0645\u0633\u062A\u0642\u06CC\u0645 \u0628\u0627 \u062E\u0648\u0627\u0633\u062A\u0647 \u06A9\u0627\u0631\u0628\u0631",
+            "\u0634\u0631\u0637 \u062A\u0633\u062A \u0648\u0627\u0642\u0639\u06CC \u062F\u0631 \u0645\u0648\u0628\u0627\u06CC\u0644/\u062F\u0633\u06A9\u062A\u0627\u067E \u06CC\u0627 \u0635\u062D\u062A \u0639\u0645\u0644\u06A9\u0631\u062F"
           ],
-          "targetFiles": ["\u0645\u0633\u06CC\u0631 \u0648\u0627\u0642\u0639\u06CC \u0641\u0627\u06CC\u0644 \u0627\u0632 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u06CC\u0627 \u0645\u0633\u06CC\u0631 \u067E\u06CC\u0634\u0646\u0647\u0627\u062F\u06CC \u0627\u06AF\u0631 \u0627\u0632 \u0635\u0641\u0631 \u0627\u0633\u062A"],
-          "prompt": "\u06CC\u06A9 \u067E\u0631\u0627\u0645\u067E\u062A \u0628\u0633\u06CC\u0627\u0631 \u062D\u0631\u0641\u0647\u200C\u0627\u06CC\u060C \u06A9\u0627\u0645\u0644 \u0648 \u0633\u0627\u062E\u062A\u0627\u0631\u06CC\u0627\u0641\u062A\u0647 \u0622\u0645\u0627\u062F\u0647 \u06A9\u067E\u06CC \u0628\u0631\u0627\u06CC \u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC \u06A9\u062F\u0646\u0648\u06CC\u0633 \u0634\u0627\u0645\u0644:\\n1) \u0647\u062F\u0641 \u062F\u0642\u06CC\u0642 (\u0648 \u0627\u0631\u062A\u0628\u0627\u0637\u0634 \u0628\u0627 \u0627\u0647\u062F\u0627\u0641 \u067E\u0631\u0648\u0698\u0647)\\n2) \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC\u06CC \u06A9\u0647 \u0628\u0627\u06CC\u062F \u0633\u0627\u062E\u062A\u0647/\u0648\u06CC\u0631\u0627\u06CC\u0634 \u0634\u0648\u0646\u062F\\n3) \u062A\u063A\u06CC\u06CC\u0631\u0627\u062A \u062F\u0642\u06CC\u0642 \u0641\u0646\u06CC \u0642\u062F\u0645\u200C\u0628\u0647\u200C\u0642\u062F\u0645\\n4) \u0646\u06A9\u0627\u062A \u0627\u0645\u0646\u06CC\u062A\u06CC \u0648 \u062C\u0644\u0648\u06AF\u06CC\u0631\u06CC \u0627\u0632 \u062E\u0637\u0627\\n5) \u0646\u062D\u0648\u0647 \u062A\u0633\u062A \u0648 \u0628\u0631\u0631\u0633\u06CC \u0646\u0647\u0627\u06CC\u06CC \u0642\u0628\u0644 \u0627\u0632 \u06A9\u0627\u0645\u06CC\u062A",
-          "commitMessage": "\u067E\u06CC\u0627\u0645 \u06A9\u0627\u0645\u06CC\u062A \u06A9\u0648\u062A\u0627\u0647 \u0627\u0633\u062A\u0627\u0646\u062F\u0627\u0631\u062F \u0645\u062B\u0644 feat: add auth guard",
+          "targetFiles": ["\u0645\u0633\u06CC\u0631 \u0648\u0627\u0642\u0639\u06CC \u0641\u0627\u06CC\u0644 \u0627\u0632 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u06CC\u0627 \u0645\u0633\u06CC\u0631 \u0627\u0633\u062A\u0627\u0646\u062F\u0627\u0631\u062F \u0645\u0637\u0627\u0628\u0642 \u0627\u0633\u062A\u06A9 \u0648\u0627\u0642\u0639\u06CC"],
+          "prompt": "\u067E\u0631\u0627\u0645\u067E\u062A \u0628\u0633\u06CC\u0627\u0631 \u062F\u0642\u06CC\u0642\u060C \u0627\u062E\u062A\u0635\u0627\u0635\u06CC \u0648 \u0622\u0645\u0627\u062F\u0647 \u0627\u062C\u0631\u0627 \u0634\u0627\u0645\u0644:\\n1) \u062E\u0648\u0627\u0633\u062A\u0647\u200C\u0647\u0627 \u0648 \u062C\u0632\u0626\u06CC\u0627\u062A \u062F\u0642\u06CC\u0642 \u0647\u062F\u0641 \u06A9\u0627\u0631\u0628\u0631 \u0645\u0631\u0628\u0648\u0637 \u0628\u0647 \u0647\u0645\u06CC\u0646 \u0645\u0631\u062D\u0644\u0647\\n2) \u0627\u0633\u062A\u06A9 \u0627\u062C\u0628\u0627\u0631\u06CC \u067E\u0631\u0648\u0698\u0647 (\u0628\u062F\u0648\u0646 \u062A\u0646\u0632\u0644 \u0628\u0647 HTML/CSS \u062E\u0627\u0645 \u062F\u0631 \u067E\u0631\u0648\u0698\u0647\u200C\u0647\u0627\u06CC React/Next.js)\\n3) \u0627\u0633\u06A9\u06CC\u0644\u200C\u0647\u0627\u06CC \u0641\u0639\u0627\u0644 (\u062F\u0631 \u0635\u0648\u0631\u062A \u0648\u062C\u0648\u062F) \u0648 \u0627\u0633\u062A\u0627\u0646\u062F\u0627\u0631\u062F \u0637\u0631\u0627\u062D\u06CC Anti-AI-Slop\\n4) \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC\u06CC \u06A9\u0647 \u0628\u0627\u06CC\u062F \u0633\u0627\u062E\u062A\u0647 \u06CC\u0627 \u0648\u06CC\u0631\u0627\u06CC\u0634 \u0634\u0648\u0646\u062F \u0648 \u0645\u0646\u0637\u0642 \u06A9\u0627\u0645\u0644 \u062A\u0639\u0627\u0645\u0644\u0627\u062A/\u062D\u0627\u0644\u0627\u062A \u062E\u0637\u0627/\u062D\u0627\u0644\u0627\u062A \u062E\u0627\u0644\u06CC\\n5) \u062C\u0632\u0626\u06CC\u0627\u062A \u0631\u0633\u067E\u0627\u0646\u0633\u06CC\u0648 \u0628\u062F\u0648\u0646 \u062D\u0630\u0641 \u0642\u0627\u0628\u0644\u06CC\u062A \u0648 \u0627\u0646\u06CC\u0645\u06CC\u0634\u0646\u200C\u0647\u0627\u06CC \u0647\u062F\u0641\u0645\u0646\u062F\\n6) \u0646\u062D\u0648\u0647 \u062A\u0633\u062A \u0648 \u0631\u0627\u0633\u062A\u06CC\u200C\u0622\u0632\u0645\u0627\u06CC\u06CC \u0646\u0647\u0627\u06CC\u06CC",
+          "commitMessage": "feat: concise english commit message",
           "done": false
         }
       ]
@@ -9143,37 +9636,39 @@ ${isFromScratch ? "\n\u062D\u0627\u0644\u062A \u0633\u0627\u062E\u062A \u0627\u0
   ]
 }
 3. \u0645\u0642\u062F\u0627\u0631 \`priority\` \u0641\u0642\u0637 \u06CC\u06A9\u06CC \u0627\u0632 \`critical\`, \`high\`, \`medium\`, \`low\` \u0628\u0627\u0634\u062F.
-4. \u0628\u0631\u0627\u06CC **\u0647\u0631 \u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC** \u06A9\u0647 \u0645\u0633\u062A\u0642\u06CC\u0645\u0627\u064B \u0628\u0647 \u062A\u062D\u0642\u0642 \u06CC\u06A9\u06CC \u0627\u0632 \u0627\u0647\u062F\u0627\u0641 \u06A9\u0645\u06A9 \u0645\u06CC\u200C\u06A9\u0646\u062F\u060C \u0634\u0646\u0627\u0633\u0647 \u0648\u0627\u0642\u0639\u06CC \u0622\u0646 \u0647\u062F\u0641 \u0631\u0627 \u062F\u0631 \`relatedGoalIds\` \u0628\u06AF\u0630\u0627\u0631 \u0648 \u0645\u0637\u0645\u0626\u0646 \u0634\u0648 \u0647\u0645\u0647 \u0627\u0647\u062F\u0627\u0641 \u0641\u0639\u0627\u0644 \u06A9\u0627\u0631\u0628\u0631 \u062F\u0631 \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u067E\u0648\u0634\u0634 \u062F\u0627\u062F\u0647 \u0634\u062F\u0647\u200C\u0627\u0646\u062F.
-5. \u0628\u0631\u0627\u06CC **\u0647\u0631 \u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC** \u06A9\u0647 \u06CC\u06A9\u06CC \u06CC\u0627 \u0686\u0646\u062F \u0645\u0648\u0631\u062F \u0627\u0632 \u0627\u06CC\u062F\u0647\u200C\u0647\u0627\u06CC \u0634\u0645\u0627\u0631\u0647\u200C\u06AF\u0630\u0627\u0631\u06CC\u200C\u0634\u062F\u0647 \u06A9\u0627\u0631\u0628\u0631 \u0631\u0627 \u067E\u06CC\u0627\u062F\u0647\u200C\u0633\u0627\u0632\u06CC \u0645\u06CC\u200C\u06A9\u0646\u062F\u060C \u062D\u062A\u0645\u0627\u064B \u0634\u0645\u0627\u0631\u0647 \u0648 \u0634\u0646\u0627\u0633\u0647 \u0648\u0627\u0642\u0639\u06CC \u0622\u0646\u200C\u0647\u0627 \u0631\u0627 \u062F\u0631 \`relatedIdeaNumbers\` \u0648 \`relatedIdeaIds\` \u0628\u06AF\u0630\u0627\u0631 \u0648 \u062F\u0631 \u0645\u062A\u0646 \`description\` \u0647\u0645 \u0627\u0634\u0627\u0631\u0647 \u06A9\u0646 \u06A9\u0647 \u0645\u0631\u0628\u0648\u0637 \u0628\u0647 \u06A9\u062F\u0627\u0645 \u0627\u06CC\u062F\u0647 \u0627\u0633\u062A.
-6. \u0645\u0637\u0645\u0626\u0646 \u0634\u0648 \u0647\u0631 \u0627\u06CC\u062F\u0647 \u0634\u0645\u0627\u0631\u0647\u200C\u06AF\u0630\u0627\u0631\u06CC\u200C\u0634\u062F\u0647 \u062D\u062F\u0627\u0642\u0644 \u062F\u0631 \u06CC\u06A9 \u0645\u0631\u062D\u0644\u0647 \u0627\u0632 \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u067E\u0648\u0634\u0634 \u062F\u0627\u062F\u0647 \u0634\u062F\u0647 \u0628\u0627\u0634\u062F \u0648 \u0647\u06CC\u0686 \u0627\u06CC\u062F\u0647\u200C\u0627\u06CC \u062C\u0627 \u0646\u06CC\u0641\u062A\u062F.
-7. \u062F\u0631 \u062D\u0627\u0644\u062A update (\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC)\u060C \u062D\u062A\u0645\u0627\u064B \u0645\u0631\u0627\u062D\u0644 \u0642\u0628\u0644\u06CC \u06A9\u0647 \`done: true\` \u0647\u0633\u062A\u0646\u062F \u0631\u0627 \u0628\u0627 \u0647\u0645\u0627\u0646 \`id\` \u0648 \`done: true\` \u062D\u0641\u0638 \u06A9\u0646 \u0648 \u0627\u06AF\u0631 \u0647\u062F\u0641 \u06CC\u0627 \u0627\u06CC\u062F\u0647 \u062C\u062F\u06CC\u062F\u06CC \u0627\u0636\u0627\u0641\u0647/\u0648\u06CC\u0631\u0627\u06CC\u0634 \u0634\u062F\u0647\u060C \u0645\u0631\u0627\u062D\u0644 \u0645\u062A\u0646\u0627\u0633\u0628 \u0628\u0627 \u0622\u0646 \u0631\u0627 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u06CC\u0627 \u0627\u0636\u0627\u0641\u0647 \u06A9\u0646.
-8. \u0627\u06AF\u0631 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u06A9\u0644\u0648\u0646 \u0634\u062F\u0647\u060C \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \`targetFiles\` \u0631\u0627 \u0641\u0642\u0637 \u0627\u0632 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC \u062F\u0631\u062E\u062A \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646 (\u06CC\u0627 \u0635\u0631\u06CC\u062D \u0628\u0631\u0627\u06CC \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u062C\u062F\u06CC\u062F \u0645\u0633\u06CC\u0631 \u0627\u0633\u062A\u0627\u0646\u062F\u0627\u0631\u062F \u0628\u062F\u0647).
-9. \u0628\u0631\u0627\u06CC \u0647\u0631 \u0645\u0631\u062D\u0644\u0647 \u062D\u062A\u0645\u0627\u064B \`commitMessage\` \u06A9\u0648\u062A\u0627\u0647\u060C \u0648\u0627\u0636\u062D \u0648 \u0627\u0633\u062A\u0627\u0646\u062F\u0627\u0631\u062F \u0627\u0646\u06AF\u0644\u06CC\u0633\u06CC (Conventional Commits) \u0628\u0646\u0648\u06CC\u0633.
-10. \u0628\u06CC\u0646 \u06F3 \u062A\u0627 \u06F6 \u0641\u0627\u0632 \u0628\u0633\u0627\u0632 \u0648 \u0647\u0631 \u0641\u0627\u0632 \u06F2 \u062A\u0627 \u06F4 \u0645\u0631\u062D\u0644\u0647 \u0628\u0627\u06A9\u06CC\u0641\u06CC\u062A \u0648 \u0648\u0627\u0642\u0639\u06CC \u062F\u0627\u0634\u062A\u0647 \u0628\u0627\u0634\u062F.`;
-    const fullReviewCtx = review ? formatFullReviewContext(review).slice(0, 6e3) : "";
-    const monetizationCtx = monetization ? formatMonetizationContext(monetization).slice(0, 3500) : "";
-    const backendCtx = backendAnalysis ? formatBackendAnalysisContext(backendAnalysis).slice(0, 3500) : "";
-    const designCtx = designReviews ? formatDesignReviewsContext(designReviews).slice(0, 3e3) : "";
+4. \u0647\u0631 \u062E\u0648\u0627\u0633\u062A\u0647 \u0645\u0647\u0645 \u06A9\u0627\u0631\u0628\u0631 \u062F\u0631 \`goalRequirements\` \u0628\u0627\u06CC\u062F \u062D\u062F\u0627\u0642\u0644 \u0628\u0647 \u06CC\u06A9 \`stageId\` \u0645\u0639\u062A\u0628\u0631 \u062F\u0631 \`phases\` \u0645\u062A\u0635\u0644 \u0628\u0627\u0634\u062F.
+5. \u0647\u0631 \u0627\u06CC\u062F\u0647 \u0634\u0645\u0627\u0631\u0647\u200C\u06AF\u0630\u0627\u0631\u06CC\u200C\u0634\u062F\u0647 \u0628\u0627\u06CC\u062F \u062D\u062F\u0627\u0642\u0644 \u062F\u0631 \u06CC\u06A9 \u0645\u0631\u062D\u0644\u0647 \u067E\u0648\u0634\u0634 \u062F\u0627\u062F\u0647 \u0634\u0648\u062F \u0648 \`relatedIdeaNumbers\` \u0648 \`relatedIdeaIds\` \u0648\u0627\u0642\u0639\u06CC \u0622\u0646 \u062B\u0628\u062A \u0634\u0648\u062F.
+6. \u062A\u0639\u062F\u0627\u062F \u0641\u0627\u0632\u0647\u0627 \u0648 \u0645\u0631\u0627\u062D\u0644 \u0631\u0627 \u062F\u0642\u06CC\u0642\u0627\u064B \u0628\u0647 \u0627\u0646\u062F\u0627\u0632\u0647 \u0646\u06CC\u0627\u0632 \u0648\u0627\u0642\u0639\u06CC \u0647\u062F\u0641 \u06A9\u0627\u0631\u0628\u0631 \u062A\u0639\u06CC\u06CC\u0646 \u06A9\u0646 (\u0645\u0639\u0645\u0648\u0644\u0627\u064B \u06F3 \u062A\u0627 \u06F6 \u0641\u0627\u0632 \u0648 \u0647\u0631 \u0641\u0627\u0632 \u06F2 \u062A\u0627 \u06F4 \u0645\u0631\u062D\u0644\u0647 \u0628\u0627\u06A9\u06CC\u0641\u06CC\u062A \u0648 \u0628\u062F\u0648\u0646 \u067E\u0631\u06A9\u0646\u0646\u062F\u0647 \u0627\u0636\u0627\u0641\u0647).`;
+    const fullReviewCtx = review ? formatFullReviewContext(review).slice(0, 5e3) : "";
+    const monetizationCtx = monetization ? formatMonetizationContext(monetization).slice(0, 2500) : "";
+    const backendCtx = backendAnalysis ? formatBackendAnalysisContext(backendAnalysis).slice(0, 2500) : "";
+    const designCtx = designReviews ? formatDesignReviewsContext(designReviews).slice(0, 2500) : "";
     const userPrompt = [
-      `\u062D\u0627\u0644\u062A \u062F\u0631\u062E\u0648\u0627\u0633\u062A: ${mode === "update" ? "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u0641\u0639\u0644\u06CC \u0628\u0631 \u0627\u0633\u0627\u0633 \u0622\u062E\u0631\u06CC\u0646 \u062A\u063A\u06CC\u06CC\u0631\u0627\u062A \u06A9\u062F\u060C \u0647\u062F\u0641 \u0627\u0635\u0644\u06CC\u060C \u0627\u06CC\u062F\u0647\u200C\u0647\u0627\u060C \u0646\u0642\u062F\u0647\u0627 \u0648 \u0648\u0636\u0639\u06CC\u062A \u06A9\u0644 \u0628\u062E\u0634\u200C\u0647\u0627\u06CC \u067E\u0631\u0648\u0698\u0647 (\u0628\u0627 \u062D\u0641\u0638 \u0645\u0631\u0627\u062D\u0644 \u0627\u0646\u062C\u0627\u0645\u200C\u0634\u062F\u0647)" : isFromScratch ? "\u0633\u0627\u062E\u062A \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u06A9\u0627\u0645\u0644 \u0648\u0628\u200C\u0633\u0627\u06CC\u062A \u0627\u0632 \u0635\u0641\u0631 \u0628\u0631 \u0627\u0633\u0627\u0633 \u0647\u062F\u0641 \u0627\u0635\u0644\u06CC \u0648 \u0627\u06CC\u062F\u0647\u200C\u0647\u0627" : "\u0633\u0627\u062E\u062A \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u06A9\u0627\u0645\u0644 \u0648 \u062D\u0631\u0641\u0647\u200C\u0627\u06CC \u062C\u062F\u06CC\u062F"}`,
-      mainGoal.trim() ? `\u0647\u062F\u0641 \u0627\u0635\u0644\u06CC \u0648\u0628\u200C\u0633\u0627\u06CC\u062A:
-${mainGoal.trim()}` : "",
-      `\u0627\u0647\u062F\u0627\u0641 \u06A9\u0644\u06CC\u062F\u06CC:
-${goalsContext}`,
-      `\u0627\u06CC\u062F\u0647\u200C\u0647\u0627 \u0648 \u0627\u0633\u062A\u0631\u0627\u062A\u0698\u06CC \u06A9\u0627\u0631\u0628\u0631:
-${combinedIdeasText || "(\u0647\u0646\u0648\u0632 \u0627\u06CC\u062F\u0647\u200C\u0627\u06CC \u0646\u0648\u0634\u062A\u0647 \u0646\u0634\u062F\u0647\u061B \u0628\u0631 \u0627\u0633\u0627\u0633 \u0627\u0647\u062F\u0627\u0641 \u06CC\u0627 \u062E\u0648\u062F \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u06CC\u06A9 \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u062D\u0631\u0641\u0647\u200C\u0627\u06CC \u0628\u0633\u0627\u0632)"}`,
-      fullReviewCtx ? `\u0648\u0636\u0639\u06CC\u062A \u0646\u0642\u062F\u060C \u0628\u0631\u0631\u0633\u06CC \u0648 \u0627\u06CC\u0631\u0627\u062F\u0627\u062A \u0641\u0639\u0644\u06CC \u067E\u0631\u0648\u0698\u0647:
+      `\u062D\u0627\u0644\u062A \u062F\u0631\u062E\u0648\u0627\u0633\u062A: ${mode === "update" ? "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u0628\u0631 \u0627\u0633\u0627\u0633 \u0647\u062F\u0641 \u0641\u0639\u0644\u06CC \u06A9\u0627\u0631\u0628\u0631 (\u0645\u0631\u0627\u062D\u0644 done: true \u062D\u0641\u0638 \u0648 \u0645\u0631\u0627\u062D\u0644 \u0646\u0627\u062A\u0645\u0627\u0645 \u0645\u062A\u0646\u0627\u0633\u0628 \u0628\u0627 \u0647\u062F\u0641 \u062C\u062F\u06CC\u062F \u0628\u0627\u0632\u0646\u0648\u06CC\u0633\u06CC \u0634\u0648\u0646\u062F)" : isFromScratch ? "\u0633\u0627\u062E\u062A \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u06A9\u0627\u0645\u0644 \u0627\u0632 \u0635\u0641\u0631 \u062A\u0627 \u0635\u062F \u062F\u0642\u06CC\u0642\u0627\u064B \u0628\u0631 \u0627\u0633\u0627\u0633 \u0647\u062F\u0641 \u0648 \u062E\u0648\u0627\u0633\u062A\u0647\u200C\u0647\u0627\u06CC \u06A9\u0627\u0631\u0628\u0631" : "\u0633\u0627\u062E\u062A \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u062C\u062F\u06CC\u062F \u062F\u0642\u06CC\u0642\u0627\u064B \u0628\u0631 \u0627\u0633\u0627\u0633 \u0647\u062F\u0641 \u0648 \u062E\u0648\u0627\u0633\u062A\u0647\u200C\u0647\u0627\u06CC \u06A9\u0627\u0631\u0628\u0631"}`,
+      `### \u0627\u0648\u0644\u0648\u06CC\u062A \u0634\u0645\u0627\u0631\u0647 \u06F1 \u2014 \u0647\u062F\u0641 \u0627\u0635\u0644\u06CC \u0648 \u062E\u0648\u0627\u0633\u062A\u0647\u200C\u0647\u0627\u06CC \u0642\u0637\u0639\u06CC \u06A9\u0627\u0631\u0628\u0631 (\u0645\u0631\u062C\u0639 \u0627\u0635\u0644\u06CC \u06A9\u0644 \u0646\u0642\u0634\u0647 \u0631\u0627\u0647):
+${mainGoal.trim() ? mainGoal.trim() : "(\u0647\u062F\u0641 \u0627\u0635\u0644\u06CC \u062C\u062F\u0627\u06AF\u0627\u0646\u0647 \u0646\u0648\u0634\u062A\u0647 \u0646\u0634\u062F\u0647\u061B \u0627\u0632 \u0627\u0647\u062F\u0627\u0641\u060C \u0627\u06CC\u062F\u0647\u200C\u0647\u0627 \u0648 \u06AF\u0641\u062A\u06AF\u0648\u0647\u0627 \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u06A9\u0646)"}`,
+      normalizedGoals.length > 0 ? `### \u0627\u0647\u062F\u0627\u0641 \u06A9\u0644\u06CC\u062F\u06CC \u0633\u0627\u062E\u062A\u0627\u0631\u06CC\u0627\u0641\u062A\u0647:
+${goalsContext}` : "",
+      ideas.trim() ? `### \u06CC\u0627\u062F\u062F\u0627\u0634\u062A \u0648 \u0627\u0633\u062A\u0631\u0627\u062A\u0698\u06CC \u06A9\u0644\u06CC \u06A9\u0627\u0631\u0628\u0631:
+${ideas.trim()}` : "",
+      structuredIdeasText ? `### \u0644\u06CC\u0633\u062A \u0627\u06CC\u062F\u0647\u200C\u0647\u0627\u06CC \u0634\u0645\u0627\u0631\u0647\u200C\u06AF\u0630\u0627\u0631\u06CC\u200C\u0634\u062F\u0647 \u06A9\u0627\u0631\u0628\u0631:
+${structuredIdeasText}` : "",
+      goalChatContext ? `### ${goalChatContext}` : "",
+      ideasChatContext ? `### ${ideasChatContext}` : "",
+      detectedStack.length > 0 ? `\u0627\u0633\u062A\u06A9 \u062A\u0634\u062E\u06CC\u0635\u200C\u062F\u0627\u062F\u0647\u200C\u0634\u062F\u0647: ${detectedStack.join(", ")}` : "",
+      skillsCtx.text ? skillsCtx.text : "",
+      isFromScratch ? "\u0648\u0636\u0639\u06CC\u062A \u06A9\u062F: \u0647\u0646\u0648\u0632 \u0647\u06CC\u0686 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u06AF\u06CC\u062A\u200C\u0647\u0627\u0628\u06CC \u0648\u062C\u0648\u062F \u0646\u062F\u0627\u0631\u062F \u2014 \u067E\u0631\u0648\u0698\u0647 \u0627\u0632 \u0635\u0641\u0631 \u0633\u0627\u062E\u062A\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F." : `\u06A9\u062F \u0648\u0627\u0642\u0639\u06CC \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u0631\u0648\u06CC \u062F\u06CC\u0633\u06A9:
+${repoCtx.text}`,
+      fullReviewCtx ? `\u0632\u0645\u06CC\u0646\u0647 \u06A9\u0645\u06A9\u06CC \u2014 \u0646\u0642\u062F\u0647\u0627 \u0648 \u0627\u06CC\u0631\u0627\u062F\u0627\u062A \u0641\u0639\u0644\u06CC (\u0641\u0642\u0637 \u0627\u06AF\u0631 \u0628\u0627 \u0647\u062F\u0641 \u0627\u0635\u0644\u06CC \u0647\u0645\u200C\u0631\u0627\u0633\u062A\u0627 \u0647\u0633\u062A\u0646\u062F \u0644\u062D\u0627\u0638 \u0634\u0648\u0646\u062F):
 ${fullReviewCtx}` : "",
-      monetizationCtx ? `\u0648\u0636\u0639\u06CC\u062A \u062A\u062D\u0644\u06CC\u0644 \u062F\u0631\u0622\u0645\u062F\u0632\u0627\u06CC\u06CC:
-${monetizationCtx}` : "",
-      backendCtx ? `\u0648\u0636\u0639\u06CC\u062A \u0627\u062A\u0635\u0627\u0644\u0627\u062A \u0628\u06A9\u200C\u0627\u0646\u062F \u0648 API:
+      backendCtx ? `\u0632\u0645\u06CC\u0646\u0647 \u06A9\u0645\u06A9\u06CC \u2014 \u0648\u0636\u0639\u06CC\u062A \u0628\u06A9\u200C\u0627\u0646\u062F \u0648 API:
 ${backendCtx}` : "",
-      designCtx ? `\u0646\u0642\u062F\u0647\u0627\u06CC \u0628\u062E\u0634 \u0637\u0631\u0627\u062D\u06CC \u0648 \u0627\u0633\u062A\u0627\u06CC\u0644:
+      designCtx ? `\u0632\u0645\u06CC\u0646\u0647 \u06A9\u0645\u06A9\u06CC \u2014 \u0646\u0642\u062F\u0647\u0627\u06CC \u0637\u0631\u0627\u062D\u06CC \u0648 \u0627\u0633\u062A\u0627\u06CC\u0644:
 ${designCtx}` : "",
-      currentRoadmap && mode === "update" ? `\u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u0641\u0639\u0644\u06CC (\u0645\u0631\u0627\u062D\u0644 done: true \u062D\u0641\u0638 \u0634\u0648\u0646\u062F):
-${JSON.stringify(currentRoadmap).slice(0, 14e3)}` : "",
-      isFromScratch ? "\u0648\u0636\u0639\u06CC\u062A \u06A9\u062F: \u0647\u0646\u0648\u0632 \u0647\u06CC\u0686 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u06AF\u06CC\u062A\u200C\u0647\u0627\u0628\u06CC \u0648\u062C\u0648\u062F \u0646\u062F\u0627\u0631\u062F \u2014 \u067E\u0631\u0648\u0698\u0647 \u0627\u0632 \u0635\u0641\u0631 \u0633\u0627\u062E\u062A\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F." : `\u0622\u062E\u0631\u06CC\u0646 \u06A9\u062F \u0648 \u062A\u063A\u06CC\u06CC\u0631\u0627\u062A \u0645\u062D\u0644\u06CC \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u0631\u0648\u06CC \u062F\u06CC\u0633\u06A9:
-${repoCtx.text}`
+      monetizationCtx ? `\u0632\u0645\u06CC\u0646\u0647 \u06A9\u0645\u06A9\u06CC \u2014 \u062F\u0631\u0622\u0645\u062F\u0632\u0627\u06CC\u06CC (\u0641\u0642\u0637 \u062F\u0631 \u0635\u0648\u0631\u062A \u0627\u0631\u062A\u0628\u0627\u0637 \u0628\u0627 \u0647\u062F\u0641 \u06A9\u0627\u0631\u0628\u0631):
+${monetizationCtx}` : "",
+      currentRoadmap && mode === "update" ? `\u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u0642\u0628\u0644\u06CC (\u0641\u0642\u0637 \u0645\u0631\u0627\u062D\u0644 done: true \u062D\u0641\u0638 \u0634\u0648\u0646\u062F\u061B \u0628\u0642\u06CC\u0647 \u0631\u0627 \u0645\u0637\u0627\u0628\u0642 \u0647\u062F\u0641 \u0641\u0639\u0644\u06CC \u0628\u0627\u0632\u0646\u0648\u06CC\u0633\u06CC \u06A9\u0646):
+${JSON.stringify(currentRoadmap).slice(0, 12e3)}` : ""
     ].filter(Boolean).join("\n\n==================\n\n");
     const raw = await runAIText({
       config,
@@ -9244,46 +9739,62 @@ ${repoCtx.text}`
       if (!Array.isArray(val)) return [];
       return val.map((item) => String(item ?? "").trim()).filter(Boolean).slice(0, limit);
     };
+    const parsedStack = sanitizeStringArray(parsed.targetStack, 10);
+    const finalTargetStack = Array.from(/* @__PURE__ */ new Set([...detectedStack, ...parsedStack])).slice(0, 10);
+    const activeSkillsSet = new Set(activeSkillsList);
+    const phases = parsed.phases.map((phase, phaseIdx) => {
+      const phaseId = makeUniqueId(phase?.id, `phase-${phaseIdx + 1}`, usedPhaseIds);
+      const rawStages = Array.isArray(phase?.stages) ? phase.stages : [];
+      return {
+        id: phaseId,
+        title: typeof phase?.title === "string" && phase.title.trim() ? phase.title.trim() : `\u0641\u0627\u0632 ${phaseIdx + 1}`,
+        description: typeof phase?.description === "string" ? phase.description.trim() : "",
+        stages: rawStages.map((st, stageIdx) => {
+          const stageId = makeUniqueId(
+            st?.id,
+            `stage-${phaseIdx + 1}-${stageIdx + 1}`,
+            usedStageIds
+          );
+          const rawPriority = String(st?.priority || "medium").toLowerCase();
+          const priority = allowedPriorities.has(rawPriority) ? rawPriority : "medium";
+          const rawTitle = typeof st?.title === "string" ? st.title.trim() : "";
+          const validGoalIds = new Set(normalizedGoals.map((g) => g.id));
+          const relatedGoalIds = sanitizeStringArray(st?.relatedGoalIds, 10).filter(
+            (id) => validGoalIds.has(id)
+          );
+          const skillsUsed = sanitizeStringArray(st?.skillsUsed, 8).filter(
+            (s) => activeSkillsSet.size === 0 || activeSkillsSet.has(s)
+          );
+          const stackTags = sanitizeStringArray(st?.stackTags, 8);
+          return {
+            id: stageId,
+            title: rawTitle || `\u0645\u0631\u062D\u0644\u0647 ${stageIdx + 1}`,
+            description: typeof st?.description === "string" ? st.description.trim() : "",
+            priority,
+            aiTask: typeof st?.aiTask === "string" ? st.aiTask.trim() : void 0,
+            userTask: typeof st?.userTask === "string" ? st.userTask.trim() : void 0,
+            stackTags: stackTags.length > 0 ? stackTags : finalTargetStack.slice(0, 4),
+            skillsUsed,
+            acceptanceCriteria: sanitizeStringArray(st?.acceptanceCriteria, 10),
+            targetFiles: sanitizeStringArray(st?.targetFiles, 20),
+            prompt: typeof st?.prompt === "string" ? st.prompt.trim() : "",
+            commitMessage: typeof st?.commitMessage === "string" && st.commitMessage.trim() ? st.commitMessage.trim().slice(0, 160) : `feat: implement ${stageId}`,
+            done: Boolean(st?.done === true || previouslyDoneIds.has(stageId)),
+            relatedGoalIds,
+            ...normalizeStageLinks(st || {})
+          };
+        })
+      };
+    });
+    const goalRequirements = sanitizeGoalRequirements(parsed.goalRequirements, usedStageIds);
     const sanitizedRoadmap = {
       summary: typeof parsed.summary === "string" ? parsed.summary.trim() : "",
       visionNotes: typeof parsed.visionNotes === "string" ? parsed.visionNotes.trim() : "",
+      targetStack: finalTargetStack,
+      activeSkills: activeSkillsList,
+      goalRequirements,
       updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
-      phases: parsed.phases.map((phase, phaseIdx) => {
-        const phaseId = makeUniqueId(phase?.id, `phase-${phaseIdx + 1}`, usedPhaseIds);
-        const rawStages = Array.isArray(phase?.stages) ? phase.stages : [];
-        return {
-          id: phaseId,
-          title: typeof phase?.title === "string" && phase.title.trim() ? phase.title.trim() : `\u0641\u0627\u0632 ${phaseIdx + 1}`,
-          description: typeof phase?.description === "string" ? phase.description.trim() : "",
-          stages: rawStages.map((st, stageIdx) => {
-            const stageId = makeUniqueId(
-              st?.id,
-              `stage-${phaseIdx + 1}-${stageIdx + 1}`,
-              usedStageIds
-            );
-            const rawPriority = String(st?.priority || "medium").toLowerCase();
-            const priority = allowedPriorities.has(rawPriority) ? rawPriority : "medium";
-            const rawTitle = typeof st?.title === "string" ? st.title.trim() : "";
-            const validGoalIds = new Set(normalizedGoals.map((g) => g.id));
-            const relatedGoalIds = sanitizeStringArray(st?.relatedGoalIds, 10).filter(
-              (id) => validGoalIds.has(id)
-            );
-            return {
-              id: stageId,
-              title: rawTitle || `\u0645\u0631\u062D\u0644\u0647 ${stageIdx + 1}`,
-              description: typeof st?.description === "string" ? st.description.trim() : "",
-              priority,
-              acceptanceCriteria: sanitizeStringArray(st?.acceptanceCriteria, 10),
-              targetFiles: sanitizeStringArray(st?.targetFiles, 20),
-              prompt: typeof st?.prompt === "string" ? st.prompt.trim() : "",
-              commitMessage: typeof st?.commitMessage === "string" && st.commitMessage.trim() ? st.commitMessage.trim().slice(0, 160) : `feat: implement ${stageId}`,
-              done: Boolean(st?.done === true || previouslyDoneIds.has(stageId)),
-              relatedGoalIds,
-              ...normalizeStageLinks(st || {})
-            };
-          })
-        };
-      })
+      phases
     };
     return NextResponse.json({
       roadmap: sanitizedRoadmap,
@@ -9295,7 +9806,7 @@ ${repoCtx.text}`
 }
 
 // src/app-api/ai/goal-advisor/route.ts
-async function POST10(req) {
+async function POST12(req) {
   const body = await req.json().catch(() => ({}));
   try {
     const config = extractAIConfigFromRequest(headersToRecord(req.headers), body?.aiConfig);
@@ -9371,7 +9882,7 @@ ${ideasSummary}`,
 }
 
 // src/app-api/ai/ideas-chat/route.ts
-var VALID_CATEGORIES = /* @__PURE__ */ new Set([
+var VALID_CATEGORIES2 = /* @__PURE__ */ new Set([
   "ui",
   "feature",
   "backend",
@@ -9383,7 +9894,7 @@ var VALID_CATEGORIES = /* @__PURE__ */ new Set([
   "other"
 ]);
 var VALID_PRIORITIES2 = /* @__PURE__ */ new Set(["critical", "high", "medium", "low"]);
-async function POST11(req) {
+async function POST13(req) {
   const body = await req.json().catch(() => ({}));
   try {
     const config = extractAIConfigFromRequest(headersToRecord(req.headers), body?.aiConfig);
@@ -9477,7 +9988,7 @@ ${existingIdeas}`,
         description: String(item?.description || "").trim().slice(0, 1200),
         reason: String(item?.reason || "").trim().slice(0, 600),
         priority: VALID_PRIORITIES2.has(rawPri) ? rawPri : "medium",
-        category: VALID_CATEGORIES.has(rawCat) ? rawCat : "feature",
+        category: VALID_CATEGORIES2.has(rawCat) ? rawCat : "feature",
         targetSection: String(item?.targetSection || focusSection || "").trim().slice(0, 80) || void 0,
         targetFiles: Array.isArray(item?.targetFiles) ? item.targetFiles.map((f) => String(f ?? "").trim()).filter(Boolean).slice(0, 8) : [],
         commitMessage: String(item?.commitMessage || "feat: add new improvement").trim().slice(0, 120),
@@ -9497,7 +10008,7 @@ ${existingIdeas}`,
 }
 
 // src/app-api/ai/link-ideas-roadmap/route.ts
-async function POST12(req) {
+async function POST14(req) {
   const body = await req.json().catch(() => ({}));
   try {
     const config = extractAIConfigFromRequest(headersToRecord(req.headers), body?.aiConfig);
@@ -9593,7 +10104,7 @@ ${JSON.stringify(stages)}`
 }
 
 // src/app-api/ai/monetization-chat/route.ts
-async function POST13(req) {
+async function POST15(req) {
   const body = await req.json().catch(() => ({}));
   try {
     const config = extractAIConfigFromRequest(headersToRecord(req.headers), body?.aiConfig);
@@ -9696,7 +10207,7 @@ ${repoCtx.text}`;
 
 // src/app-api/ai/refine-idea/route.ts
 var VALID_PRIORITIES3 = /* @__PURE__ */ new Set(["critical", "high", "medium", "low"]);
-async function POST14(req) {
+async function POST16(req) {
   const body = await req.json().catch(() => ({}));
   try {
     const config = extractAIConfigFromRequest(headersToRecord(req.headers), body?.aiConfig);
@@ -9845,7 +10356,7 @@ ${contextHeader}` },
 }
 
 // src/app-api/ai/refine-issue/route.ts
-async function POST15(req) {
+async function POST17(req) {
   const body = await req.json().catch(() => ({}));
   try {
     const config = extractAIConfigFromRequest(headersToRecord(req.headers), body?.aiConfig);
@@ -9928,19 +10439,24 @@ ${contextHeader}` },
 }
 
 // src/app-api/ai/refine-stage/route.ts
-async function POST16(req) {
+async function POST18(req) {
   const body = await req.json().catch(() => ({}));
   try {
     const config = extractAIConfigFromRequest(headersToRecord(req.headers), body?.aiConfig);
     const repoId = typeof body?.repoId === "string" ? body.repoId : void 0;
+    const mainGoal = String(body?.mainGoal || "").slice(0, 8e3);
+    const goals = Array.isArray(body?.goals) ? body.goals.slice(0, 40) : [];
     const ideas = String(body?.ideas || "").slice(0, 6e3);
     const ideaItems = Array.isArray(body?.ideaItems) ? body.ideaItems.slice(0, 60) : [];
+    const editorSkills = Array.isArray(body?.editorSkills) ? body.editorSkills.slice(0, 60) : [];
+    const targetStackInput = Array.isArray(body?.targetStack) ? body.targetStack.map((x) => String(x || "").trim()).filter(Boolean) : [];
     const stage = body?.stage;
     const phaseTitle = String(body?.phaseTitle || "").slice(0, 200);
     const history = Array.isArray(body?.history) ? body.history.slice(-10) : [];
     if (!stage || history.length === 0) {
       return NextResponse.json({ error: "\u0627\u0637\u0644\u0627\u0639\u0627\u062A \u0645\u0631\u062D\u0644\u0647 \u06CC\u0627 \u067E\u06CC\u0627\u0645 \u06A9\u0627\u0631\u0628\u0631 \u0627\u0631\u0633\u0627\u0644 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A." }, { status: 400 });
     }
+    const skillsCtx = formatEditorSkillsContext(editorSkills);
     const latestMessage = history[history.length - 1]?.content || "";
     const repoCtx = await buildRepoContext(repoId, {
       queryText: `${stage.title || ""} ${stage.description || ""} ${latestMessage}`,
@@ -9958,6 +10474,21 @@ async function POST16(req) {
         { status: 404 }
       );
     }
+    const detectedStack = detectProjectStack({
+      userText: [
+        ...targetStackInput,
+        mainGoal,
+        stage.title || "",
+        stage.description || "",
+        stage.prompt || "",
+        ideas,
+        ...history.map((m) => String(m.content || ""))
+      ].join("\n"),
+      repoText: repoCtx.text,
+      referencedFiles: repoCtx.referencedFiles
+    });
+    const stackRuleBlock = formatStackRuleForPrompt(detectedStack);
+    const goalsContext = goals.length > 0 ? formatFullGoalsContext(goals) : "";
     const normalizedIdeas = ideaItems.map((item, idx) => ({
       id: String(item.id || ""),
       number: typeof item.number === "number" && Number.isInteger(item.number) && item.number > 0 ? item.number : idx + 1,
@@ -9965,40 +10496,58 @@ async function POST16(req) {
       description: String(item.description || "")
     }));
     const numberedIdeasBlock = normalizedIdeas.length ? normalizedIdeas.map((i) => `- \u0627\u06CC\u062F\u0647 #${i.number} [id: ${i.id}]: ${i.title}${i.description ? ` \u2014 ${i.description}` : ""}`).join("\n") : "\u062B\u0628\u062A \u0646\u0634\u062F\u0647";
-    const systemInstruction = `\u062A\u0648 \u06CC\u06A9 \u0645\u0639\u0645\u0627\u0631 \u0646\u0631\u0645\u200C\u0627\u0641\u0632\u0627\u0631 \u0647\u0633\u062A\u06CC \u0648 \u062F\u0631 \u062D\u0627\u0644 \u06AF\u0641\u062A\u06AF\u0648 \u0628\u0627 \u06A9\u0627\u0631\u0628\u0631 \u0631\u0648\u06CC \u06CC\u06A9 \u0645\u0631\u062D\u0644\u0647 \u062E\u0627\u0635 \u0627\u0632 \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u067E\u0631\u0648\u0698\u0647\u200C\u0627\u0634 \u0647\u0633\u062A\u06CC.
-\u06A9\u0627\u0631\u0628\u0631 \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u0628\u06AF\u0648\u06CC\u062F \u0627\u06CC\u0646 \u0645\u0631\u062D\u0644\u0647 \u0631\u0627 \u062A\u063A\u06CC\u06CC\u0631 \u0628\u062F\u0647\u060C \u0633\u0627\u062F\u0647\u200C\u062A\u0631 \u06A9\u0646\u060C \u0627\u0628\u0632\u0627\u0631 \u062F\u06CC\u06AF\u0631\u06CC \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u06A9\u0646\u060C \u06CC\u0627 \u0641\u0642\u0637 \u062F\u0631\u0628\u0627\u0631\u0647 \u0622\u0646 \u0633\u0624\u0627\u0644 \u0628\u067E\u0631\u0633\u062F.
+    const systemInstruction = `\u062A\u0648 \u06CC\u06A9 \u0645\u0639\u0645\u0627\u0631 \u0646\u0631\u0645\u200C\u0627\u0641\u0632\u0627\u0631 \u0627\u0631\u0634\u062F \u0648 \u0637\u0631\u0627\u062D \u0645\u062D\u0635\u0648\u0644 (Design Engineer) \u0647\u0633\u062A\u06CC \u0648 \u062F\u0631 \u062D\u0627\u0644 \u06AF\u0641\u062A\u06AF\u0648 \u0628\u0627 \u06A9\u0627\u0631\u0628\u0631 \u0631\u0648\u06CC \u06CC\u06A9 \u0645\u0631\u062D\u0644\u0647 \u062E\u0627\u0635 \u0627\u0632 \u0646\u0642\u0634\u0647 \u0631\u0627\u0647 \u067E\u0631\u0648\u0698\u0647\u200C\u0627\u0634 \u0647\u0633\u062A\u06CC.
+\u06A9\u0627\u0631\u0628\u0631 \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u0628\u06AF\u0648\u06CC\u062F \u0627\u06CC\u0646 \u0645\u0631\u062D\u0644\u0647 \u0631\u0627 \u062A\u063A\u06CC\u06CC\u0631 \u0628\u062F\u0647\u060C \u0633\u0627\u062F\u0647\u200C\u062A\u0631 \u06A9\u0646\u060C \u0627\u0628\u0632\u0627\u0631 \u062F\u06CC\u06AF\u0631\u06CC \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u06A9\u0646\u060C \u067E\u0631\u0627\u0645\u067E\u062A\u0634 \u0631\u0627 \u0644\u0648\u06A9\u0633\u200C\u062A\u0631/\u0631\u0633\u067E\u0627\u0646\u0633\u06CC\u0648\u062A\u0631 \u06A9\u0646\u060C \u06CC\u0627 \u0641\u0642\u0637 \u062F\u0631\u0628\u0627\u0631\u0647 \u0622\u0646 \u0633\u0624\u0627\u0644 \u0628\u067E\u0631\u0633\u062F (\u0645\u062B\u0644\u0627\u064B \xAB\u0627\u06CC\u0646 \u0628\u062E\u0634 \u0631\u0648 \u0686\u0637\u0648\u0631 \u0627\u0646\u062C\u0627\u0645 \u0628\u062F\u0645\u061F\xBB).
+
+${stackRuleBlock}
+
+${skillsCtx.activeSkillNames.length > 0 ? `\u0627\u0633\u06A9\u06CC\u0644\u200C\u0647\u0627 \u0648 \u0627\u0628\u0632\u0627\u0631\u0647\u0627\u06CC \u0641\u0639\u0627\u0644 \u067E\u0631\u0648\u0698\u0647: ${skillsCtx.activeSkillNames.join("\u060C ")}
+- \u0647\u0646\u06AF\u0627\u0645 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u067E\u0631\u0627\u0645\u067E\u062A \u0645\u0631\u062D\u0644\u0647\u200C\u0647\u0627\u06CC UI/\u0637\u0631\u0627\u062D\u06CC\u060C \u0627\u0632 \u062F\u0633\u062A\u0648\u0631\u0627\u0644\u0639\u0645\u0644\u200C\u0647\u0627\u06CC \u0647\u0645\u06CC\u0646 \u0627\u0633\u06A9\u06CC\u0644\u200C\u0647\u0627 \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u06A9\u0646 \u0648 \u0646\u0627\u0645\u0634\u0627\u0646 \u0631\u0627 \u062F\u0631 \`skillsUsed\` \u0642\u0631\u0627\u0631 \u0628\u062F\u0647.` : ""}
+
+\u0627\u0633\u062A\u0627\u0646\u062F\u0627\u0631\u062F \u067E\u0631\u0627\u0645\u067E\u062A\u200C\u0647\u0627:
+- Anti-AI-Slop (\u0637\u0631\u0627\u062D\u06CC \u0644\u0648\u06A9\u0633\u060C \u0627\u0646\u0633\u0627\u0646\u06CC\u060C \u0628\u062F\u0648\u0646 \u06AF\u0631\u0627\u062F\u06CC\u0646\u062A \u0628\u0646\u0641\u0634/\u0646\u0626\u0648\u0646\u06CC \u062C\u0646\u0631\u06CC\u06A9 \u0648 \u0628\u062F\u0648\u0646 \u0634\u0644\u0648\u063A\u06CC)\u060C \u062A\u0627\u06CC\u067E\u0648\u06AF\u0631\u0627\u0641\u06CC \u062F\u0642\u06CC\u0642 \u0648 \u0641\u0636\u0627\u06CC \u0633\u0641\u06CC\u062F.
+- \u0627\u0646\u06CC\u0645\u06CC\u0634\u0646\u200C\u0647\u0627\u06CC \u0646\u0631\u0645 \u0648 \u0628\u0627\u0648\u0642\u0627\u0631 (transform/opacity + prefers-reduced-motion) \u0647\u0631\u062C\u0627 \u0645\u0641\u06CC\u062F \u0627\u0633\u062A.
+- \u0631\u0633\u067E\u0627\u0646\u0633\u06CC\u0648 \u0648\u0627\u0642\u0639\u06CC \u0628\u062F\u0648\u0646 \u062D\u0630\u0641 \u06CC\u0627 \u062E\u0631\u0627\u0628\u200C\u0634\u062F\u0646 \u0647\u06CC\u0686 \u0642\u0627\u0628\u0644\u06CC\u062A \u0631\u0648\u06CC \u0645\u0648\u0628\u0627\u06CC\u0644/\u062A\u0628\u0644\u062A/\u062F\u0633\u06A9\u062A\u0627\u067E\u060C \u062E\u0644\u0648\u062A \u0648 \u0642\u0627\u0628\u0644\u200C\u0641\u0647\u0645 \u0628\u0631\u0627\u06CC \u06A9\u0627\u0631\u0628\u0631 \u062A\u0627\u0632\u0647\u200C\u0648\u0627\u0631\u062F.
+- \u0647\u0645\u06CC\u0634\u0647 \u062A\u0641\u06A9\u06CC\u06A9 \u06A9\u0646: \`aiTask\` (\u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC \u0686\u06CC\u06A9\u0627\u0631 \u0645\u06CC\u200C\u06A9\u0646\u0647) \u0648 \`userTask\` (\u062E\u0648\u062F \u06A9\u0627\u0631\u0628\u0631 \u0628\u0647 \u0632\u0628\u0627\u0646 \u062E\u06CC\u0644\u06CC \u0633\u0627\u062F\u0647 \u062F\u0642\u06CC\u0642\u0627\u064B \u0628\u0627\u06CC\u062F \u0686\u06CC\u06A9\u0627\u0631 \u06A9\u0646\u0647).
 
 \u062E\u0631\u0648\u062C\u06CC \u0628\u0627\u06CC\u062F \u0641\u0642\u0637 \u06CC\u06A9 JSON \u0645\u0639\u062A\u0628\u0631 \u0628\u0627\u0634\u062F \u0628\u0627 \u0627\u06CC\u0646 \u0633\u0627\u062E\u062A\u0627\u0631 \u062F\u0642\u06CC\u0642:
 {
-  "reply": "\u067E\u0627\u0633\u062E \u0635\u0645\u06CC\u0645\u06CC\u060C \u062F\u0642\u06CC\u0642 \u0648 \u0641\u0646\u06CC \u0628\u0647 \u0641\u0627\u0631\u0633\u06CC \u0628\u0631\u0627\u06CC \u06A9\u0627\u0631\u0628\u0631",
+  "reply": "\u067E\u0627\u0633\u062E \u0635\u0645\u06CC\u0645\u06CC\u060C \u0633\u0627\u062F\u0647\u060C \u062F\u0642\u06CC\u0642 \u0648 \u06A9\u0627\u0631\u0628\u0631\u062F\u06CC \u0628\u0647 \u0641\u0627\u0631\u0633\u06CC \u0628\u0631\u0627\u06CC \u06A9\u0627\u0631\u0628\u0631",
   "shouldUpdate": true,
   "updatedStage": {
     "title": "\u0639\u0646\u0648\u0627\u0646 \u0628\u0647\u200C\u0631\u0648\u0632\u0634\u062F\u0647 \u0645\u0631\u062D\u0644\u0647",
     "description": "\u062A\u0648\u0636\u06CC\u062D \u06A9\u0627\u0645\u0644 \u0628\u0647\u200C\u0631\u0648\u0632\u0634\u062F\u0647 \u0645\u0631\u062D\u0644\u0647",
     "priority": "critical | high | medium | low",
+    "aiTask": "\u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC \u062F\u0631 \u0627\u06CC\u0646 \u0645\u0631\u062D\u0644\u0647 \u062F\u0642\u06CC\u0642\u0627\u064B \u0686\u0647 \u06A9\u0627\u0631\u06CC \u0627\u0646\u062C\u0627\u0645 \u0645\u06CC\u200C\u062F\u0647\u062F",
+    "userTask": "\u06A9\u0627\u0631\u0628\u0631 \u062F\u0642\u06CC\u0642\u0627\u064B \u0686\u0647 \u06A9\u0627\u0631 \u062F\u0633\u062A\u06CC \u06CC\u0627 \u0628\u0631\u0631\u0633\u06CC \u0633\u0627\u062F\u0647\u200C\u0627\u06CC \u0628\u0627\u06CC\u062F \u0627\u0646\u062C\u0627\u0645 \u062F\u0647\u062F",
+    "stackTags": ["React", "Tailwind CSS"],
+    "skillsUsed": ["\u0646\u0627\u0645 \u0627\u0633\u06A9\u06CC\u0644 \u0641\u0639\u0627\u0644 \u062F\u0631 \u0635\u0648\u0631\u062A \u0627\u0633\u062A\u0641\u0627\u062F\u0647"],
     "relatedIdeaNumbers": [1],
     "relatedIdeaIds": ["idea_id_1"],
     "acceptanceCriteria": ["\u0645\u0639\u06CC\u0627\u0631 \u0628\u0631\u0631\u0633\u06CC \u0627\u0648\u0644", "\u0645\u0639\u06CC\u0627\u0631 \u0628\u0631\u0631\u0633\u06CC \u062F\u0648\u0645"],
-    "targetFiles": ["\u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC \u0641\u0627\u06CC\u0644\u200C\u0647\u0627"],
-    "prompt": "\u067E\u0631\u0627\u0645\u067E\u062A \u062D\u0631\u0641\u0647\u200C\u0627\u06CC \u0648 \u06A9\u0627\u0645\u0644 \u0628\u0647\u200C\u0631\u0648\u0632\u0634\u062F\u0647 \u0622\u0645\u0627\u062F\u0647 \u06A9\u067E\u06CC",
+    "targetFiles": ["\u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC \u0641\u0627\u06CC\u0644\u200C\u0647\u0627 \u0645\u0637\u0627\u0628\u0642 \u0627\u0633\u062A\u06A9"],
+    "prompt": "\u067E\u0631\u0627\u0645\u067E\u062A \u062D\u0631\u0641\u0647\u200C\u0627\u06CC\u060C \u06A9\u0627\u0645\u0644 \u0648 \u0645\u0646\u0637\u0628\u0642 \u0628\u0631 \u0627\u0633\u062A\u06A9 \u0648\u0627\u0642\u0639\u06CC \u067E\u0631\u0648\u0698\u0647 \u0622\u0645\u0627\u062F\u0647 \u06A9\u067E\u06CC",
     "commitMessage": "\u067E\u06CC\u0627\u0645 \u06A9\u0627\u0645\u06CC\u062A \u06A9\u0648\u062A\u0627\u0647 \u0648 \u0627\u0633\u062A\u0627\u0646\u062F\u0627\u0631\u062F \u0628\u0647\u200C\u0631\u0648\u0632\u0634\u062F\u0647"
   }
 }
 \u0627\u06AF\u0631 \u0627\u06CC\u0646 \u0645\u0631\u062D\u0644\u0647 \u0628\u0647 \u0627\u06CC\u062F\u0647\u200C\u0647\u0627\u06CC \u0634\u0645\u0627\u0631\u0647\u200C\u06AF\u0630\u0627\u0631\u06CC\u200C\u0634\u062F\u0647 \u067E\u0631\u0648\u0698\u0647 \u0645\u0631\u0628\u0648\u0637 \u0627\u0633\u062A\u060C \`relatedIdeaNumbers\` \u0648 \`relatedIdeaIds\` \u0631\u0627 \u062D\u0641\u0638 \u06A9\u0646 \u06CC\u0627 \u0627\u06AF\u0631 \u06A9\u0627\u0631\u0628\u0631 \u062E\u0648\u0627\u0633\u062A \u0645\u0631\u062A\u0628\u0637/\u0646\u0627\u0645\u0631\u062A\u0628\u0637 \u06A9\u0646.
 \u0627\u06AF\u0631 \u06A9\u0627\u0631\u0628\u0631 \u0641\u0642\u0637 \u0633\u0624\u0627\u0644 \u067E\u0631\u0633\u06CC\u062F \u0648 \u062A\u063A\u06CC\u06CC\u0631\u06CC \u0646\u062E\u0648\u0627\u0633\u062A\u060C \`shouldUpdate: false\` \u0648 \`updatedStage: null\` \u0628\u0631\u06AF\u0631\u062F\u0627\u0646.`;
-    const contextHeader = `\u0641\u0627\u0632: ${phaseTitle}
-
-\u0645\u0631\u062D\u0644\u0647 \u0641\u0639\u0644\u06CC:
-${JSON.stringify(stage, null, 2)}
-
-\u0627\u06CC\u062F\u0647\u200C\u0647\u0627\u06CC \u0634\u0645\u0627\u0631\u0647\u200C\u06AF\u0630\u0627\u0631\u06CC\u200C\u0634\u062F\u0647 \u067E\u0631\u0648\u0698\u0647:
-${numberedIdeasBlock}
-
-\u0627\u06CC\u062F\u0647\u200C\u0647\u0627\u06CC \u0645\u062A\u0646\u06CC \u067E\u0631\u0648\u0698\u0647:
-${ideas}
-
-\u0632\u0645\u06CC\u0646\u0647 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC:
-${repoCtx.text}`;
+    const contextHeader = [
+      mainGoal.trim() ? `\u0647\u062F\u0641 \u0627\u0635\u0644\u06CC \u067E\u0631\u0648\u0698\u0647 (\u0627\u0648\u0644\u0648\u06CC\u062A \u0627\u0648\u0644 \u2014 \u062D\u062A\u0645\u0627\u064B \u0631\u0639\u0627\u06CC\u062A \u0634\u0648\u062F):
+${mainGoal.trim()}` : "",
+      goalsContext ? `\u0627\u0647\u062F\u0627\u0641 \u06A9\u0644\u06CC\u062F\u06CC \u067E\u0631\u0648\u0698\u0647:
+${goalsContext}` : "",
+      `\u0641\u0627\u0632: ${phaseTitle}`,
+      `\u0645\u0631\u062D\u0644\u0647 \u0641\u0639\u0644\u06CC:
+${JSON.stringify(stage, null, 2)}`,
+      skillsCtx.text ? skillsCtx.text : "",
+      `\u0627\u06CC\u062F\u0647\u200C\u0647\u0627\u06CC \u0634\u0645\u0627\u0631\u0647\u200C\u06AF\u0630\u0627\u0631\u06CC\u200C\u0634\u062F\u0647 \u067E\u0631\u0648\u0698\u0647:
+${numberedIdeasBlock}`,
+      `\u0627\u06CC\u062F\u0647\u200C\u0647\u0627\u06CC \u0645\u062A\u0646\u06CC \u067E\u0631\u0648\u0698\u0647:
+${ideas}`,
+      `\u0632\u0645\u06CC\u0646\u0647 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC:
+${repoCtx.text}`
+    ].filter(Boolean).join("\n\n");
     const messages = [
       { role: "user", content: `\u0632\u0645\u06CC\u0646\u0647 \u06A9\u0627\u0631:
 ${contextHeader}` },
@@ -10016,6 +10565,15 @@ ${contextHeader}` },
     });
     const parsed = parseJsonFromAI(raw);
     let updatedStage = parsed.updatedStage || null;
+    if (updatedStage) {
+      updatedStage = {
+        ...updatedStage,
+        aiTask: typeof updatedStage.aiTask === "string" ? updatedStage.aiTask.trim() : void 0,
+        userTask: typeof updatedStage.userTask === "string" ? updatedStage.userTask.trim() : void 0,
+        stackTags: Array.isArray(updatedStage.stackTags) ? updatedStage.stackTags.map((x) => String(x || "").trim()).filter(Boolean).slice(0, 8) : detectedStack.slice(0, 6),
+        skillsUsed: Array.isArray(updatedStage.skillsUsed) ? updatedStage.skillsUsed.map((x) => String(x || "").trim()).filter(Boolean).slice(0, 8) : void 0
+      };
+    }
     if (updatedStage && normalizedIdeas.length > 0) {
       const ideaById = new Map(normalizedIdeas.filter((i) => i.id).map((i) => [i.id, i]));
       const ideaByNum = new Map(normalizedIdeas.map((i) => [i.number, i]));
@@ -10055,7 +10613,7 @@ ${contextHeader}` },
 }
 
 // src/app-api/ai/review-chat/route.ts
-var VALID_SEVERITIES = /* @__PURE__ */ new Set(["critical", "high", "medium", "low"]);
+var VALID_SEVERITIES2 = /* @__PURE__ */ new Set(["critical", "high", "medium", "low"]);
 function sanitizeSuggestedIssue(raw) {
   if (!raw || typeof raw !== "object") return null;
   const obj = raw;
@@ -10064,7 +10622,7 @@ function sanitizeSuggestedIssue(raw) {
   const solution = String(obj.solution || "").trim();
   if (!title || !whyProblem && !solution) return null;
   const severityRaw = String(obj.severity || "medium").toLowerCase();
-  const severity = VALID_SEVERITIES.has(severityRaw) ? severityRaw : "medium";
+  const severity = VALID_SEVERITIES2.has(severityRaw) ? severityRaw : "medium";
   const targetFiles = Array.isArray(obj.targetFiles) ? obj.targetFiles.map((f) => String(f || "").trim()).filter(Boolean).slice(0, 12) : [];
   return {
     title: title.slice(0, 200),
@@ -10077,7 +10635,7 @@ function sanitizeSuggestedIssue(raw) {
     commitMessage: String(obj.commitMessage || "fix: address code review finding").slice(0, 120)
   };
 }
-async function POST17(req) {
+async function POST19(req) {
   const body = await req.json().catch(() => ({}));
   try {
     const config = extractAIConfigFromRequest(headersToRecord(req.headers), body?.aiConfig);
@@ -10319,7 +10877,7 @@ function computeLineDiff(original, updated) {
 }
 
 // src/app-api/ai/review-component/route.ts
-var VALID_SEVERITIES2 = /* @__PURE__ */ new Set(["critical", "high", "medium", "low"]);
+var VALID_SEVERITIES3 = /* @__PURE__ */ new Set(["critical", "high", "medium", "low"]);
 var THEME_CONTEXT_CANDIDATES = [
   "package.json",
   "src/app/globals.css",
@@ -10331,7 +10889,7 @@ var THEME_CONTEXT_CANDIDATES = [
   "tailwind.config.js",
   "tailwind.config.mjs"
 ];
-async function POST18(req) {
+async function POST20(req) {
   const body = await req.json().catch(() => ({}));
   try {
     const config = extractAIConfigFromRequest(headersToRecord(req.headers), body?.aiConfig);
@@ -10449,7 +11007,7 @@ ${targetFile.content}
         area: String(iss?.area || "\u0637\u0631\u0627\u062D\u06CC").slice(0, 50),
         problem: String(iss?.problem || "").slice(0, 600),
         suggestion: String(iss?.suggestion || "").slice(0, 600),
-        severity: VALID_SEVERITIES2.has(sev) ? sev : "medium"
+        severity: VALID_SEVERITIES3.has(sev) ? sev : "medium"
       };
     }) : [];
     const updatedCode = mode === "restyle" && typeof parsed?.updatedCode === "string" && parsed.updatedCode.trim() ? parsed.updatedCode : void 0;
@@ -10483,7 +11041,7 @@ ${targetFile.content}
 }
 
 // src/app-api/ai/review-project/route.ts
-async function POST19(req) {
+async function POST21(req) {
   const body = await req.json().catch(() => ({}));
   try {
     const config = extractAIConfigFromRequest(headersToRecord(req.headers), body?.aiConfig);
@@ -10688,7 +11246,7 @@ ${repoCtx.text}` : ""
 }
 
 // src/app-api/ai/sync-after-pull/route.ts
-async function POST20(req) {
+async function POST22(req) {
   const body = await req.json().catch(() => ({}));
   try {
     const config = extractAIConfigFromRequest(headersToRecord(req.headers), body?.aiConfig);
@@ -10839,7 +11397,7 @@ ${repoCtx.text}`
 }
 
 // src/app-api/ai/test/route.ts
-async function POST21(req) {
+async function POST23(req) {
   const body = await req.json().catch(() => ({}));
   try {
     const config = extractAIConfigFromRequest(headersToRecord(req.headers), body?.aiConfig);
@@ -10887,7 +11445,7 @@ function summarizeMarkdownForSkill(markdown, maxChars = MAX_SNIPPET_CHARS) {
   return `${cleaned.slice(0, maxChars).trimEnd()}
 ...`;
 }
-async function POST22(req) {
+async function POST24(req) {
   const body = await req.json().catch(() => ({}));
   try {
     const rawUrl = String(body?.repoUrl || "").trim();
@@ -11096,26 +11654,28 @@ function adaptRoute(handler) {
 function registerAiRoutes(app) {
   app.post("/api/ai/analyze-backend", adaptRoute((req) => POST(req)));
   app.post("/api/ai/analyze-monetization", adaptRoute((req) => POST2(req)));
-  app.post("/api/ai/brainstorm-idea", adaptRoute((req) => POST3(req)));
-  app.post("/api/ai/browser-test", adaptRoute((req) => POST4(req)));
-  app.post("/api/ai/chat", adaptRoute((req) => POST5(req)));
-  app.post("/api/ai/code-editor", adaptRoute((req) => POST6(req)));
-  app.post("/api/ai/final-audit", adaptRoute((req) => POST7(req)));
-  app.post("/api/ai/generate-image", adaptRoute((req) => POST8(req)));
-  app.post("/api/ai/generate-roadmap", adaptRoute((req) => POST9(req)));
-  app.post("/api/ai/goal-advisor", adaptRoute((req) => POST10(req)));
-  app.post("/api/ai/ideas-chat", adaptRoute((req) => POST11(req)));
-  app.post("/api/ai/link-ideas-roadmap", adaptRoute((req) => POST12(req)));
-  app.post("/api/ai/monetization-chat", adaptRoute((req) => POST13(req)));
-  app.post("/api/ai/refine-idea", adaptRoute((req) => POST14(req)));
-  app.post("/api/ai/refine-issue", adaptRoute((req) => POST15(req)));
-  app.post("/api/ai/refine-stage", adaptRoute((req) => POST16(req)));
-  app.post("/api/ai/review-chat", adaptRoute((req) => POST17(req)));
-  app.post("/api/ai/review-component", adaptRoute((req) => POST18(req)));
-  app.post("/api/ai/review-project", adaptRoute((req) => POST19(req)));
-  app.post("/api/ai/sync-after-pull", adaptRoute((req) => POST20(req)));
-  app.post("/api/ai/test", adaptRoute((req) => POST21(req)));
-  app.post("/api/skills/fetch-repo", adaptRoute((req) => POST22(req)));
+  app.post("/api/ai/backend-chat", adaptRoute((req) => POST3(req)));
+  app.post("/api/ai/brainstorm-idea", adaptRoute((req) => POST4(req)));
+  app.post("/api/ai/browser-test", adaptRoute((req) => POST5(req)));
+  app.post("/api/ai/chat", adaptRoute((req) => POST6(req)));
+  app.post("/api/ai/code-editor", adaptRoute((req) => POST7(req)));
+  app.post("/api/ai/design-audit", adaptRoute((req) => POST8(req)));
+  app.post("/api/ai/final-audit", adaptRoute((req) => POST9(req)));
+  app.post("/api/ai/generate-image", adaptRoute((req) => POST10(req)));
+  app.post("/api/ai/generate-roadmap", adaptRoute((req) => POST11(req)));
+  app.post("/api/ai/goal-advisor", adaptRoute((req) => POST12(req)));
+  app.post("/api/ai/ideas-chat", adaptRoute((req) => POST13(req)));
+  app.post("/api/ai/link-ideas-roadmap", adaptRoute((req) => POST14(req)));
+  app.post("/api/ai/monetization-chat", adaptRoute((req) => POST15(req)));
+  app.post("/api/ai/refine-idea", adaptRoute((req) => POST16(req)));
+  app.post("/api/ai/refine-issue", adaptRoute((req) => POST17(req)));
+  app.post("/api/ai/refine-stage", adaptRoute((req) => POST18(req)));
+  app.post("/api/ai/review-chat", adaptRoute((req) => POST19(req)));
+  app.post("/api/ai/review-component", adaptRoute((req) => POST20(req)));
+  app.post("/api/ai/review-project", adaptRoute((req) => POST21(req)));
+  app.post("/api/ai/sync-after-pull", adaptRoute((req) => POST22(req)));
+  app.post("/api/ai/test", adaptRoute((req) => POST23(req)));
+  app.post("/api/skills/fetch-repo", adaptRoute((req) => POST24(req)));
 }
 
 // src/lib/server/authStore.ts
@@ -11365,7 +11925,7 @@ function saveUserProjects(userId, projects) {
 }
 
 // src/app-api/auth/login/route.ts
-async function POST23(req) {
+async function POST25(req) {
   try {
     const body = await req.json().catch(() => ({}));
     const ip = (req.headers.get("x-forwarded-for") || "local").split(",")[0].trim();
@@ -11387,7 +11947,7 @@ async function POST23(req) {
 }
 
 // src/app-api/auth/logout/route.ts
-async function POST24(req) {
+async function POST26(req) {
   const token = extractBearerToken(req.headers.get("authorization"));
   revokeSessionToken(token);
   return NextResponse.json({ ok: true });
@@ -11407,7 +11967,7 @@ async function GET(req) {
 }
 
 // src/app-api/auth/register/route.ts
-async function POST25(req) {
+async function POST27(req) {
   try {
     const body = await req.json().catch(() => ({}));
     const ip = (req.headers.get("x-forwarded-for") || "local").split(",")[0].trim();
@@ -11462,9 +12022,9 @@ async function PUT(req) {
 
 // src/lib/server/routes/authRoutes.ts
 function registerAuthRoutes(app) {
-  app.post("/api/auth/register", adaptRoute((req) => POST25(req)));
-  app.post("/api/auth/login", adaptRoute((req) => POST23(req)));
-  app.post("/api/auth/logout", adaptRoute((req) => POST24(req)));
+  app.post("/api/auth/register", adaptRoute((req) => POST27(req)));
+  app.post("/api/auth/login", adaptRoute((req) => POST25(req)));
+  app.post("/api/auth/logout", adaptRoute((req) => POST26(req)));
   app.get("/api/auth/me", adaptRoute((req) => GET(req)));
   app.get("/api/user/projects", adaptRoute((req) => GET2(req)));
   app.put("/api/user/projects", adaptRoute((req) => PUT(req)));
@@ -11710,7 +12270,9 @@ async function detectRepoPreviewConfig(repoId) {
   );
   const canRunBuild = Boolean(hasPackageJson && scripts.build);
   let recommendedMode = "none";
-  if (staticRoot && !staticHtmlRequiresBuild && (framework === "static-html" || staticRoot !== "." && staticRoot !== "public")) {
+  if (canRunDevServer && (framework === "vite" || framework === "nextjs" || framework === "react-cra")) {
+    recommendedMode = "dev_server";
+  } else if (staticRoot && !staticHtmlRequiresBuild && (framework === "static-html" || staticRoot !== "." && staticRoot !== "public")) {
     recommendedMode = "static";
   } else if (canRunDevServer) {
     recommendedMode = "dev_server";
@@ -11769,25 +12331,148 @@ function runCommandWithLogs(state, cwd, command, args, timeoutMs, env) {
     });
   });
 }
-function waitForHttpReady(port, timeoutMs = 4e4) {
+var VALID_NPM_PKG_RE = /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/i;
+var VALID_SEMVER_RE = /^\d+\.\d+\.\d+(?:[-+][0-9a-z.-]+)?$/i;
+function isValidNpmPackageName(pkgName) {
+  return pkgName.length > 0 && pkgName.length <= 214 && VALID_NPM_PKG_RE.test(pkgName);
+}
+function extractMissingPackageVersions(logLines) {
+  const found = /* @__PURE__ */ new Set();
+  const text = logLines.join("\n");
+  const re = /No matching version found for\s+((?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*)@/gi;
+  let match;
+  while ((match = re.exec(text)) !== null) {
+    const pkg = match[1].trim();
+    if (isValidNpmPackageName(pkg)) found.add(pkg);
+  }
+  return [...found];
+}
+function isPeerDepConflict(logLines) {
+  const text = logLines.join("\n");
+  return /ERESOLVE|unable to resolve dependency tree|peer dep/i.test(text);
+}
+async function hasRequiredFrameworkBin(repoDir, framework) {
+  if (framework === "nextjs") return exists(path8.join(repoDir, "node_modules", ".bin", "next"));
+  if (framework === "vite") return exists(path8.join(repoDir, "node_modules", ".bin", "vite"));
+  if (framework === "react-cra") {
+    return exists(path8.join(repoDir, "node_modules", ".bin", "react-scripts"));
+  }
+  return isDirectory(path8.join(repoDir, "node_modules"));
+}
+function lookupLatestNpmVersion(pkgName, cwd, env) {
+  if (!isValidNpmPackageName(pkgName)) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const child = spawn("npm", ["view", pkgName, "version"], {
+      cwd,
+      env,
+      shell: false,
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    let out = "";
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      child.kill("SIGTERM");
+      resolve(null);
+    }, 12e3);
+    child.stdout?.on("data", (d) => {
+      out += d.toString("utf-8");
+    });
+    child.on("error", () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(null);
+    });
+    child.on("close", (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (code !== 0) {
+        resolve(null);
+        return;
+      }
+      const ver = out.trim().split("\n").pop()?.trim() || "";
+      resolve(VALID_SEMVER_RE.test(ver) ? ver : null);
+    });
+  });
+}
+async function repairInvalidPackageVersions(repoDir, badPackages, state, env) {
+  const pkgPath = path8.join(repoDir, "package.json");
+  let parsed;
+  try {
+    parsed = JSON.parse(await fs8.readFile(pkgPath, "utf-8"));
+  } catch {
+    return [];
+  }
+  const sections = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"];
+  const fixed = [];
+  for (const pkgName of badPackages) {
+    const latest = await lookupLatestNpmVersion(pkgName, repoDir, env);
+    if (!latest) continue;
+    const nextSpec = `^${latest}`;
+    let touched = false;
+    for (const sec of sections) {
+      const bucket = parsed[sec];
+      if (!bucket || typeof bucket !== "object" || Array.isArray(bucket)) continue;
+      const map = bucket;
+      if (typeof map[pkgName] === "string" && map[pkgName] !== nextSpec) {
+        const oldSpec = map[pkgName];
+        map[pkgName] = nextSpec;
+        touched = true;
+        appendLog(state, `[masirSaz] \u0627\u0635\u0644\u0627\u062D \u062E\u0648\u062F\u06A9\u0627\u0631 \u0646\u0633\u062E\u0647 \u0646\u0627\u0645\u0639\u062A\u0628\u0631 ${pkgName}: ${oldSpec} \u2190 ${nextSpec}`);
+      }
+    }
+    if (touched) fixed.push(`${pkgName}@${nextSpec}`);
+  }
+  if (fixed.length > 0) {
+    await fs8.writeFile(pkgPath, `${JSON.stringify(parsed, null, 2)}
+`, "utf-8");
+  }
+  return fixed;
+}
+function resolveLiveHealthCheckPort(state) {
+  if (!state) return null;
+  if (state.status !== "running" || state.mode !== "dev_server") return null;
+  return state.port && state.port > 0 ? state.port : null;
+}
+function waitForHttpReady(port, timeoutMs = 4e4, shouldAbort) {
   const start = Date.now();
   return new Promise((resolve) => {
     const attempt = () => {
-      if (Date.now() - start > timeoutMs) {
+      if (shouldAbort?.()) {
         resolve(false);
         return;
       }
+      const remaining = timeoutMs - (Date.now() - start);
+      if (remaining <= 0) {
+        resolve(false);
+        return;
+      }
+      let settled = false;
+      const retry = () => {
+        if (settled) return;
+        settled = true;
+        if (shouldAbort?.()) {
+          resolve(false);
+          return;
+        }
+        setTimeout(attempt, 600);
+      };
       const req = http.get(
-        { host: "127.0.0.1", port, path: "/", timeout: 2e3 },
+        { host: "127.0.0.1", port, path: "/", timeout: Math.min(1e4, remaining) },
         (res) => {
           res.resume();
+          if (settled) return;
+          settled = true;
           resolve((res.statusCode ?? 500) < 500);
         }
       );
-      req.on("error", () => setTimeout(attempt, 600));
+      req.on("error", retry);
       req.on("timeout", () => {
         req.destroy();
-        setTimeout(attempt, 600);
+        retry();
       });
     };
     attempt();
@@ -11914,6 +12599,18 @@ async function runRepoHealthChecks(repoId, livePort) {
       console.warn(`[repoPreview] tsconfig check skipped for ${repoId}:`, err instanceof Error ? err.message : err);
     }
   }
+  if (detection.hasPackageJson && detection.framework === "nextjs") {
+    const hasTailwindConfig = await exists(path8.join(repoDir, "tailwind.config.js")) || await exists(path8.join(repoDir, "tailwind.config.ts")) || await exists(path8.join(repoDir, "tailwind.config.mjs")) || await exists(path8.join(repoDir, "tailwind.config.cjs"));
+    const hasPostcssConfig = await exists(path8.join(repoDir, "postcss.config.js")) || await exists(path8.join(repoDir, "postcss.config.mjs")) || await exists(path8.join(repoDir, "postcss.config.cjs"));
+    if (hasTailwindConfig && !hasPostcssConfig) {
+      checks.push({
+        id: "postcss-config",
+        label: "\u067E\u06CC\u06A9\u0631\u0628\u0646\u062F\u06CC PostCSS \u0628\u0631\u0627\u06CC Tailwind",
+        status: "fail",
+        detail: "\u0641\u0627\u06CC\u0644 tailwind.config \u0648\u062C\u0648\u062F \u062F\u0627\u0631\u062F \u0627\u0645\u0627 postcss.config.js \u0646\u06CC\u0633\u062A\u061B \u062F\u0631 Next.js \u0628\u062F\u0648\u0646 \u0622\u0646 \u0627\u0633\u062A\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC Tailwind \u06A9\u0627\u0645\u067E\u0627\u06CC\u0644 \u0646\u0645\u06CC\u200C\u0634\u0648\u0646\u062F."
+      });
+    }
+  }
   if (livePort) {
     try {
       const res = await fetchLocalUrl(livePort, "/");
@@ -11956,7 +12653,8 @@ async function getPreviewSnapshot(repoId) {
   } else if (detection.recommendedMode === "static" && detection.staticRoot && (!current || current.status === "idle")) {
     previewUrl = `/api/repos/${encodeURIComponent(repoId)}/preview-static/`;
   }
-  const checks = current?.checks?.length ? current.checks : await runRepoHealthChecks(repoId, current?.port);
+  const livePort = resolveLiveHealthCheckPort(current);
+  const checks = current?.checks?.length ? current.checks : await runRepoHealthChecks(repoId, livePort);
   return {
     repoId,
     status: current?.status || (detection.recommendedMode === "static" ? "running" : "idle"),
@@ -12031,21 +12729,56 @@ async function startRepoPreview(repoId, requestedMode) {
   void (async () => {
     const safeEnv = buildSafeChildEnv(port);
     try {
-      if (!detection.hasNodeModules) {
+      const needsInstall = !detection.hasNodeModules || !await hasRequiredFrameworkBin(repoDir, detection.framework);
+      if (needsInstall) {
         state.status = "installing";
         appendLog(state, "[masirSaz] \u0646\u0635\u0628 \u0648\u0627\u0628\u0633\u062A\u06AF\u06CC\u200C\u0647\u0627 (\u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u06A9\u0645\u06CC \u0632\u0645\u0627\u0646 \u0628\u0628\u0631\u062F)...");
-        const installRes = await runCommandWithLogs(
-          state,
-          repoDir,
-          "npm",
-          ["install", "--no-audit", "--no-fund", "--prefer-offline"],
-          12e4,
-          safeEnv
-        );
-        if (activePreview !== state) return;
-        if (!installRes.ok) {
+        let useLegacyPeerDeps = false;
+        let installedOk = false;
+        const maxAttempts = 4;
+        for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+          if (activePreview !== state) return;
+          const logStart = state.logs.length;
+          const installArgs = ["install", "--no-audit", "--no-fund", "--prefer-offline"];
+          if (useLegacyPeerDeps) installArgs.push("--legacy-peer-deps");
+          const installRes = await runCommandWithLogs(
+            state,
+            repoDir,
+            "npm",
+            installArgs,
+            18e4,
+            safeEnv
+          );
+          if (activePreview !== state) return;
+          if (installRes.ok) {
+            installedOk = true;
+            break;
+          }
+          const attemptLogs = state.logs.slice(logStart);
+          const badPackages = extractMissingPackageVersions(attemptLogs);
+          if (badPackages.length > 0 && attempt < maxAttempts) {
+            appendLog(
+              state,
+              `[masirSaz] \u0646\u0633\u062E\u0647 \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0628\u0631\u0627\u06CC ${badPackages.join(", ")} \u067E\u06CC\u062F\u0627 \u0634\u062F\u061B \u062F\u0631 \u062D\u0627\u0644 \u0627\u0635\u0644\u0627\u062D \u062E\u0648\u062F\u06A9\u0627\u0631 package.json...`
+            );
+            const fixed = await repairInvalidPackageVersions(repoDir, badPackages, state, safeEnv);
+            if (fixed.length > 0) {
+              continue;
+            }
+          }
+          if (!useLegacyPeerDeps && isPeerDepConflict(attemptLogs) && attempt < maxAttempts) {
+            useLegacyPeerDeps = true;
+            appendLog(
+              state,
+              "[masirSaz] \u062A\u062F\u0627\u062E\u0644 \u0646\u0633\u062E\u0647 \u0648\u0627\u0628\u0633\u062A\u06AF\u06CC\u200C\u0647\u0627 (peer deps) \u0634\u0646\u0627\u0633\u0627\u06CC\u06CC \u0634\u062F\u061B \u062A\u0644\u0627\u0634 \u0645\u062C\u062F\u062F \u0628\u0627 --legacy-peer-deps..."
+            );
+            continue;
+          }
+          break;
+        }
+        if (!installedOk) {
           state.status = "error";
-          state.error = "\u0646\u0635\u0628 \u0648\u0627\u0628\u0633\u062A\u06AF\u06CC\u200C\u0647\u0627\u06CC \u067E\u0631\u0648\u0698\u0647 (npm install) \u0628\u0627 \u062E\u0637\u0627 \u0645\u062A\u0648\u0642\u0641 \u0634\u062F. \u0644\u0627\u06AF\u200C\u0647\u0627 \u0631\u0627 \u0628\u0628\u06CC\u0646\u06CC\u062F.";
+          state.error = "\u0646\u0635\u0628 \u0648\u0627\u0628\u0633\u062A\u06AF\u06CC\u200C\u0647\u0627\u06CC \u067E\u0631\u0648\u0698\u0647 (npm install) \u0628\u0627 \u062E\u0637\u0627 \u0645\u062A\u0648\u0642\u0641 \u0634\u062F. \u0644\u0627\u06AF\u200C\u0647\u0627 \u0631\u0627 \u0628\u0628\u06CC\u0646\u06CC\u062F \u06CC\u0627 \u0628\u0627 \u062F\u06A9\u0645\u0647 \u0627\u0635\u0644\u0627\u062D AI \u0628\u0631\u0637\u0631\u0641 \u06A9\u0646\u06CC\u062F.";
           state.checks = await runRepoHealthChecks(repoId, null);
           return;
         }
@@ -12055,7 +12788,13 @@ async function startRepoPreview(repoId, requestedMode) {
       let cmd = "npm";
       let args;
       if (detection.framework === "vite" && !detection.scripts.dev?.includes("server.ts")) {
-        args = ["run", "dev", "--", "--host", "127.0.0.1", "--port", String(port), "--strictPort"];
+        const viteBin = path8.join(repoDir, "node_modules", ".bin", "vite");
+        if (await exists(viteBin)) {
+          cmd = viteBin;
+          args = ["--host", "127.0.0.1", "--port", String(port), "--strictPort"];
+        } else {
+          args = ["run", "dev", "--", "--host", "127.0.0.1", "--port", String(port), "--strictPort"];
+        }
       } else if (detection.framework === "nextjs") {
         cmd = path8.join(repoDir, "node_modules", ".bin", "next");
         if (!await exists(cmd)) {
@@ -12082,32 +12821,45 @@ async function startRepoPreview(repoId, requestedMode) {
       state.child = child;
       child.stdout?.on("data", (d) => appendLog(state, d.toString("utf-8")));
       child.stderr?.on("data", (d) => appendLog(state, d.toString("utf-8")));
+      let childExited = false;
       child.on("exit", (code) => {
+        childExited = true;
         if (activePreview !== state) return;
-        if (state.status !== "stopped") {
+        if (state.status !== "stopped" && state.status !== "error") {
           state.status = "error";
           state.port = null;
           state.error = `\u0641\u0631\u0627\u06CC\u0646\u062F \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0628\u0627 \u06A9\u062F ${code ?? "\u0646\u0627\u0645\u0634\u062E\u0635"} \u0628\u0633\u062A\u0647 \u0634\u062F. \u0644\u0627\u06AF \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F.`;
           appendLog(state, `[masirSaz] \u0633\u0631\u0648\u0631 \u0628\u0627 \u06A9\u062F ${code ?? "null"} \u0645\u062A\u0648\u0642\u0641 \u0634\u062F.`);
         }
       });
-      const ready = await waitForHttpReady(port, 45e3);
+      const ready = await waitForHttpReady(
+        port,
+        detection.framework === "nextjs" ? 75e3 : 6e4,
+        () => activePreview !== state || childExited
+      );
       if (activePreview !== state) {
         stopChild(child);
         return;
       }
       if (!ready) {
+        if (!childExited) {
+          state.status = "error";
+          state.error = "\u0633\u0631\u0648\u0631 \u067E\u0631\u0648\u0698\u0647 \u062F\u0631 \u0632\u0645\u0627\u0646 \u0645\u062C\u0627\u0632 \u0631\u0648\u06CC \u067E\u0648\u0631\u062A \u067E\u0627\u0633\u062E \u0646\u062F\u0627\u062F. \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u0628\u0647 \u0641\u0627\u06CC\u0644 .env \u06CC\u0627 \u062F\u06CC\u062A\u0627\u0628\u06CC\u0633 \u0646\u06CC\u0627\u0632 \u062F\u0627\u0634\u062A\u0647 \u0628\u0627\u0634\u062F.";
+        }
         stopChild(child);
         state.child = null;
         state.port = null;
-        state.status = "error";
-        state.error = "\u0633\u0631\u0648\u0631 \u067E\u0631\u0648\u0698\u0647 \u062F\u0631 \u0632\u0645\u0627\u0646 \u0645\u062C\u0627\u0632 \u0631\u0648\u06CC \u067E\u0648\u0631\u062A \u067E\u0627\u0633\u062E \u0646\u062F\u0627\u062F. \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u0628\u0647 \u0641\u0627\u06CC\u0644 .env \u06CC\u0627 \u062F\u06CC\u062A\u0627\u0628\u06CC\u0633 \u0646\u06CC\u0627\u0632 \u062F\u0627\u0634\u062A\u0647 \u0628\u0627\u0634\u062F.";
         state.checks = await runRepoHealthChecks(repoId, null);
         return;
       }
+      const liveChecks = await runRepoHealthChecks(repoId, port);
+      if (activePreview !== state) {
+        stopChild(child);
+        return;
+      }
+      state.checks = liveChecks;
       state.status = "running";
       appendLog(state, "[masirSaz] \u0633\u0631\u0648\u0631 \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0628\u0627 \u0645\u0648\u0641\u0642\u06CC\u062A \u0628\u0627\u0644\u0627 \u0622\u0645\u062F \u0648 \u0622\u0645\u0627\u062F\u0647 \u062A\u0633\u062A \u0627\u0633\u062A!");
-      state.checks = await runRepoHealthChecks(repoId, port);
     } catch (err) {
       if (activePreview !== state) return;
       state.status = "error";
@@ -12173,11 +12925,13 @@ var STRIPPED_REQUEST_HEADERS = /* @__PURE__ */ new Set([
   "authorization",
   "x-github-token",
   "transfer-encoding",
-  "content-length"
+  "content-length",
+  "accept-encoding"
 ]);
 var STRIPPED_RESPONSE_HEADERS = /* @__PURE__ */ new Set([
   "x-frame-options",
   "content-security-policy",
+  "content-encoding",
   "transfer-encoding",
   "content-length"
 ]);
@@ -12199,6 +12953,7 @@ function buildSafeProxyRequestHeaders(incoming, targetPort, bodyLength) {
     safeHeaders["content-length"] = String(bodyLength);
   }
   safeHeaders.host = `127.0.0.1:${targetPort}`;
+  safeHeaders["accept-encoding"] = "identity";
   return safeHeaders;
 }
 function buildSafeProxyResponseHeaders(incoming) {
@@ -12247,6 +13002,38 @@ function rewriteRootRelativeHtmlUrls(html, basePrefix) {
     }
   );
   return out;
+}
+function rewriteDevServerHtmlUrls(html, basePrefix) {
+  const normalizedBase = basePrefix.endsWith("/") ? basePrefix : `${basePrefix}/`;
+  let out = rewriteRootRelativeHtmlUrls(html, normalizedBase);
+  out = out.replace(/"\/_next\//g, `"${normalizedBase}_next/`);
+  out = out.replace(/'\/_next\//g, `'${normalizedBase}_next/`);
+  out = out.replace(/\\\/_next\\\//g, `${normalizedBase.replace(/\//g, "\\/")}_next\\/`);
+  out = out.replace(/((?:from|import)\s*\(\s*["'])\/(@|src\/|node_modules\/)/g, `$1${normalizedBase}$2`);
+  out = out.replace(/((?:from|import)\s+["'])\/(@|src\/|node_modules\/)/g, `$1${normalizedBase}$2`);
+  return out;
+}
+function rewriteDevServerJsUrls(js, basePrefix) {
+  const normalizedBase = basePrefix.endsWith("/") ? basePrefix : `${basePrefix}/`;
+  let out = js.replace(
+    /(\b(?:from|import)\s*\(\s*["'])\/(?!\/|api\/preview-proxy\/)(@|src\/|node_modules\/|_next\/|assets\/|images\/)/g,
+    `$1${normalizedBase}$2`
+  );
+  out = out.replace(
+    /(\b(?:from|import)\s+["'])\/(?!\/|api\/preview-proxy\/)(@|src\/|node_modules\/|_next\/|assets\/|images\/)/g,
+    `$1${normalizedBase}$2`
+  );
+  out = out.replace(
+    /(\bexport\s+(?:\*|\{[^}]*\})\s+from\s+["'])\/(?!\/|api\/preview-proxy\/)(@|src\/|node_modules\/|_next\/|assets\/|images\/)/g,
+    `$1${normalizedBase}$2`
+  );
+  out = out.replace(/"\/_next\//g, `"${normalizedBase}_next/`);
+  return out;
+}
+function buildPreviewProxyShim(basePrefix) {
+  const normalizedBase = basePrefix.endsWith("/") ? basePrefix : `${basePrefix}/`;
+  const safeBase = JSON.stringify(normalizedBase);
+  return `<script>(function(){var B=${safeBase};var origFetch=window.fetch;if(origFetch){window.fetch=function(input,init){try{if(typeof input==='string'&&input.charAt(0)==='/'&&input.charAt(1)!=='/'&&input.indexOf('/api/preview-proxy/')!==0){input=B+input.slice(1);}else if(input&&typeof input==='object'&&typeof input.url==='string'){var u=new URL(input.url,window.location.origin);if(u.origin===window.location.origin&&u.pathname.charAt(0)==='/'&&u.pathname.indexOf('/api/preview-proxy/')!==0){input=new Request(B+u.pathname.slice(1)+u.search,input);}}}catch(e){}return origFetch.call(this,input,init);};}})();</script>`;
 }
 async function handleStaticPreviewRequest(req, res) {
   try {
@@ -12303,17 +13090,30 @@ function handlePreviewProxyRequest(req, res) {
       timeout: 25e3
     },
     (proxyRes) => {
-      const contentType = String(proxyRes.headers["content-type"] || "");
+      const contentType = String(proxyRes.headers["content-type"] || "").toLowerCase();
       const headers = buildSafeProxyResponseHeaders(proxyRes.headers);
-      res.writeHead(proxyRes.statusCode || 200, headers);
-      if (contentType.includes("text/html") && req.method === "GET") {
+      const basePrefix = `/api/preview-proxy/${encodeURIComponent(repoId)}/`;
+      const isHtml = contentType.includes("text/html") && req.method === "GET";
+      const isCss = contentType.includes("text/css") && req.method === "GET";
+      const isJs = (contentType.includes("javascript") || contentType.includes("ecmascript")) && req.method === "GET";
+      if (isHtml || isCss || isJs) {
         const chunks = [];
         proxyRes.on("data", (c) => chunks.push(c));
         proxyRes.on("end", () => {
-          const rawHtml = Buffer.concat(chunks).toString("utf-8");
-          res.end(injectPreviewHead(rawHtml, PREVIEW_MONITOR_SCRIPT));
+          const rawBody = Buffer.concat(chunks).toString("utf-8");
+          res.writeHead(proxyRes.statusCode || 200, headers);
+          if (isHtml) {
+            const rewritten = rewriteDevServerHtmlUrls(rawBody, basePrefix);
+            const injection = `${buildPreviewProxyShim(basePrefix)}${PREVIEW_MONITOR_SCRIPT}`;
+            res.end(injectPreviewHead(rewritten, injection));
+          } else if (isCss) {
+            res.end(rewriteRootRelativeCssUrls(rawBody, basePrefix));
+          } else {
+            res.end(rewriteDevServerJsUrls(rawBody, basePrefix));
+          }
         });
       } else {
+        res.writeHead(proxyRes.statusCode || 200, headers);
         proxyRes.pipe(res);
       }
     }
@@ -12356,7 +13156,7 @@ async function GET5() {
 }
 
 // src/app-api/repos/clone/route.ts
-async function POST26(req) {
+async function POST28(req) {
   const body = await req.json().catch(() => ({}));
   const confirmOverwriteLocalChanges = body?.confirmOverwriteLocalChanges === true;
   try {
@@ -12410,7 +13210,7 @@ async function POST26(req) {
 }
 
 // src/app-api/repos/scratch/route.ts
-async function POST27(req) {
+async function POST29(req) {
   const body = await req.json().catch(() => ({}));
   try {
     const name = String(body?.name || "").trim();
@@ -12721,7 +13521,7 @@ async function GET14(_req, context) {
     return jsonError(400, err);
   }
 }
-async function POST28(req, context) {
+async function POST30(req, context) {
   const params = await context.params;
   const repoId = String(params.repoId);
   const body = await req.json().catch(() => ({}));
@@ -12734,7 +13534,7 @@ async function POST28(req, context) {
     }
     if (action === "check") {
       const snap = await getPreviewSnapshot(repoId);
-      const checks = await runRepoHealthChecks(repoId, snap.port);
+      const checks = await runRepoHealthChecks(repoId, resolveLiveHealthCheckPort(snap));
       return NextResponse.json({ preview: { ...snap, checks } });
     }
     const mode = body?.mode === "static" || body?.mode === "dev_server" ? body.mode : void 0;
@@ -12755,7 +13555,7 @@ async function DELETE2(_req, context) {
 }
 
 // src/app-api/repos/[repoId]/pull/route.ts
-async function POST29(req, context) {
+async function POST31(req, context) {
   const params = await context.params;
   const repoId = String(params.repoId);
   const body = await req.json().catch(() => ({}));
@@ -12854,7 +13654,7 @@ async function GET15(req, context) {
 }
 
 // src/app-api/repos/[repoId]/restore-snapshot/route.ts
-async function POST30(req, context) {
+async function POST32(req, context) {
   const params = await context.params;
   const body = await req.json().catch(() => ({}));
   try {
@@ -12871,7 +13671,7 @@ async function POST30(req, context) {
 }
 
 // src/app-api/repos/[repoId]/revert/route.ts
-async function POST31(req, context) {
+async function POST33(req, context) {
   const params = await context.params;
   const body = await req.json().catch(() => ({}));
   try {
@@ -12952,7 +13752,7 @@ async function GET17(req, context) {
 }
 
 // src/app-api/repos/[repoId]/fs/route.ts
-async function POST32(req, context) {
+async function POST34(req, context) {
   const params = await context.params;
   const repoId = String(params.repoId);
   const body = await req.json().catch(() => ({}));
@@ -13031,8 +13831,8 @@ async function GET18(req, context) {
 // src/lib/server/routes/repoRoutes.ts
 function registerRepoRoutes(app) {
   app.get("/api/repos", adaptRoute(() => GET5()));
-  app.post("/api/repos/clone", adaptRoute((req) => POST26(req)));
-  app.post("/api/repos/scratch", adaptRoute((req) => POST27(req)));
+  app.post("/api/repos/clone", adaptRoute((req) => POST28(req)));
+  app.post("/api/repos/scratch", adaptRoute((req) => POST29(req)));
   app.delete("/api/repos/:repoId", adaptRoute((req, ctx) => DELETE(req, ctx)));
   app.get("/api/repos/:repoId/backend-scan", adaptRoute((req, ctx) => GET6(req, ctx)));
   app.get("/api/repos/:repoId/check-updates", adaptRoute((req, ctx) => GET7(req, ctx)));
@@ -13043,15 +13843,15 @@ function registerRepoRoutes(app) {
   app.get("/api/repos/:repoId/download", adaptRoute((req, ctx) => GET12(req, ctx)));
   app.get("/api/repos/:repoId/file", adaptRoute((req, ctx) => GET13(req, ctx)));
   app.put("/api/repos/:repoId/file", adaptRoute((req, ctx) => PUT2(req, ctx)));
-  app.post("/api/repos/:repoId/fs", adaptRoute((req, ctx) => POST32(req, ctx)));
+  app.post("/api/repos/:repoId/fs", adaptRoute((req, ctx) => POST34(req, ctx)));
   app.get("/api/repos/:repoId/search", adaptRoute((req, ctx) => GET18(req, ctx)));
   app.get("/api/repos/:repoId/raw", adaptRoute((req, ctx) => GET15(req, ctx)));
   app.get("/api/repos/:repoId/preview", adaptRoute((req, ctx) => GET14(req, ctx)));
-  app.post("/api/repos/:repoId/preview", adaptRoute((req, ctx) => POST28(req, ctx)));
+  app.post("/api/repos/:repoId/preview", adaptRoute((req, ctx) => POST30(req, ctx)));
   app.delete("/api/repos/:repoId/preview", adaptRoute((req, ctx) => DELETE2(req, ctx)));
-  app.post("/api/repos/:repoId/pull", adaptRoute((req, ctx) => POST29(req, ctx)));
-  app.post("/api/repos/:repoId/restore-snapshot", adaptRoute((req, ctx) => POST30(req, ctx)));
-  app.post("/api/repos/:repoId/revert", adaptRoute((req, ctx) => POST31(req, ctx)));
+  app.post("/api/repos/:repoId/pull", adaptRoute((req, ctx) => POST31(req, ctx)));
+  app.post("/api/repos/:repoId/restore-snapshot", adaptRoute((req, ctx) => POST32(req, ctx)));
+  app.post("/api/repos/:repoId/revert", adaptRoute((req, ctx) => POST33(req, ctx)));
   app.get("/api/repos/:repoId/snapshot", adaptRoute((req, ctx) => GET16(req, ctx)));
   app.get("/api/repos/:repoId/tree", adaptRoute((req, ctx) => GET17(req, ctx)));
 }

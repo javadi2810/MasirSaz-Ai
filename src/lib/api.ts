@@ -878,6 +878,9 @@ export async function generateRoadmapApi(params: {
   ideas: string;
   goals?: import('../types').GoalItem[];
   ideaItems?: IdeaItem[];
+  goalChatHistory?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  ideasChatHistory?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  editorSkills?: EditorSkillItem[];
   repoId?: string;
   mode: 'create' | 'update';
   currentRoadmap?: ProjectRoadmap;
@@ -898,6 +901,13 @@ export async function generateRoadmapApi(params: {
       ideas: params.ideas,
       goals: params.goals || [],
       ideaItems: params.ideaItems || [],
+      goalChatHistory: Array.isArray(params.goalChatHistory)
+        ? params.goalChatHistory.slice(-18).map((m) => ({ role: m.role, content: m.content }))
+        : [],
+      ideasChatHistory: Array.isArray(params.ideasChatHistory)
+        ? params.ideasChatHistory.slice(-16).map((m) => ({ role: m.role, content: m.content }))
+        : [],
+      editorSkills: Array.isArray(params.editorSkills) ? params.editorSkills.slice(0, 60) : [],
       repoId: params.repoId,
       mode: params.mode,
       currentRoadmap: params.currentRoadmap,
@@ -1203,8 +1213,12 @@ export async function syncAfterPullApi(params: {
 export async function refineStageApi(params: {
   settings: AISettings;
   repoId?: string;
+  mainGoal?: string;
+  goals?: import('../types').GoalItem[];
   ideas: string;
   ideaItems?: IdeaItem[];
+  editorSkills?: EditorSkillItem[];
+  targetStack?: string[];
   phaseTitle: string;
   stage: StageItem;
   history: Array<{ role: 'user' | 'assistant'; content: string; attachments?: ChatAttachment[] }>;
@@ -1215,6 +1229,10 @@ export async function refineStageApi(params: {
     title: string;
     description: string;
     priority?: PriorityLevel;
+    aiTask?: string;
+    userTask?: string;
+    stackTags?: string[];
+    skillsUsed?: string[];
     acceptanceCriteria?: string[];
     targetFiles: string[];
     prompt: string;
@@ -1230,14 +1248,22 @@ export async function refineStageApi(params: {
     body: JSON.stringify({
       aiConfig: buildAIConfigBody(params.settings),
       repoId: params.repoId,
+      mainGoal: params.mainGoal || '',
+      goals: Array.isArray(params.goals) ? params.goals : [],
       ideas: params.ideas,
       ideaItems: params.ideaItems || [],
+      editorSkills: Array.isArray(params.editorSkills) ? params.editorSkills.slice(0, 60) : [],
+      targetStack: Array.isArray(params.targetStack) ? params.targetStack.slice(0, 12) : [],
       phaseTitle: params.phaseTitle,
       stage: {
         id: params.stage.id,
         title: params.stage.title,
         description: params.stage.description,
         priority: params.stage.priority,
+        aiTask: params.stage.aiTask,
+        userTask: params.stage.userTask,
+        stackTags: params.stage.stackTags || [],
+        skillsUsed: params.stage.skillsUsed || [],
         acceptanceCriteria: params.stage.acceptanceCriteria,
         targetFiles: params.stage.targetFiles,
         prompt: params.stage.prompt,
@@ -1494,6 +1520,64 @@ export async function analyzeBackendApi(params: {
       ideas: params.ideas,
       ideaItems: params.ideaItems || [],
       roadmap: params.roadmap || null,
+      repoId: params.repoId,
+    }),
+  });
+  return parseResponse(res);
+}
+
+export async function chatWithBackendApi(params: {
+  settings: AISettings;
+  projectName: string;
+  ideas: string;
+  ideaItems?: IdeaItem[];
+  roadmap?: ProjectRoadmap;
+  backendAnalysis?: import('../types').BackendAnalysis | null;
+  editorSkills?: EditorSkillItem[];
+  repoId?: string;
+  history: ChatMessage[];
+}): Promise<{
+  reply: string;
+  suggestedPrompt: { title: string; prompt: string } | null;
+  referencedFiles: string[];
+}> {
+  const res = await fetchWithRepoRestore(params.repoId, '/api/ai/backend-chat', {
+    method: 'POST',
+    headers: buildAIHeaders(params.settings),
+    body: JSON.stringify({
+      aiConfig: buildAIConfigBody(params.settings),
+      projectName: params.projectName,
+      ideas: params.ideas,
+      ideaItems: params.ideaItems || [],
+      roadmap: params.roadmap || null,
+      backendAnalysis: params.backendAnalysis || null,
+      editorSkills: Array.isArray(params.editorSkills) ? params.editorSkills.slice(0, 60) : [],
+      repoId: params.repoId,
+      history: serializeHistoryForApi(params.history),
+    }),
+  });
+  return parseResponse(res);
+}
+
+export async function runDesignAuditApi(params: {
+  settings: AISettings;
+  projectName: string;
+  mainGoal?: string;
+  ideas?: string;
+  editorSkills?: EditorSkillItem[];
+  repoId: string;
+}): Promise<{
+  audit: import('../types').DesignResponsiveAudit;
+}> {
+  const res = await fetchWithRepoRestore(params.repoId, '/api/ai/design-audit', {
+    method: 'POST',
+    headers: buildAIHeaders(params.settings, 'coding'),
+    body: JSON.stringify({
+      aiConfig: buildAIConfigBody(params.settings, 'coding'),
+      projectName: params.projectName,
+      mainGoal: params.mainGoal || '',
+      ideas: params.ideas || '',
+      editorSkills: Array.isArray(params.editorSkills) ? params.editorSkills.slice(0, 60) : [],
       repoId: params.repoId,
     }),
   });
@@ -1796,5 +1880,36 @@ export async function fetchSkillRepoApi(params: {
     },
     20_000
   );
+  return parseResponse(res);
+}
+
+export async function generateLaunchGuideApi(params: {
+  settings: AISettings;
+  projectName: string;
+  repoId?: string;
+  repoUrl?: string;
+  mainGoal?: string;
+  targetStack?: string[];
+  codeReadyPercent?: number;
+  doneStagesCount?: number;
+  totalStagesCount?: number;
+  backendAnalysis?: import('../types').BackendAnalysis | null;
+}): Promise<{ launchGuide: import('../types').ProjectLaunchGuide }> {
+  const res = await fetchWithRepoRestore(params.repoId, '/api/ai/launch-guide', {
+    method: 'POST',
+    headers: buildAIHeaders(params.settings, 'coding'),
+    body: JSON.stringify({
+      aiConfig: buildAIConfigBody(params.settings, 'coding'),
+      projectName: params.projectName,
+      repoId: params.repoId,
+      repoUrl: params.repoUrl || '',
+      mainGoal: params.mainGoal || '',
+      targetStack: Array.isArray(params.targetStack) ? params.targetStack : [],
+      codeReadyPercent: params.codeReadyPercent ?? 0,
+      doneStagesCount: params.doneStagesCount ?? 0,
+      totalStagesCount: params.totalStagesCount ?? 0,
+      backendAnalysis: params.backendAnalysis || null,
+    }),
+  });
   return parseResponse(res);
 }

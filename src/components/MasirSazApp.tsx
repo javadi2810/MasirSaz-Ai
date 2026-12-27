@@ -101,6 +101,8 @@ export function MasirSazApp() {
     updateProjectById,
     updateActiveProject,
     handleToggleStageDone,
+    handleMarkStageDone,
+    handleMarkIssueResolved,
     handleSaveStageHistory,
     handleApplyStageUpdate,
     handleReviewCompleted,
@@ -848,10 +850,14 @@ export function MasirSazApp() {
     const goals = targetProject.goals || [];
     const ideaItems = normalizeIdeaNumbers(targetProject.ideaItems || []);
     const mainGoal = (targetProject.mainGoal || '').trim();
+    const goalChatHistory = targetProject.goalChatHistory || [];
+    const ideasChatHistory = targetProject.ideasChatHistory || [];
     if (
       !mainGoal &&
       goals.length === 0 &&
       ideaItems.length === 0 &&
+      goalChatHistory.length === 0 &&
+      ideasChatHistory.length === 0 &&
       !targetProject.ideas.trim() &&
       !targetProject.repoId
     ) {
@@ -867,15 +873,27 @@ export function MasirSazApp() {
         ideas: targetProject.ideas,
         goals,
         ideaItems,
+        goalChatHistory: goalChatHistory.map((m) => ({ role: m.role, content: m.content })),
+        ideasChatHistory: ideasChatHistory.map((m) => ({ role: m.role, content: m.content })),
         repoId: targetProject.repoId,
         mode,
         currentRoadmap: mode === 'update' ? targetProject.roadmap : undefined,
         review: targetProject.review || null,
         designReviews: targetProject.designReviews || {},
+        editorSkills: targetProject.editorSkills || [],
       });
       const nextRoadmap: ProjectRoadmap = {
         summary: res.roadmap.summary || targetProject.roadmap.summary,
         visionNotes: res.roadmap.visionNotes || targetProject.roadmap.visionNotes,
+        targetStack: Array.isArray(res.roadmap.targetStack)
+          ? res.roadmap.targetStack
+          : targetProject.roadmap.targetStack,
+        activeSkills: Array.isArray(res.roadmap.activeSkills)
+          ? res.roadmap.activeSkills
+          : targetProject.roadmap.activeSkills,
+        goalRequirements: Array.isArray(res.roadmap.goalRequirements)
+          ? res.roadmap.goalRequirements
+          : undefined,
         phases: (res.roadmap.phases || []).map((p, pi) => ({
           id: p.id || `phase-${pi + 1}`,
           title: p.title || `فاز ${pi + 1}`,
@@ -890,6 +908,10 @@ export function MasirSazApp() {
             prompt: s.prompt || '',
             commitMessage: s.commitMessage || 'feat: update implementation',
             done: Boolean(s.done),
+            aiTask: typeof s.aiTask === 'string' ? s.aiTask : undefined,
+            userTask: typeof s.userTask === 'string' ? s.userTask : undefined,
+            stackTags: Array.isArray(s.stackTags) ? s.stackTags : undefined,
+            skillsUsed: Array.isArray(s.skillsUsed) ? s.skillsUsed : undefined,
             relatedGoalIds: Array.isArray(s.relatedGoalIds) ? s.relatedGoalIds : [],
             relatedIdeaIds: Array.isArray(s.relatedIdeaIds) ? s.relatedIdeaIds : [],
             relatedIdeaNumbers: Array.isArray(s.relatedIdeaNumbers) ? s.relatedIdeaNumbers : [],
@@ -2235,8 +2257,20 @@ export function MasirSazApp() {
                 onGoToIdeas={() => setActiveTab('ideas')}
                 linkingIdeas={linkingIdeas}
                 onAutoLinkIdeas={() => void handleAutoLinkIdeasToRoadmap()}
+                onSaveLaunchGuide={(launchGuide) => {
+                  updateProjectById(boundId, (p) => ({ ...p, launchGuide }));
+                  showToast('راهنمای اجرا، گیت‌هاب، دپلوی و بک‌اند ذخیره شد.');
+                }}
                 onRunInCodeEditor={(stage) => {
-                  setPendingEditorPrompt({ title: stage.title, prompt: stage.prompt });
+                  const owningPhase = (activeProject.roadmap?.phases || []).find((ph) =>
+                    ph.stages.some((st) => st.id === stage.id)
+                  );
+                  setPendingEditorPrompt({
+                    title: stage.title,
+                    prompt: stage.prompt,
+                    phaseId: owningPhase?.id,
+                    stageId: stage.id,
+                  });
                   setCodeEditorOpen(true);
                 }}
               />
@@ -2325,6 +2359,43 @@ export function MasirSazApp() {
                     };
                   })
                 }
+                onSaveDesignAudit={(designAudit) =>
+                  updateProjectById(boundId, (p) => ({
+                    ...p,
+                    review: {
+                      ...(p.review || { critique: null, issues: [] }),
+                      designAudit,
+                    },
+                  }))
+                }
+                onToggleDesignIssueDone={(issueId) =>
+                  updateProjectById(boundId, (p) => {
+                    const currentReview = p.review || { critique: null, issues: [] };
+                    const da = currentReview.designAudit;
+                    if (!da) return p;
+                    return {
+                      ...p,
+                      review: {
+                        ...currentReview,
+                        designAudit: {
+                          ...da,
+                          issues: (da.issues || []).map((iss) =>
+                            iss.id === issueId ? { ...iss, done: !iss.done } : iss
+                          ),
+                        },
+                      },
+                    };
+                  })
+                }
+                onUpdateBackendChat={(messages) =>
+                  updateProjectById(boundId, (p) => ({
+                    ...p,
+                    review: {
+                      ...(p.review || { critique: null, issues: [] }),
+                      backendChatHistory: messages,
+                    },
+                  }))
+                }
                 onUpdateMonetizationChat={(messages) =>
                   updateProjectById(boundId, (p) => ({
                     ...p,
@@ -2365,6 +2436,10 @@ export function MasirSazApp() {
                 onToggleIssueResolved={handleToggleIssueResolved}
                 onDeleteIssue={handleDeleteIssue}
                 onOpenIssueChat={(issue) => setRefineIssueId(issue.id)}
+                onRunInCodeEditor={(payload) => {
+                  setPendingEditorPrompt(payload);
+                  setCodeEditorOpen(true);
+                }}
                 onGoToRepo={() => setActiveTab('repo')}
               />
             );
@@ -2552,7 +2627,47 @@ export function MasirSazApp() {
             setActiveTab('design');
           }}
           onToggleStageDone={handleToggleStageDone}
+          onMarkStageDone={handleMarkStageDone}
           onToggleIssueResolved={handleToggleIssueResolved}
+          onMarkIssueResolved={handleMarkIssueResolved}
+          onMarkDesignIssueDone={(issueId) =>
+            updateActiveProject((p) => {
+              const current = p.review || { critique: null, issues: [] };
+              const da = current.designAudit;
+              if (!da) return p;
+              return {
+                ...p,
+                review: {
+                  ...current,
+                  designAudit: {
+                    ...da,
+                    issues: (da.issues || []).map((iss) =>
+                      iss.id === issueId ? { ...iss, done: true } : iss
+                    ),
+                  },
+                },
+              };
+            })
+          }
+          onMarkBackendSectionDone={(sectionId) =>
+            updateActiveProject((p) => {
+              const current = p.review || { critique: null, issues: [] };
+              const ba = current.backendAnalysis;
+              if (!ba) return p;
+              return {
+                ...p,
+                review: {
+                  ...current,
+                  backendAnalysis: {
+                    ...ba,
+                    sections: (ba.sections || []).map((sec) =>
+                      sec.id === sectionId ? { ...sec, done: true } : sec
+                    ),
+                  },
+                },
+              };
+            })
+          }
           onSyncAfterPull={() => void handleSyncAfterPull(activeProject)}
           onRunReview={() => void runProjectReview(activeProject)}
           onAttachLocalWorkspace={handleAttachLocalWorkspace}
@@ -2606,8 +2721,12 @@ export function MasirSazApp() {
         phaseTitle={activeRefinePhase?.title || ''}
         stage={activeRefineStage}
         repoId={activeProject.repoId}
+        mainGoal={activeProject.mainGoal || ''}
+        goals={activeProject.goals || []}
         ideas={activeProject.ideas}
         ideaItems={activeProject.ideaItems || []}
+        editorSkills={activeProject.editorSkills || []}
+        targetStack={activeProject.roadmap?.targetStack || []}
         settings={aiSettings}
         onApplyStageUpdate={handleApplyStageUpdate}
         onSaveStageHistory={handleSaveStageHistory}

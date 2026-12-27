@@ -5,6 +5,8 @@ import { createDefaultProject } from '@/lib/storage';
 import {
   applyReviewResultInProject,
   applyStageUpdateInProject,
+  markIssueResolvedInProject,
+  markStageDoneInProject,
   saveStageHistoryInProject,
   toggleStageDoneInProject,
 } from './useProjectManager';
@@ -44,6 +46,49 @@ test('toggleStageDoneInProject toggles matching stage only', () => {
   const next = toggleStageDoneInProject(p, 'ph_1', 'st_1');
   assert.equal(next.roadmap.phases[0].stages[0].done, true);
   assert.equal(toggleStageDoneInProject(next, 'ph_1', 'st_1').roadmap.phases[0].stages[0].done, false);
+});
+
+test('markStageDoneInProject is idempotent and stores autoChecked note', () => {
+  const p = makeProjectWithStage();
+  const once = markStageDoneInProject(p, 'ph_1', 'st_1', 'created 2 files');
+  assert.equal(once.roadmap.phases[0].stages[0].done, true);
+  assert.equal(once.roadmap.phases[0].stages[0].autoChecked, true);
+  assert.equal(once.roadmap.phases[0].stages[0].autoNote, 'created 2 files');
+
+  const twice = markStageDoneInProject(once, 'ph_1', 'st_1');
+  assert.equal(twice.roadmap.phases[0].stages[0].done, true);
+  assert.equal(twice.roadmap.phases[0].stages[0].autoNote, 'created 2 files');
+});
+
+test('markIssueResolvedInProject is idempotent and stores resolvedNote', () => {
+  const base = makeProjectWithStage();
+  const p: ProjectData = {
+    ...base,
+    review: {
+      critique: null,
+      issues: [
+        {
+          id: 'iss_1',
+          title: 'Missing alt',
+          severity: 'high',
+          category: 'a11y',
+          whyProblem: 'bad',
+          solution: 'add alt',
+          targetFiles: ['src/App.tsx'],
+          prompt: 'fix',
+          commitMessage: 'fix: alt',
+          status: 'open',
+        },
+      ],
+    },
+  };
+  const once = markIssueResolvedInProject(p, 'iss_1', 'fixed in 1 file');
+  assert.equal(once.review?.issues[0].status, 'resolved');
+  assert.equal(once.review?.issues[0].resolvedNote, 'fixed in 1 file');
+
+  const twice = markIssueResolvedInProject(once, 'iss_1');
+  assert.equal(twice.review?.issues[0].status, 'resolved');
+  assert.equal(twice.review?.issues[0].resolvedNote, 'fixed in 1 file');
 });
 
 test('saveStageHistoryInProject and applyStageUpdateInProject update stage safely', () => {
