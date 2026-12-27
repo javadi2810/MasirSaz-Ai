@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildProviderCandidates,
   clearCandidateCooldown,
   extractSdkErrorDetails,
   formatProviderError,
@@ -133,6 +134,29 @@ test('formatProviderError identifies HTML 403 edge/IP blocks instead of blaming 
   assert.doesNotMatch(formatted.message, /Generative Language API/);
 });
 
+test('formatProviderError reports Vercel AI Gateway credit-card 403 accurately without Google hints', () => {
+  const err = new Error(
+    '403 To use free AI Gateway credit, add a credit card in the Vercel dashboard at https://vercel.com/javadi2810/~/ai-gateway?modal=add-credit-card.'
+  ) as Error & { statusCode: number };
+  err.statusCode = 403;
+
+  const formatted = formatProviderError('custom', 'openai/gpt-oss-120b', err);
+  assert.match(formatted.message, /Vercel/);
+  assert.match(formatted.message, /Credit Card|کارت بانکی/);
+  assert.doesNotMatch(formatted.message, /Generative Language API/);
+  assert.doesNotMatch(formatted.message, /Google AI Studio/);
+});
+
+test('formatProviderError omits Google AI Studio hint for non-Gemini generic 403 errors', () => {
+  const err = new Error('403 Forbidden by gateway policy') as Error & { statusCode: number };
+  err.statusCode = 403;
+
+  const formatted = formatProviderError('custom', 'some-model', err);
+  assert.match(formatted.message, /محدودیت‌های دسترسی/);
+  assert.doesNotMatch(formatted.message, /Generative Language API/);
+  assert.doesNotMatch(formatted.message, /Google AI Studio/);
+});
+
 test('parseJsonFromAI handles BOM, fenced blocks, prose wrapping, and trailing commas', () => {
   const bomAndFence = '\uFEFFتوضیح اولیه:\n```json\n{"score": 4, "items": ["a", "b",],}\n```\nپایان.';
   const parsed = parseJsonFromAI<{ score: number; items: string[] }>(bomAndFence);
@@ -224,6 +248,11 @@ test('normalizeCustomBaseUrl appends required API path suffixes for known provid
   assert.equal(normalizeCustomBaseUrl('https://ai-gateway.vercel.sh'), 'https://ai-gateway.vercel.sh/v1');
   assert.equal(normalizeCustomBaseUrl('https://api.cerebras.ai'), 'https://api.cerebras.ai/v1');
   assert.equal(normalizeCustomBaseUrl('https://api.sambanova.ai'), 'https://api.sambanova.ai/v1');
+  assert.equal(normalizeCustomBaseUrl('https://cloud.sambanova.ai/apis'), 'https://api.sambanova.ai/v1');
+  assert.equal(normalizeCustomBaseUrl('https://cloud.sambanova.ai/apis?tab=keys'), 'https://api.sambanova.ai/v1');
+  assert.equal(normalizeCustomBaseUrl('https://freemodel.in'), 'https://freemodel.in/v1');
+  assert.equal(normalizeCustomBaseUrl('https://freemodel.in/dashboard/api-keys'), 'https://freemodel.in/v1');
+  assert.equal(normalizeCustomBaseUrl('https://www.freemodel.in/dashboard/api-keys?x=1'), 'https://freemodel.in/v1');
   assert.equal(normalizeCustomBaseUrl('https://api.openai.com'), 'https://api.openai.com/v1');
   assert.equal(
     normalizeCustomBaseUrl('https://api.groq.com/openai/v1/chat/completions'),
@@ -267,4 +296,77 @@ test('orderCandidatesByHealth skips cooled-down keys while preserving priority o
   );
   resetAllCandidateCooldowns();
 });
+
+test('buildProviderCandidates strictly excludes image-only keys even across provider aliases', () => {
+  const prevGeminiKey = process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  try {
+    const candidates = buildProviderCandidates({
+      provider: 'openai',
+      apiKey: 'AIza_secret_image_only_123456',
+      taskProfile: 'chat',
+      keyPool: [
+        {
+          id: 'text_1',
+          label: 'Groq Text',
+          provider: 'custom',
+          apiKey: 'gsk_text_key_999999',
+          baseUrl: 'https://api.groq.com/openai/v1',
+          useForChat: true,
+          useForCoding: true,
+          useForImage: false,
+        },
+      ],
+      imageKeyPool: [
+        {
+          id: 'img_1',
+          label: 'Dedicated Image Key',
+          provider: 'gemini',
+          apiKey: 'AIza_secret_image_only_123456',
+          useForSimple: false,
+          useForCoding: false,
+          useForReview: false,
+          useForChat: false,
+          useForRoadmap: false,
+          useForImage: true,
+        },
+      ],
+      hasExplicitImageKeys: true,
+    });
+
+    assert.deepEqual(
+      candidates.map((c) => c.label),
+      ['Groq Text']
+    );
+
+    const noTextCandidates = buildProviderCandidates({
+      provider: 'gemini',
+      apiKey: 'AIza_secret_image_only_123456',
+      taskProfile: 'chat',
+      keyPool: [],
+      imageKeyPool: [
+        {
+          id: 'img_1',
+          label: 'Dedicated Image Key',
+          provider: 'gemini',
+          apiKey: 'AIza_secret_image_only_123456',
+          useForSimple: false,
+          useForCoding: false,
+          useForReview: false,
+          useForChat: false,
+          useForRoadmap: false,
+          useForImage: true,
+        },
+      ],
+      hasExplicitImageKeys: true,
+    });
+
+    assert.deepEqual(noTextCandidates, []);
+  } finally {
+    if (prevGeminiKey !== undefined) {
+      process.env.GEMINI_API_KEY = prevGeminiKey;
+    }
+  }
+});
+
 

@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import {
+  invalidateRepoContextCache,
   resolveSafeFileInRepo,
   resolveSafeRepoDir,
   type CommitChangedFile,
@@ -157,8 +158,11 @@ async function touchRepoMetaUpdatedAt(repoDir: string): Promise<void> {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     parsed.lastEditedAt = new Date().toISOString();
     await fs.writeFile(metaPath, JSON.stringify(parsed, null, 2), 'utf-8');
-  } catch {
-    // Non-fatal if metadata is absent
+  } catch (err) {
+    const code = (err as { code?: string })?.code;
+    if (code !== 'ENOENT') {
+      console.warn('[repoEditorService] failed to update metadata timestamp:', err instanceof Error ? err.message : err);
+    }
   }
 }
 
@@ -206,6 +210,7 @@ export async function saveRepoFile(
   }
 
   await touchRepoMetaUpdatedAt(repoDir);
+  invalidateRepoContextCache(repoId);
   return {
     path: normalizedRel,
     size: buf.length,
@@ -328,6 +333,7 @@ export async function revertRepoFile(
   await runGitText(repoDir, ['checkout', '--', normalizedRel]);
   const content = await fs.readFile(filePath, 'utf-8');
   await touchRepoMetaUpdatedAt(repoDir);
+  invalidateRepoContextCache(repoId);
   return { path: normalizedRel, content, reverted: true };
 }
 

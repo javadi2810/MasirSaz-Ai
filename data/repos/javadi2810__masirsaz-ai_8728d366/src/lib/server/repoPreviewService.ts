@@ -235,10 +235,18 @@ export async function detectRepoPreviewConfig(repoId: string): Promise<PreviewDe
   }
 
   let staticRoot: string | null = null;
-  for (const candidate of ['dist', 'out', 'build', 'public', '.']) {
+  let staticHtmlRequiresBuild = false;
+  for (const candidate of ['dist', 'out', 'build', '.', 'public']) {
     const dir = candidate === '.' ? repoDir : path.join(repoDir, candidate);
-    if (await exists(path.join(dir, 'index.html'))) {
+    const indexHtmlPath = path.join(dir, 'index.html');
+    if (await exists(indexHtmlPath)) {
       staticRoot = candidate;
+      if (candidate === '.' || candidate === 'public') {
+        const html = await fs.readFile(indexHtmlPath, 'utf-8').catch(() => '');
+        if (/<script[^>]+src=["'][^"']*\.(?:tsx?|jsx)["']/i.test(html)) {
+          staticHtmlRequiresBuild = true;
+        }
+      }
       break;
     }
   }
@@ -276,7 +284,16 @@ export async function detectRepoPreviewConfig(repoId: string): Promise<PreviewDe
   const canRunBuild = Boolean(hasPackageJson && scripts.build);
 
   let recommendedMode: PreviewMode = 'none';
-  if (staticRoot && (framework === 'static-html' || staticRoot !== '.')) {
+  if (
+    canRunDevServer &&
+    (framework === 'vite' || framework === 'nextjs' || framework === 'react-cra')
+  ) {
+    recommendedMode = 'dev_server';
+  } else if (
+    staticRoot &&
+    !staticHtmlRequiresBuild &&
+    (framework === 'static-html' || (staticRoot !== '.' && staticRoot !== 'public'))
+  ) {
     recommendedMode = 'static';
   } else if (canRunDevServer) {
     recommendedMode = 'dev_server';
@@ -346,25 +363,182 @@ function runCommandWithLogs(
   });
 }
 
-function waitForHttpReady(port: number, timeoutMs = 40_000): Promise<boolean> {
+const VALID_NPM_PKG_RE = /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/i;
+const VALID_SEMVER_RE = /^\d+\.\d+\.\d+(?:[-+][0-9a-z.-]+)?$/i;
+
+export function isValidNpmPackageName(pkgName: string): boolean {
+  return pkgName.length > 0 && pkgName.length <= 214 && VALID_NPM_PKG_RE.test(pkgName);
+}
+
+/**
+ * Extracts package names reported by npm ETARGET ("No matching version found for <pkg>@<spec>").
+ */
+export function extractMissingPackageVersions(logLines: string[]): string[] {
+  const found = new Set<string>();
+  const text = logLines.join('\n');
+  const re = /No matching version found for\s+((?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*)@/gi;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(text)) !== null) {
+    const pkg = match[1].trim();
+    if (isValidNpmPackageName(pkg)) found.add(pkg);
+  }
+  return [...found];
+}
+
+function isPeerDepConflict(logLines: string[]): boolean {
+  const text = logLines.join('\n');
+  return /ERESOLVE|unable to resolve dependency tree|peer dep/i.test(text);
+}
+
+async function hasRequiredFrameworkBin(
+  repoDir: string,
+  framework: PreviewDetection['framework']
+): Promise<boolean> {
+  if (framework === 'nextjs') return exists(path.join(repoDir, 'node_modules', '.bin', 'next'));
+  if (framework === 'vite') return exists(path.join(repoDir, 'node_modules', '.bin', 'vite'));
+  if (framework === 'react-cra') {
+    return exists(path.join(repoDir, 'node_modules', '.bin', 'react-scripts'));
+  }
+  return isDirectory(path.join(repoDir, 'node_modules'));
+}
+
+function lookupLatestNpmVersion(
+  pkgName: string,
+  cwd: string,
+  env: NodeJS.ProcessEnv
+): Promise<string | null> {
+  if (!isValidNpmPackageName(pkgName)) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const child = spawn('npm', ['view', pkgName, 'version'], {
+      cwd,
+      env,
+      shell: false,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let out = '';
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      child.kill('SIGTERM');
+      resolve(null);
+    }, 12_000);
+    child.stdout?.on('data', (d) => {
+      out += d.toString('utf-8');
+    });
+    child.on('error', () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(null);
+    });
+    child.on('close', (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (code !== 0) {
+        resolve(null);
+        return;
+      }
+      const ver = out.trim().split('\n').pop()?.trim() || '';
+      resolve(VALID_SEMVER_RE.test(ver) ? ver : null);
+    });
+  });
+}
+
+async function repairInvalidPackageVersions(
+  repoDir: string,
+  badPackages: string[],
+  state: ActiveProcessState,
+  env: NodeJS.ProcessEnv
+): Promise<string[]> {
+  const pkgPath = path.join(repoDir, 'package.json');
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(await fs.readFile(pkgPath, 'utf-8')) as Record<string, unknown>;
+  } catch {
+    return [];
+  }
+  const sections = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'] as const;
+  const fixed: string[] = [];
+
+  for (const pkgName of badPackages) {
+    const latest = await lookupLatestNpmVersion(pkgName, repoDir, env);
+    if (!latest) continue;
+    const nextSpec = `^${latest}`;
+    let touched = false;
+    for (const sec of sections) {
+      const bucket = parsed[sec];
+      if (!bucket || typeof bucket !== 'object' || Array.isArray(bucket)) continue;
+      const map = bucket as Record<string, unknown>;
+      if (typeof map[pkgName] === 'string' && map[pkgName] !== nextSpec) {
+        const oldSpec = map[pkgName] as string;
+        map[pkgName] = nextSpec;
+        touched = true;
+        appendLog(state, `[masirSaz] اصلاح خودکار نسخه نامعتبر ${pkgName}: ${oldSpec} ← ${nextSpec}`);
+      }
+    }
+    if (touched) fixed.push(`${pkgName}@${nextSpec}`);
+  }
+
+  if (fixed.length > 0) {
+    await fs.writeFile(pkgPath, `${JSON.stringify(parsed, null, 2)}\n`, 'utf-8');
+  }
+  return fixed;
+}
+
+/**
+ * Returns the live port to probe only when a dev_server preview is actually running.
+ * Avoids spurious ECONNREFUSED health-check failures while installing/building/starting.
+ */
+export function resolveLiveHealthCheckPort(
+  state: { status: PreviewStatus; mode: PreviewMode; port: number | null } | null | undefined
+): number | null {
+  if (!state) return null;
+  if (state.status !== 'running' || state.mode !== 'dev_server') return null;
+  return state.port && state.port > 0 ? state.port : null;
+}
+
+function waitForHttpReady(
+  port: number,
+  timeoutMs = 40_000,
+  shouldAbort?: () => boolean
+): Promise<boolean> {
   const start = Date.now();
   return new Promise((resolve) => {
     const attempt = () => {
-      if (Date.now() - start > timeoutMs) {
+      if (shouldAbort?.()) {
         resolve(false);
         return;
       }
+      const remaining = timeoutMs - (Date.now() - start);
+      if (remaining <= 0) {
+        resolve(false);
+        return;
+      }
+      let settled = false;
+      const retry = () => {
+        if (settled) return;
+        settled = true;
+        if (shouldAbort?.()) {
+          resolve(false);
+          return;
+        }
+        setTimeout(attempt, 600);
+      };
       const req = http.get(
-        { host: '127.0.0.1', port, path: '/', timeout: 2000 },
+        { host: '127.0.0.1', port, path: '/', timeout: Math.min(10_000, remaining) },
         (res) => {
           res.resume();
+          if (settled) return;
+          settled = true;
           resolve((res.statusCode ?? 500) < 500);
         }
       );
-      req.on('error', () => setTimeout(attempt, 600));
+      req.on('error', retry);
       req.on('timeout', () => {
         req.destroy();
-        setTimeout(attempt, 600);
+        retry();
       });
     };
     attempt();
@@ -515,6 +689,27 @@ export async function runRepoHealthChecks(
     }
   }
 
+  // Check Tailwind / PostCSS config presence (Next.js won't compile @tailwind without postcss.config.*)
+  if (detection.hasPackageJson && detection.framework === 'nextjs') {
+    const hasTailwindConfig =
+      (await exists(path.join(repoDir, 'tailwind.config.js'))) ||
+      (await exists(path.join(repoDir, 'tailwind.config.ts'))) ||
+      (await exists(path.join(repoDir, 'tailwind.config.mjs'))) ||
+      (await exists(path.join(repoDir, 'tailwind.config.cjs')));
+    const hasPostcssConfig =
+      (await exists(path.join(repoDir, 'postcss.config.js'))) ||
+      (await exists(path.join(repoDir, 'postcss.config.mjs'))) ||
+      (await exists(path.join(repoDir, 'postcss.config.cjs')));
+    if (hasTailwindConfig && !hasPostcssConfig) {
+      checks.push({
+        id: 'postcss-config',
+        label: 'پیکربندی PostCSS برای Tailwind',
+        status: 'fail',
+        detail: 'فایل tailwind.config وجود دارد اما postcss.config.js نیست؛ در Next.js بدون آن استایل‌های Tailwind کامپایل نمی‌شوند.',
+      });
+    }
+  }
+
   // Live HTTP probe if dev server is running
   if (livePort) {
     try {
@@ -564,7 +759,8 @@ export async function getPreviewSnapshot(repoId: string): Promise<PreviewSnapsho
     previewUrl = `/api/repos/${encodeURIComponent(repoId)}/preview-static/`;
   }
 
-  const checks = current?.checks?.length ? current.checks : await runRepoHealthChecks(repoId, current?.port);
+  const livePort = resolveLiveHealthCheckPort(current);
+  const checks = current?.checks?.length ? current.checks : await runRepoHealthChecks(repoId, livePort);
 
   return {
     repoId,
@@ -652,21 +848,63 @@ export async function startRepoPreview(
   void (async () => {
     const safeEnv = buildSafeChildEnv(port);
     try {
-      if (!detection.hasNodeModules) {
+      const needsInstall =
+        !detection.hasNodeModules || !(await hasRequiredFrameworkBin(repoDir, detection.framework));
+      if (needsInstall) {
         state.status = 'installing';
         appendLog(state, '[masirSaz] نصب وابستگی‌ها (ممکن است کمی زمان ببرد)...');
-        const installRes = await runCommandWithLogs(
-          state,
-          repoDir,
-          'npm',
-          ['install', '--no-audit', '--no-fund', '--prefer-offline'],
-          120_000,
-          safeEnv
-        );
-        if (activePreview !== state) return;
-        if (!installRes.ok) {
+        let useLegacyPeerDeps = false;
+        let installedOk = false;
+        const maxAttempts = 4;
+
+        for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+          if (activePreview !== state) return;
+          const logStart = state.logs.length;
+          const installArgs = ['install', '--no-audit', '--no-fund', '--prefer-offline'];
+          if (useLegacyPeerDeps) installArgs.push('--legacy-peer-deps');
+
+          const installRes = await runCommandWithLogs(
+            state,
+            repoDir,
+            'npm',
+            installArgs,
+            180_000,
+            safeEnv
+          );
+          if (activePreview !== state) return;
+          if (installRes.ok) {
+            installedOk = true;
+            break;
+          }
+
+          const attemptLogs = state.logs.slice(logStart);
+          const badPackages = extractMissingPackageVersions(attemptLogs);
+          if (badPackages.length > 0 && attempt < maxAttempts) {
+            appendLog(
+              state,
+              `[masirSaz] نسخه نامعتبر برای ${badPackages.join(', ')} پیدا شد؛ در حال اصلاح خودکار package.json...`
+            );
+            const fixed = await repairInvalidPackageVersions(repoDir, badPackages, state, safeEnv);
+            if (fixed.length > 0) {
+              continue;
+            }
+          }
+
+          if (!useLegacyPeerDeps && isPeerDepConflict(attemptLogs) && attempt < maxAttempts) {
+            useLegacyPeerDeps = true;
+            appendLog(
+              state,
+              '[masirSaz] تداخل نسخه وابستگی‌ها (peer deps) شناسایی شد؛ تلاش مجدد با --legacy-peer-deps...'
+            );
+            continue;
+          }
+          break;
+        }
+
+        if (!installedOk) {
           state.status = 'error';
-          state.error = 'نصب وابستگی‌های پروژه (npm install) با خطا متوقف شد. لاگ‌ها را ببینید.';
+          state.error =
+            'نصب وابستگی‌های پروژه (npm install) با خطا متوقف شد. لاگ‌ها را ببینید یا با دکمه اصلاح AI برطرف کنید.';
           state.checks = await runRepoHealthChecks(repoId, null);
           return;
         }
@@ -678,7 +916,13 @@ export async function startRepoPreview(
       let cmd = 'npm';
       let args: string[];
       if (detection.framework === 'vite' && !detection.scripts.dev?.includes('server.ts')) {
-        args = ['run', 'dev', '--', '--host', '127.0.0.1', '--port', String(port), '--strictPort'];
+        const viteBin = path.join(repoDir, 'node_modules', '.bin', 'vite');
+        if (await exists(viteBin)) {
+          cmd = viteBin;
+          args = ['--host', '127.0.0.1', '--port', String(port), '--strictPort'];
+        } else {
+          args = ['run', 'dev', '--', '--host', '127.0.0.1', '--port', String(port), '--strictPort'];
+        }
       } else if (detection.framework === 'nextjs') {
         cmd = path.join(repoDir, 'node_modules', '.bin', 'next');
         if (!(await exists(cmd))) {
@@ -706,9 +950,11 @@ export async function startRepoPreview(
       state.child = child;
       child.stdout?.on('data', (d) => appendLog(state, d.toString('utf-8')));
       child.stderr?.on('data', (d) => appendLog(state, d.toString('utf-8')));
+      let childExited = false;
       child.on('exit', (code) => {
+        childExited = true;
         if (activePreview !== state) return;
-        if (state.status !== 'stopped') {
+        if (state.status !== 'stopped' && state.status !== 'error') {
           state.status = 'error';
           state.port = null;
           state.error = `فرایند پیش‌نمایش با کد ${code ?? 'نامشخص'} بسته شد. لاگ را بررسی کنید.`;
@@ -716,24 +962,35 @@ export async function startRepoPreview(
         }
       });
 
-      const ready = await waitForHttpReady(port, 45_000);
+      const ready = await waitForHttpReady(
+        port,
+        detection.framework === 'nextjs' ? 75_000 : 60_000,
+        () => activePreview !== state || childExited
+      );
       if (activePreview !== state) {
         stopChild(child);
         return;
       }
       if (!ready) {
+        if (!childExited) {
+          state.status = 'error';
+          state.error = 'سرور پروژه در زمان مجاز روی پورت پاسخ نداد. ممکن است به فایل .env یا دیتابیس نیاز داشته باشد.';
+        }
         stopChild(child);
         state.child = null;
         state.port = null;
-        state.status = 'error';
-        state.error = 'سرور پروژه در زمان مجاز روی پورت پاسخ نداد. ممکن است به فایل .env یا دیتابیس نیاز داشته باشد.';
         state.checks = await runRepoHealthChecks(repoId, null);
         return;
       }
 
+      const liveChecks = await runRepoHealthChecks(repoId, port);
+      if (activePreview !== state) {
+        stopChild(child);
+        return;
+      }
+      state.checks = liveChecks;
       state.status = 'running';
       appendLog(state, '[masirSaz] سرور پیش‌نمایش با موفقیت بالا آمد و آماده تست است!');
-      state.checks = await runRepoHealthChecks(repoId, port);
     } catch (err) {
       if (activePreview !== state) return;
       state.status = 'error';

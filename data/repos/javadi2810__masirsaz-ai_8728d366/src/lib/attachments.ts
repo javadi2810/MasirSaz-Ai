@@ -1,12 +1,12 @@
 import type { ChatAttachment } from '@/types';
 import { makeId } from './storage';
 
-export const MAX_ATTACHMENTS_PER_MESSAGE = 5;
-const MAX_IMAGE_INPUT_BYTES = 8 * 1024 * 1024; // 8 MB before resize
-const MAX_PDF_BYTES = 4 * 1024 * 1024; // 4 MB
-const MAX_TEXT_BYTES = 512 * 1024; // 512 KB raw file
-const MAX_TEXT_CHARS = 50000;
-const MAX_IMAGE_DIM = 1600;
+export const MAX_ATTACHMENTS_PER_MESSAGE = 30;
+const MAX_IMAGE_INPUT_BYTES = 20 * 1024 * 1024; // 20 MB before resize
+const MAX_PDF_BYTES = 10 * 1024 * 1024; // 10 MB
+const MAX_TEXT_BYTES = 1024 * 1024; // 1 MB raw file
+const MAX_TEXT_CHARS = 80000;
+const MAX_IMAGE_DIM = 2048;
 
 const IMAGE_MIME_TYPES = new Set([
   'image/png',
@@ -14,6 +14,14 @@ const IMAGE_MIME_TYPES = new Set([
   'image/webp',
   'image/gif',
 ]);
+
+const IMAGE_EXT_TO_MIME: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+};
 
 const TEXT_EXTENSIONS = new Set([
   '.txt',
@@ -122,7 +130,7 @@ async function compressImageIfNeeded(
           resolve({ data, mimeType: 'image/jpeg', size: blob.size });
         },
         'image/jpeg',
-        0.84
+        0.9
       );
     };
     img.onerror = async () => {
@@ -151,14 +159,15 @@ export async function readFilesAsAttachments(
 
   for (const file of files.slice(0, remaining)) {
     const ext = getFileExtension(file.name);
-    const mime = file.type || '';
+    const mime = file.type || IMAGE_EXT_TO_MIME[ext] || '';
 
     if (IMAGE_MIME_TYPES.has(mime)) {
       if (file.size > MAX_IMAGE_INPUT_BYTES) {
-        errors.push(`حجم تصویر «${file.name}» بیش از ۸ مگابایت است.`);
+        errors.push(`حجم تصویر «${file.name}» بیش از ۲۰ مگابایت است.`);
         continue;
       }
-      const processed = await compressImageIfNeeded(file);
+      const typedFile = file.type ? file : new File([file], file.name || 'image.png', { type: mime });
+      const processed = await compressImageIfNeeded(typedFile);
       attachments.push({
         id: makeId('att'),
         name: file.name || 'image.png',

@@ -12,11 +12,13 @@ const STRIPPED_REQUEST_HEADERS = new Set([
   'x-github-token',
   'transfer-encoding',
   'content-length',
+  'accept-encoding',
 ]);
 
 const STRIPPED_RESPONSE_HEADERS = new Set([
   'x-frame-options',
   'content-security-policy',
+  'content-encoding',
   'transfer-encoding',
   'content-length',
 ]);
@@ -44,6 +46,7 @@ export function buildSafeProxyRequestHeaders(
     safeHeaders['content-length'] = String(bodyLength);
   }
   safeHeaders.host = `127.0.0.1:${targetPort}`;
+  safeHeaders['accept-encoding'] = 'identity';
   return safeHeaders;
 }
 
@@ -63,6 +66,93 @@ export function buildSafeProxyResponseHeaders(
   return headers;
 }
 
+export function rewriteRootRelativeCssUrls(css: string, basePrefix: string): string {
+  const normalizedBase = basePrefix.endsWith('/') ? basePrefix : `${basePrefix}/`;
+  return css.replace(
+    /url\(\s*(['"]?)\/(?!\/|api\/)([^'")]+)\1\s*\)/gi,
+    (_m, quote: string, rest: string) => `url(${quote}${normalizedBase}${rest}${quote})`
+  );
+}
+
+export function rewriteRootRelativeHtmlUrls(html: string, basePrefix: string): string {
+  const normalizedBase = basePrefix.endsWith('/') ? basePrefix : `${basePrefix}/`;
+  let out = html.replace(
+    /\b(href|src|poster|action)=(["'])\/(?!\/|api\/|#)([^"']*)\2/gi,
+    (match, attr: string, quote: string, rest: string) => {
+      // Preserve pure root anchor href="/" -> base directory
+      if (!rest && attr.toLowerCase() === 'href') {
+        return `${attr}=${quote}${normalizedBase}${quote}`;
+      }
+      if (!rest) return match;
+      return `${attr}=${quote}${normalizedBase}${rest}${quote}`;
+    }
+  );
+  // Rewrite inline CSS url('/...')
+  out = out.replace(
+    /(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi,
+    (_m, open: string, body: string, close: string) =>
+      `${open}${rewriteRootRelativeCssUrls(body, normalizedBase)}${close}`
+  );
+  // Rewrite srcset entries starting with /
+  out = out.replace(
+    /\bsrcset=(["'])([^"']+)\1/gi,
+    (_m, quote: string, list: string) => {
+      const rewritten = list
+        .split(',')
+        .map((part) =>
+          part.replace(/^\s*\/(?!\/|api\/)(\S+)/, (_pm, urlPart: string) => ` ${normalizedBase}${urlPart}`)
+        )
+        .join(',');
+      return `srcset=${quote}${rewritten.trim()}${quote}`;
+    }
+  );
+  return out;
+}
+
+/**
+ * Rewrites root-relative Next.js/Vite dev server URLs inside HTML & inline RSC/script payloads
+ * so requests stay routed through `/api/preview-proxy/:repoId/` instead of hitting the host app.
+ */
+export function rewriteDevServerHtmlUrls(html: string, basePrefix: string): string {
+  const normalizedBase = basePrefix.endsWith('/') ? basePrefix : `${basePrefix}/`;
+  let out = rewriteRootRelativeHtmlUrls(html, normalizedBase);
+  // Rewrite plain "/_next/..." and escaped "\/_next\/..." inside Next.js script/RSC payloads
+  out = out.replace(/"\/_next\//g, `"${normalizedBase}_next/`);
+  out = out.replace(/'\/_next\//g, `'${normalizedBase}_next/`);
+  out = out.replace(/\\\/_next\\\//g, `${normalizedBase.replace(/\//g, '\\/')}_next\\/`);
+  // Rewrite Vite client / dev module URLs in inline scripts
+  out = out.replace(/((?:from|import)\s*\(\s*["'])\/(@|src\/|node_modules\/)/g, `$1${normalizedBase}$2`);
+  out = out.replace(/((?:from|import)\s+["'])\/(@|src\/|node_modules\/)/g, `$1${normalizedBase}$2`);
+  return out;
+}
+
+/**
+ * Rewrites root-relative ESM imports emitted by Vite/Next dev servers (e.g. `/@vite/client`, `/src/...`).
+ */
+export function rewriteDevServerJsUrls(js: string, basePrefix: string): string {
+  const normalizedBase = basePrefix.endsWith('/') ? basePrefix : `${basePrefix}/`;
+  let out = js.replace(
+    /(\b(?:from|import)\s*\(\s*["'])\/(?!\/|api\/preview-proxy\/)(@|src\/|node_modules\/|_next\/|assets\/|images\/)/g,
+    `$1${normalizedBase}$2`
+  );
+  out = out.replace(
+    /(\b(?:from|import)\s+["'])\/(?!\/|api\/preview-proxy\/)(@|src\/|node_modules\/|_next\/|assets\/|images\/)/g,
+    `$1${normalizedBase}$2`
+  );
+  out = out.replace(
+    /(\bexport\s+(?:\*|\{[^}]*\})\s+from\s+["'])\/(?!\/|api\/preview-proxy\/)(@|src\/|node_modules\/|_next\/|assets\/|images\/)/g,
+    `$1${normalizedBase}$2`
+  );
+  out = out.replace(/"\/_next\//g, `"${normalizedBase}_next/`);
+  return out;
+}
+
+export function buildPreviewProxyShim(basePrefix: string): string {
+  const normalizedBase = basePrefix.endsWith('/') ? basePrefix : `${basePrefix}/`;
+  const safeBase = JSON.stringify(normalizedBase);
+  return `<script>(function(){var B=${safeBase};var origFetch=window.fetch;if(origFetch){window.fetch=function(input,init){try{if(typeof input==='string'&&input.charAt(0)==='/'&&input.charAt(1)!=='/'&&input.indexOf('/api/preview-proxy/')!==0){input=B+input.slice(1);}else if(input&&typeof input==='object'&&typeof input.url==='string'){var u=new URL(input.url,window.location.origin);if(u.origin===window.location.origin&&u.pathname.charAt(0)==='/'&&u.pathname.indexOf('/api/preview-proxy/')!==0){input=new Request(B+u.pathname.slice(1)+u.search,input);}}}catch(e){}return origFetch.call(this,input,init);};}})();</script>`;
+}
+
 /**
  * Serves a sandboxed, symlink-confined static preview file for a cloned repository.
  */
@@ -78,13 +168,20 @@ export async function handleStaticPreviewRequest(
       res.status(404).send('فایل پیش‌نمایش یافت نشد.');
       return;
     }
+    const baseHref = `/api/repos/${encodeURIComponent(repoId)}/preview-static/`;
     res.setHeader('Content-Type', resolved.mimeType);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'no-store');
     if (resolved.isHtml) {
-      const html = await fs.promises.readFile(resolved.filePath, 'utf-8');
-      const baseTag = `<base href="/api/repos/${encodeURIComponent(repoId)}/preview-static/">`;
-      res.send(injectPreviewHead(html, `${baseTag}${PREVIEW_MONITOR_SCRIPT}`));
+      const rawHtml = await fs.promises.readFile(resolved.filePath, 'utf-8');
+      const rewritten = rewriteRootRelativeHtmlUrls(rawHtml, baseHref);
+      const baseTag = `<base href="${baseHref}">`;
+      res.send(injectPreviewHead(rewritten, `${baseTag}${PREVIEW_MONITOR_SCRIPT}`));
+      return;
+    }
+    if (resolved.filePath.toLowerCase().endsWith('.css')) {
+      const rawCss = await fs.promises.readFile(resolved.filePath, 'utf-8');
+      res.send(rewriteRootRelativeCssUrls(rawCss, baseHref));
       return;
     }
     res.sendFile(resolved.filePath);
@@ -128,17 +225,33 @@ export function handlePreviewProxyRequest(req: ExpressRequest, res: ExpressRespo
       timeout: 25_000,
     },
     (proxyRes) => {
-      const contentType = String(proxyRes.headers['content-type'] || '');
+      const contentType = String(proxyRes.headers['content-type'] || '').toLowerCase();
       const headers = buildSafeProxyResponseHeaders(proxyRes.headers);
-      res.writeHead(proxyRes.statusCode || 200, headers);
-      if (contentType.includes('text/html') && req.method === 'GET') {
+      const basePrefix = `/api/preview-proxy/${encodeURIComponent(repoId)}/`;
+      const isHtml = contentType.includes('text/html') && req.method === 'GET';
+      const isCss = contentType.includes('text/css') && req.method === 'GET';
+      const isJs =
+        (contentType.includes('javascript') || contentType.includes('ecmascript')) &&
+        req.method === 'GET';
+
+      if (isHtml || isCss || isJs) {
         const chunks: Buffer[] = [];
         proxyRes.on('data', (c: Buffer) => chunks.push(c));
         proxyRes.on('end', () => {
-          const rawHtml = Buffer.concat(chunks).toString('utf-8');
-          res.end(injectPreviewHead(rawHtml, PREVIEW_MONITOR_SCRIPT));
+          const rawBody = Buffer.concat(chunks).toString('utf-8');
+          res.writeHead(proxyRes.statusCode || 200, headers);
+          if (isHtml) {
+            const rewritten = rewriteDevServerHtmlUrls(rawBody, basePrefix);
+            const injection = `${buildPreviewProxyShim(basePrefix)}${PREVIEW_MONITOR_SCRIPT}`;
+            res.end(injectPreviewHead(rewritten, injection));
+          } else if (isCss) {
+            res.end(rewriteRootRelativeCssUrls(rawBody, basePrefix));
+          } else {
+            res.end(rewriteDevServerJsUrls(rawBody, basePrefix));
+          }
         });
       } else {
+        res.writeHead(proxyRes.statusCode || 200, headers);
         proxyRes.pipe(res);
       }
     }

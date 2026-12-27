@@ -471,7 +471,8 @@ export function getPoolEntriesForProfile(
 
   if (profile === 'coding') {
     const checked = enabled.filter((e) => e.useForCoding !== false);
-    return checked.length > 0 ? checked : enabled;
+    const backups = enabled.filter((e) => e.useForCoding === false);
+    return [...checked, ...backups];
   }
 
   const simpleChecked = enabled.filter((e) => e.useForSimple !== false);

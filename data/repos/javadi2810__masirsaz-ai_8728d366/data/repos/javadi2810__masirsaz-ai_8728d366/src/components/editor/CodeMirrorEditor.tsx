@@ -71,19 +71,23 @@ interface CodeMirrorEditorProps {
 
 const addedLineDeco = Decoration.line({ class: 'cm-ai-line-added' });
 const modifiedLineDeco = Decoration.line({ class: 'cm-ai-line-modified' });
+const addedLineFlashDeco = Decoration.line({ class: 'cm-ai-line-added cm-ai-line-added-flash' });
+const modifiedLineFlashDeco = Decoration.line({ class: 'cm-ai-line-modified cm-ai-line-modified-flash' });
 
-function buildHighlightExtension(diff?: LineHighlightDiff): Extension {
+function buildHighlightExtension(diff?: LineHighlightDiff, animate = false): Extension {
   if (!diff || (diff.added.length === 0 && diff.modified.length === 0)) {
     return [];
   }
   const addedSet = new Set(diff.added);
   const modifiedSet = new Set(diff.modified);
   const lineEntries: Array<{ line: number; deco: Decoration }> = [];
+  const modDeco = animate ? modifiedLineFlashDeco : modifiedLineDeco;
+  const addDeco = animate ? addedLineFlashDeco : addedLineDeco;
   for (const l of modifiedSet) {
-    if (l >= 1) lineEntries.push({ line: l, deco: modifiedLineDeco });
+    if (l >= 1) lineEntries.push({ line: l, deco: modDeco });
   }
   for (const l of addedSet) {
-    if (l >= 1 && !modifiedSet.has(l)) lineEntries.push({ line: l, deco: addedLineDeco });
+    if (l >= 1 && !modifiedSet.has(l)) lineEntries.push({ line: l, deco: addDeco });
   }
   lineEntries.sort((a, b) => a.line - b.line);
 
@@ -224,69 +228,75 @@ function buildEditorTheme(fontSize: number) {
     {
       '&': {
         height: '100%',
-        backgroundColor: '#0d1117',
-        color: '#e6edf3',
+        backgroundColor: '#0a0b0e',
+        color: '#e4e6eb',
         fontSize: `${fontSize}px`,
       },
       '.cm-scroller': {
         overflow: 'auto',
-        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
-        lineHeight: '1.6',
+        fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+        lineHeight: '1.65',
+        fontVariantNumeric: 'tabular-nums',
       },
       '.cm-content': {
-        padding: '10px 0',
+        padding: '12px 0',
         caretColor: '#00d294',
       },
       '.cm-gutters': {
-        backgroundColor: '#0b0f14',
-        color: '#5c6672',
+        backgroundColor: '#0c0d11',
+        color: '#525866',
         borderRight: '1px solid rgba(255,255,255,0.06)',
         userSelect: 'none',
+        paddingRight: '4px',
       },
       '.cm-activeLine': {
-        backgroundColor: 'rgba(255, 255, 255, 0.04)',
+        backgroundColor: 'rgba(255, 255, 255, 0.032)',
       },
       '.cm-activeLineGutter': {
-        backgroundColor: 'rgba(0, 210, 148, 0.08)',
-        color: '#e6edf3',
+        backgroundColor: 'rgba(0, 210, 148, 0.07)',
+        color: '#e4e6eb',
       },
       '.cm-selectionBackground, &.cm-focused .cm-selectionBackground, ::selection': {
-        backgroundColor: 'rgba(0, 210, 148, 0.25) !important',
+        backgroundColor: 'rgba(0, 210, 148, 0.22) !important',
       },
       '.cm-cursor, .cm-dropCursor': {
         borderLeftColor: '#00d294',
+        borderLeftWidth: '1.5px',
       },
       '.cm-panels': {
-        backgroundColor: '#161b22',
-        color: '#e6edf3',
-        borderBottom: '1px solid rgba(255,255,255,0.08)',
+        backgroundColor: '#111216',
+        color: '#e4e6eb',
+        borderBottom: '1px solid rgba(255,255,255,0.07)',
       },
       '.cm-panels.cm-panels-top': {
-        borderBottom: '1px solid rgba(255,255,255,0.1)',
+        borderBottom: '1px solid rgba(255,255,255,0.08)',
       },
       '.cm-textfield': {
         backgroundColor: '#09090b',
-        color: '#f4f4f5',
-        border: '1px solid rgba(255,255,255,0.15)',
-        borderRadius: '4px',
-        padding: '2px 6px',
+        color: '#f4f4f6',
+        border: '1px solid rgba(255,255,255,0.12)',
+        borderRadius: '6px',
+        padding: '3px 8px',
       },
       '.cm-button': {
         backgroundImage: 'none',
-        backgroundColor: '#27272a',
-        color: '#f4f4f5',
-        border: '1px solid rgba(255,255,255,0.14)',
-        borderRadius: '4px',
-        padding: '2px 8px',
+        backgroundColor: '#1f2027',
+        color: '#f4f4f6',
+        border: '1px solid rgba(255,255,255,0.12)',
+        borderRadius: '6px',
+        padding: '3px 9px',
         cursor: 'pointer',
       },
+      '.cm-line': {
+        transition: 'background-color 220ms cubic-bezier(0.16, 1, 0.3, 1)',
+      },
       '.cm-line.cm-ai-line-added': {
-        backgroundColor: 'rgba(0, 210, 148, 0.14)',
-        boxShadow: 'inset 3px 0 0 #00d294',
+        backgroundColor: 'rgba(0, 210, 148, 0.12)',
+        boxShadow: 'inset 2.5px 0 0 #00d294',
       },
       '.cm-line.cm-ai-line-modified': {
-        backgroundColor: 'rgba(245, 158, 11, 0.15)',
-        boxShadow: 'inset 3px 0 0 #f59e0b',
+        backgroundColor: 'rgba(245, 158, 11, 0.13)',
+        boxShadow: 'inset 2.5px 0 0 #f59e0b',
       },
     },
     { dark: true }
@@ -367,7 +377,9 @@ export function CodeMirrorEditor({
         themeCompRef.current.of(buildEditorTheme(fontSize)),
         wrapCompRef.current.of(wordWrap ? EditorView.lineWrapping : []),
         readOnlyCompRef.current.of(EditorState.readOnly.of(readOnly)),
-        highlightCompRef.current.of(buildHighlightExtension(highlightedLines)),
+        highlightCompRef.current.of(
+          buildHighlightExtension(highlightedLines, Boolean(scrollRequestId))
+        ),
         ...getLanguageExtension(filePath),
         keymap.of([
           {
@@ -453,27 +465,53 @@ export function CodeMirrorEditor({
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
+    const shouldFlash = Boolean(
+      scrollRequestId &&
+        highlightedLines &&
+        (highlightedLines.added.length > 0 || highlightedLines.modified.length > 0)
+    );
     view.dispatch({
-      effects: highlightCompRef.current.reconfigure(buildHighlightExtension(highlightedLines)),
+      effects: highlightCompRef.current.reconfigure(
+        buildHighlightExtension(highlightedLines, shouldFlash)
+      ),
     });
-  }, [highlightedLines, filePath]);
+  }, [highlightedLines, scrollRequestId, filePath]);
 
   useEffect(() => {
     const view = viewRef.current;
     if (!view || !scrollToLine || scrollToLine < 1) return;
     const clampedLine = Math.min(scrollToLine, view.state.doc.lines);
     const lineObj = view.state.doc.line(clampedLine);
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
     view.dispatch({
       selection: { anchor: lineObj.from },
       effects: EditorView.scrollIntoView(lineObj.from, { y: 'center' }),
     });
+
+    if (!prefersReduced) {
+      window.requestAnimationFrame(() => {
+        const coords = view.coordsAtPos(lineObj.from);
+        if (!coords) return;
+        const scrollerRect = view.scrollDOM.getBoundingClientRect();
+        const delta = coords.top - scrollerRect.top - scrollerRect.height * 0.35;
+        if (Math.abs(delta) > 24) {
+          view.scrollDOM.scrollTo({
+            top: Math.max(0, view.scrollDOM.scrollTop + delta),
+            behavior: 'smooth',
+          });
+        }
+      });
+    }
   }, [scrollToLine, scrollRequestId, filePath]);
 
   return (
     <div
       ref={containerRef}
       dir="ltr"
-      className="h-full w-full overflow-hidden bg-[#0d1117]"
+      className="h-full w-full overflow-hidden bg-[#0a0b0e]"
     />
   );
 }

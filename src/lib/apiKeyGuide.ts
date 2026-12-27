@@ -275,16 +275,16 @@ export const API_KEY_GUIDES: ApiKeyGuideEntry[] = [
     badgeTone: 'indigo',
     summary:
       'با یک کلید واحد به مدل‌های متعدد از طریق درگاه سریع Vercel دسترسی دارید؛ کاملاً سازگار با استخر چند کلید masirSaz.',
-    portalUrl: 'https://vercel.com/dashboard',
-    portalLabel: 'ورود به Vercel Dashboard',
+    portalUrl: 'https://vercel.com/javadi2810/~/ai-gateway/api-keys',
+    portalLabel: 'باز کردن صفحه API Keys در Vercel AI Gateway',
     keyPrefix: 'vck_...',
     targetProvider: 'custom',
     baseUrl: 'https://ai-gateway.vercel.sh/v1',
     recommendedModel: 'openai/gpt-oss-120b',
     steps: [
       {
-        title: 'وارد داشبورد Vercel شوید',
-        detail: 'از لینک بالا وارد حساب Vercel خود شوید و بخش AI Gateway را باز کنید.',
+        title: 'وارد صفحه API Keys در Vercel AI Gateway شوید',
+        detail: 'از لینک بالا مستقیماً صفحه کلیدهای AI Gateway را در حساب Vercel خود باز کنید.',
       },
       {
         title: 'کلید API Gateway بسازید',
@@ -298,6 +298,7 @@ export const API_KEY_GUIDES: ApiKeyGuideEntry[] = [
     ],
     tips: [
       'آدرس Base URL باید دقیقاً https://ai-gateway.vercel.sh/v1 باشد.',
+      'Vercel حتی برای استفاده از اعتبار رایگان AI Gateway ثبت کارت بانکی (Credit Card) در داشبورد خود را الزامی می‌کند؛ اگر کارت ندارید از Gemini، Groq، OpenRouter (مدل‌های رایگان) یا Cerebras استفاده کنید.',
       'می‌توانید این کلید را کنار Gemini و Groq در استخر چند کلید قرار دهید تا در حالت Failover یا Synthesize کار کند.',
     ],
   },
@@ -342,16 +343,16 @@ export const API_KEY_GUIDES: ApiKeyGuideEntry[] = [
     badgeTone: 'emerald',
     summary:
       'سرویس سریع و سازگار با OpenAI؛ گزینه خوبی برای پشتیبان خودکار در کنار Gemini و Groq.',
-    portalUrl: 'https://cloud.sambanova.ai/',
-    portalLabel: 'ورود به SambaNova Cloud',
+    portalUrl: 'https://cloud.sambanova.ai/apis',
+    portalLabel: 'باز کردن صفحه API Keys در SambaNova Cloud',
     keyPrefix: 'کلید SambaNova',
     targetProvider: 'custom',
     baseUrl: 'https://api.sambanova.ai/v1',
     recommendedModel: 'gpt-oss-120b',
     steps: [
       {
-        title: 'وارد SambaNova Cloud شوید',
-        detail: 'حساب بسازید یا وارد پنل توسعه‌دهندگان شوید.',
+        title: 'وارد صفحه APIs در SambaNova Cloud شوید',
+        detail: 'از لینک بالا مستقیماً صفحه کلیدهای API را در پنل SambaNova باز کنید.',
       },
       {
         title: 'کلید API بسازید',
@@ -364,7 +365,8 @@ export const API_KEY_GUIDES: ApiKeyGuideEntry[] = [
       },
     ],
     tips: [
-      'آدرس Base URL دقیقاً https://api.sambanova.ai/v1 است.',
+      'آدرس Base URL باید دقیقاً https://api.sambanova.ai/v1 باشد (نه cloud.sambanova.ai/apis). سرور در صورت واردکردن اشتباهی آدرس پنل، آن را خودکار اصلاح می‌کند.',
+      'سهمیه رایگان SambaNova روزانه محدود است (معمولاً حدود ۲۰ درخواست در روز روی هر مدل)؛ پس از پرشدن سهمیه با خطای 429 مواجه می‌شوید.',
     ],
   },
   {

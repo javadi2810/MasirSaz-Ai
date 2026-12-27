@@ -226,7 +226,7 @@ export function EditorRoadmapPanel({
                 onClick={onGoToRoadmapTab}
                 className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#00d294] hover:opacity-90 text-[#09090b] text-[10.5px] font-bold cursor-pointer"
               >
-                <span>راهنمای اجرا، گیت‌هاب، دپلوی و بک‌اند</span>
+                <span>راهنمای اجرا، دپلوی، بک‌اند و مدیا</span>
               </button>
             )}
           </div>

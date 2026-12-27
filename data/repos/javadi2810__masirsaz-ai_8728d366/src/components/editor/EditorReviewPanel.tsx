@@ -13,14 +13,22 @@ import {
 } from 'lucide-react';
 import type { IssueItem, ProjectReview } from '@/types';
 
+export interface ReviewIssueRef {
+  issue: IssueItem;
+  stepNumber: number;
+  totalOpen: number;
+  totalCount: number;
+}
+
 interface EditorReviewPanelProps {
   review?: ProjectReview;
   syncing?: boolean;
   reviewing?: boolean;
   modifiedCount?: number;
+  activeIssueId?: string | null;
   onToggleIssueResolved: (issueId: string) => void;
   onOpenFile: (path: string) => void;
-  onFixIssueInAI: (title: string, prompt: string) => void;
+  onFixIssueInAI: (title: string, prompt: string, issueMeta?: { issueId: string }) => void;
   onSyncProgress?: () => void;
   onRunReview?: () => void;
 }
@@ -46,7 +54,7 @@ const SEVERITY_LABEL: Record<string, string> = {
   low: 'جزئی',
 };
 
-function buildIssuePrompt(issue: IssueItem): string {
+export function buildIssuePrompt(issue: IssueItem): string {
   const parts = [
     `این ایراد گزارش‌شده در نقد و بررسی کد را دقیق و تمیز برطرف کن:\nعنوان: ${issue.title}`,
   ];
@@ -59,11 +67,31 @@ function buildIssuePrompt(issue: IssueItem): string {
   return parts.join('\n\n');
 }
 
+export function findNextOpenIssue(
+  review?: ProjectReview,
+  excludeIssueId?: string
+): ReviewIssueRef | null {
+  const raw = Array.isArray(review?.issues) ? review!.issues : [];
+  const sorted = [...raw].sort(
+    (a, b) => (SEVERITY_ORDER[a.severity] ?? 9) - (SEVERITY_ORDER[b.severity] ?? 9)
+  );
+  const openList = sorted.filter((i) => i.status !== 'resolved' && i.id !== excludeIssueId);
+  if (openList.length === 0) return null;
+  const resolvedCount = sorted.filter((i) => i.status === 'resolved' || i.id === excludeIssueId).length;
+  return {
+    issue: openList[0],
+    stepNumber: Math.min(sorted.length, resolvedCount + 1),
+    totalOpen: openList.length,
+    totalCount: sorted.length,
+  };
+}
+
 export function EditorReviewPanel({
   review,
   syncing = false,
   reviewing = false,
   modifiedCount = 0,
+  activeIssueId = null,
   onToggleIssueResolved,
   onOpenFile,
   onFixIssueInAI,
@@ -81,6 +109,8 @@ export function EditorReviewPanel({
 
   const openCount = issues.filter((i) => i.status !== 'resolved').length;
   const resolvedCount = issues.filter((i) => i.status === 'resolved').length;
+  const nextIssueRef = useMemo(() => findNextOpenIssue(review), [review]);
+  const progressPercent = issues.length > 0 ? Math.round((resolvedCount / issues.length) * 100) : 0;
 
   const visible = useMemo(() => {
     if (filter === 'open') return issues.filter((i) => i.status !== 'resolved');
@@ -94,9 +124,15 @@ export function EditorReviewPanel({
       <div className="p-2.5 border-b border-white/[0.08] space-y-2 shrink-0 bg-[#121215]">
         <div className="flex items-center justify-between text-[11px]">
           <span className="font-semibold text-zinc-200">نقد و ایرادات کد</span>
-          <span className="text-[10px] font-mono text-zinc-400 tabular-nums">
-            {openCount} باز · {resolvedCount} حله
+          <span className="text-[10px] font-mono text-[#00d294] tabular-nums">
+            {resolvedCount}/{issues.length} ({progressPercent}%)
           </span>
+        </div>
+        <div className="h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+          <div
+            className="h-full bg-[#00d294] transition-all"
+            style={{ width: `${progressPercent}%` }}
+          />
         </div>
 
         <div className="grid grid-cols-2 gap-1.5">
@@ -152,6 +188,55 @@ export function EditorReviewPanel({
 
       {/* Issues List */}
       <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-2">
+        {nextIssueRef ? (
+          <div className="rounded-lg border border-[#00d294]/40 bg-[#00d294]/[0.07] p-2.5 space-y-2 transition-colors">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-bold text-[#00d294] shrink-0">
+                ایراد بعدی پیشنهادی ({nextIssueRef.stepNumber}/{nextIssueRef.totalCount})
+              </span>
+              <span
+                className={`px-1.5 py-px rounded border text-[9px] font-bold shrink-0 ${
+                  SEVERITY_STYLE[nextIssueRef.issue.severity] || SEVERITY_STYLE.medium
+                }`}
+              >
+                {SEVERITY_LABEL[nextIssueRef.issue.severity] || nextIssueRef.issue.severity}
+              </span>
+            </div>
+            <p className="text-[11.5px] font-semibold text-zinc-100 leading-5">
+              {nextIssueRef.issue.title}
+            </p>
+            {activeIssueId === nextIssueRef.issue.id && (
+              <p className="text-[10px] text-emerald-300 leading-4">
+                متصل به AI — پس از اعمال تغییرات خودکار تیک می‌خورد.
+              </p>
+            )}
+            <button
+              type="button"
+              onClick={() =>
+                onFixIssueInAI(
+                  nextIssueRef.issue.title,
+                  buildIssuePrompt(nextIssueRef.issue),
+                  { issueId: nextIssueRef.issue.id }
+                )
+              }
+              className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#00d294] hover:opacity-90 text-[#09090b] text-[10.5px] font-bold cursor-pointer"
+            >
+              <Wrench className="w-3 h-3" />
+              <span>رفع با AI Code Editor</span>
+            </button>
+          </div>
+        ) : issues.length > 0 ? (
+          <div className="rounded-lg border border-[#00d294]/45 bg-[#00d294]/[0.1] p-3 text-center space-y-1">
+            <CheckCircle2 className="w-5 h-5 text-[#00d294] mx-auto" />
+            <p className="text-[11.5px] font-bold text-[#00d294]">
+              همه ایرادات نقد و بررسی رفع شدند!
+            </p>
+            <p className="text-[10px] text-zinc-300 leading-4">
+              تمام {issues.length} مورد بررسی و تیک زده شده‌اند.
+            </p>
+          </div>
+        ) : null}
+
         {review?.critique?.nextPriority && (
           <div className="rounded-lg border border-amber-500/30 bg-amber-500/[0.06] p-2.5 text-[10.5px] text-amber-200 leading-5">
             <span className="font-bold block mb-0.5">اولویت فعلی:</span>
@@ -243,15 +328,22 @@ export function EditorReviewPanel({
                 )}
 
                 {!resolved && (
-                  <div className="pr-6 pt-0.5">
+                  <div className="pr-6 pt-0.5 flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => onFixIssueInAI(issue.title, buildIssuePrompt(issue))}
+                      onClick={() =>
+                        onFixIssueInAI(issue.title, buildIssuePrompt(issue), {
+                          issueId: issue.id,
+                        })
+                      }
                       className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#00d294]/35 bg-[#00d294]/10 hover:bg-[#00d294]/20 text-[10px] font-semibold text-[#00d294] cursor-pointer"
                     >
                       <Wrench className="w-2.5 h-2.5" />
                       <span>رفع با AI</span>
                     </button>
+                    {activeIssueId === issue.id && (
+                      <span className="text-[9.5px] text-emerald-300">متصل به AI</span>
+                    )}
                   </div>
                 )}
               </div>

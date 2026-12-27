@@ -1,6 +1,8 @@
 'use client';
 
 import {
+  Blocks,
+  Bot,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -11,6 +13,7 @@ import {
   MessageSquare,
   Pencil,
   Trash2,
+  User,
 } from 'lucide-react';
 import type { IdeaItem, PriorityLevel, RoadmapPhase, StageItem } from '@/types';
 import { resolveStageIdeas } from '@/lib/storage';
@@ -110,7 +113,7 @@ export function RoadmapStageCard({
               onClick={(e) => e.stopPropagation()}
             >
               <span className="inline-flex items-center gap-1 text-[11px] text-zinc-500 dark:text-[#a1a1aa]">
-                <Lightbulb className="w-3 h-3 text-amber-500" />
+                <Lightbulb className="w-3 h-3 text-emerald-600 dark:text-[#00d294]" />
                 <span>مربوط به:</span>
               </span>
               {linkedIdeas.map((li) => (
@@ -121,7 +124,7 @@ export function RoadmapStageCard({
                     if (li.id && onJumpToIdea) onJumpToIdea(li.id);
                   }}
                   title={li.title || `ایده #${li.number}`}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-amber-500/30 bg-amber-500/[0.08] text-[11px] text-emerald-700 dark:text-[#00d294] hover:bg-emerald-500/15 transition-colors cursor-pointer max-w-[240px]"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-emerald-500/30 dark:border-[#00d294]/30 bg-emerald-500/[0.08] text-[11px] text-emerald-700 dark:text-[#00d294] hover:bg-emerald-500/15 transition-colors cursor-pointer max-w-[240px]"
                 >
                   <span dir="ltr" className="font-mono font-semibold shrink-0">
                     #{li.number}
@@ -183,6 +186,57 @@ export function RoadmapStageCard({
 
       {isExpanded && (
         <div className="px-4 pb-4 pt-3 border-t border-zinc-200/80 dark:border-white/[0.08] space-y-4">
+          {((stage.stackTags && stage.stackTags.length > 0) ||
+            (stage.skillsUsed && stage.skillsUsed.length > 0)) && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              {(stage.stackTags || []).map((t) => (
+                <span
+                  key={t}
+                  dir="ltr"
+                  className="px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-white/[0.06] border border-zinc-200 dark:border-white/[0.08] font-mono text-zinc-700 dark:text-zinc-300"
+                >
+                  {t}
+                </span>
+              ))}
+              {(stage.skillsUsed || []).map((sk) => (
+                <span
+                  key={sk}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-500/10 border border-sky-500/25 text-sky-700 dark:text-sky-300"
+                >
+                  <Blocks className="w-3 h-3" />
+                  <span>{sk}</span>
+                </span>
+              ))}
+            </div>
+          )}
+
+          {(stage.aiTask || stage.userTask) && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {stage.aiTask && (
+                <div className="rounded-lg border border-emerald-500/25 bg-emerald-50/50 dark:bg-[#00d294]/[0.05] p-3 space-y-1">
+                  <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700 dark:text-[#00d294]">
+                    <Bot className="w-3.5 h-3.5 shrink-0" />
+                    <span>هوش مصنوعی چیکار می‌کنه</span>
+                  </div>
+                  <p className="text-xs text-zinc-700 dark:text-zinc-300 leading-6">
+                    {stage.aiTask}
+                  </p>
+                </div>
+              )}
+              {stage.userTask && (
+                <div className="rounded-lg border border-amber-500/30 bg-amber-50/50 dark:bg-amber-950/15 p-3 space-y-1">
+                  <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                    <User className="w-3.5 h-3.5 shrink-0" />
+                    <span>تو باید چیکار کنی</span>
+                  </div>
+                  <p className="text-xs text-zinc-700 dark:text-zinc-300 leading-6">
+                    {stage.userTask}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
           {stage.acceptanceCriteria && stage.acceptanceCriteria.length > 0 && (
             <div className="space-y-1.5">
               <span className="text-xs font-medium text-zinc-700 dark:text-[#f4f4f5]">

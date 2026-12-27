@@ -2259,7 +2259,7 @@ export function MasirSazApp() {
                 onAutoLinkIdeas={() => void handleAutoLinkIdeasToRoadmap()}
                 onSaveLaunchGuide={(launchGuide) => {
                   updateProjectById(boundId, (p) => ({ ...p, launchGuide }));
-                  showToast('راهنمای اجرا، گیت‌هاب، دپلوی و بک‌اند ذخیره شد.');
+                  showToast('راهنمای اجرا، گیت‌هاب، دپلوی، بک‌اند و ذخیره مدیا ذخیره شد.');
                 }}
                 onRunInCodeEditor={(stage) => {
                   const owningPhase = (activeProject.roadmap?.phases || []).find((ph) =>

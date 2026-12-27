@@ -21,6 +21,11 @@ export interface EditStageTarget {
 export interface PendingEditorPrompt {
   title: string;
   prompt: string;
+  phaseId?: string;
+  stageId?: string;
+  issueId?: string;
+  designIssueId?: string;
+  backendSectionId?: string;
 }
 
 export interface PendingPullRisk {

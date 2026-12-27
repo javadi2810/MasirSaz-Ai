@@ -338,6 +338,11 @@ export function formatBackendAnalysisContext(backendAnalysis: unknown): string {
     summary?: string;
     stack?: string[];
     sections?: Array<{ name?: string; status?: string; done?: boolean }>;
+    beginnerSummary?: {
+      doneWell?: string[];
+      missingOrNeedsWork?: string[];
+      whatToDoRightNow?: string[];
+    };
   };
   const sections = Array.isArray(ba.sections) ? ba.sections : [];
   const connected = sections.filter((s) => s.status === 'connected').length;
@@ -350,6 +355,15 @@ export function formatBackendAnalysisContext(backendAnalysis: unknown): string {
       ? `بخش‌ها: ${connected} متصل | ${partial} ناقص | ${disconnected} متصل‌نشده`
       : '',
     ba.summary ? `خلاصه: ${String(ba.summary).slice(0, 500)}` : '',
+    ba.beginnerSummary?.doneWell?.length
+      ? `چیزهایی که الان درست شده: ${ba.beginnerSummary.doneWell.slice(0, 5).join(' | ')}`
+      : '',
+    ba.beginnerSummary?.missingOrNeedsWork?.length
+      ? `چیزهایی که هنوز ناقصه: ${ba.beginnerSummary.missingOrNeedsWork.slice(0, 5).join(' | ')}`
+      : '',
+    ba.beginnerSummary?.whatToDoRightNow?.length
+      ? `قدم‌های فوری کاربر: ${ba.beginnerSummary.whatToDoRightNow.slice(0, 5).join(' | ')}`
+      : '',
   ].filter(Boolean);
   return lines.join('\n');
 }

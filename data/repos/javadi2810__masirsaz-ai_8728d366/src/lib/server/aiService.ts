@@ -62,7 +62,7 @@ const ALLOWED_IMAGE_MIMES = new Set([
 function sanitizeAttachments(raw?: ChatAttachmentInput[]): SanitizedAttachment[] {
   if (!Array.isArray(raw) || raw.length === 0) return [];
   const out: SanitizedAttachment[] = [];
-  for (const item of raw.slice(0, 5)) {
+  for (const item of raw.slice(0, 30)) {
     if (!item || typeof item !== 'object') continue;
     const name = String(item.name || 'attachment').slice(0, 120);
     const mime = String(item.mimeType || '').trim().toLowerCase();
@@ -70,7 +70,7 @@ function sanitizeAttachments(raw?: ChatAttachmentInput[]): SanitizedAttachment[]
     if (item.kind === 'image' && ALLOWED_IMAGE_MIMES.has(mime) && typeof item.data === 'string') {
       const clean = item.data.includes(',') ? item.data.split(',').pop() || '' : item.data;
       const b64 = clean.replace(/\s+/g, '');
-      if (b64.length > 0 && b64.length <= 8_500_000) {
+      if (b64.length > 0 && b64.length <= 20_000_000) {
         out.push({ name, mimeType: mime, kind: 'image', data: b64 });
       }
       continue;
@@ -79,7 +79,7 @@ function sanitizeAttachments(raw?: ChatAttachmentInput[]): SanitizedAttachment[]
     if (item.kind === 'pdf' && mime === 'application/pdf' && typeof item.data === 'string') {
       const clean = item.data.includes(',') ? item.data.split(',').pop() || '' : item.data;
       const b64 = clean.replace(/\s+/g, '');
-      if (b64.length > 0 && b64.length <= 6_000_000) {
+      if (b64.length > 0 && b64.length <= 14_000_000) {
         out.push({ name, mimeType: 'application/pdf', kind: 'pdf', data: b64 });
       }
       continue;
@@ -90,7 +90,7 @@ function sanitizeAttachments(raw?: ChatAttachmentInput[]): SanitizedAttachment[]
         name,
         mimeType: mime || 'text/plain',
         kind: 'text',
-        textContent: item.textContent.slice(0, 50_000),
+        textContent: item.textContent.slice(0, 80_000),
       });
     }
   }
@@ -194,7 +194,7 @@ function validateCustomBaseUrl(rawUrl?: string): string {
   return normalizeCustomBaseUrl(cleaned);
 }
 
-function sanitizeKeyPoolArray(rawPool: unknown, maxItems = 200): AIKeyPoolItem[] {
+function sanitizeKeyPoolArray(rawPool: unknown, maxItems = 500): AIKeyPoolItem[] {
   if (!Array.isArray(rawPool)) return [];
   const allowed: Array<Exclude<AIProvider, 'server_gemini'>> = [
     'gemini',
@@ -226,11 +226,11 @@ function sanitizeKeyPoolArray(rawPool: unknown, maxItems = 200): AIKeyPoolItem[]
 
 function decodeKeyPoolHeader(rawHeader: string | string[] | undefined): AIKeyPoolItem[] {
   const str = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
-  if (!str || typeof str !== 'string' || str.length > 64_000) return [];
+  if (!str || typeof str !== 'string' || str.length > 128_000) return [];
   try {
     const json = Buffer.from(str.trim(), 'base64').toString('utf-8');
     const parsed = JSON.parse(json) as unknown;
-    return sanitizeKeyPoolArray(parsed, 100);
+    return sanitizeKeyPoolArray(parsed, 500);
   } catch {
     return [];
   }
@@ -261,14 +261,16 @@ export function extractAIConfigFromRequest(
     : typeof apiKeyHeader === 'string'
     ? apiKeyHeader
     : undefined;
-  const cleanedApiKey = rawApiKey ? sanitizeApiKey(rawApiKey) : '';
+  const bodyApiKey =
+    typeof bodyConfig?.apiKey === 'string' ? bodyConfig.apiKey : undefined;
+  const cleanedApiKey = sanitizeApiKey(rawApiKey || bodyApiKey || '');
   const apiKey = cleanedApiKey || undefined;
 
   const model = typeof bodyConfig?.model === 'string' ? bodyConfig.model.trim() : undefined;
   const baseUrl = typeof bodyConfig?.baseUrl === 'string' ? bodyConfig.baseUrl.trim() : undefined;
 
   // Prefer unlimited JSON body keyPool so HTTP header size limits never drop keys.
-  const bodyPool = sanitizeKeyPoolArray(bodyConfig?.keyPool, 200);
+  const bodyPool = sanitizeKeyPoolArray(bodyConfig?.keyPool, 500);
   const keyPool = bodyPool.length > 0 ? bodyPool : decodeKeyPoolHeader(headers['x-ai-key-pool']);
 
   const modeHeader = Array.isArray(headers['x-ai-multi-mode'])
@@ -309,7 +311,77 @@ export function getCandidateCooldownKey(cfg: AIConfigInput): string {
   return `${cfg.provider}::${cfg.baseUrl || ''}::${cfg.model || ''}::${keyHash}`;
 }
 
+export function isFreeTierZeroQuotaError(err: unknown): boolean {
+  const { combinedLower } = extractSdkErrorDetails(err);
+  return (
+    combinedLower.includes('limit: 0') ||
+    combinedLower.includes('limit:0') ||
+    combinedLower.includes('0 requests per day') ||
+    (combinedLower.includes('free tier') &&
+      (combinedLower.includes('rate limit') ||
+        combinedLower.includes('quota') ||
+        combinedLower.includes('limit') ||
+        combinedLower.includes('exceeded') ||
+        combinedLower.includes('upgrade your tier')))
+  );
+}
+
+export function isHardQuotaOrBillingError(err: unknown): boolean {
+  if (isFreeTierZeroQuotaError(err)) return true;
+  const { statusCode, combinedLower } = extractSdkErrorDetails(err);
+  return (
+    statusCode === 402 ||
+    combinedLower.includes('insufficient_quota') ||
+    combinedLower.includes('credit balance') ||
+    combinedLower.includes('billing') ||
+    combinedLower.includes('payment required') ||
+    combinedLower.includes('prepayment') ||
+    combinedLower.includes('exceeded your current quota')
+  );
+}
+
+export function isBurstRateLimitError(err: unknown): boolean {
+  if (isHardQuotaOrBillingError(err)) return false;
+  const { statusCode, combinedLower } = extractSdkErrorDetails(err);
+  return (
+    statusCode === 429 ||
+    combinedLower.includes('rate limit') ||
+    combinedLower.includes('resource_exhausted') ||
+    combinedLower.includes('too many requests') ||
+    combinedLower.includes('quota')
+  );
+}
+
+export function isTransientServerError(err: unknown): boolean {
+  const { statusCode, combinedLower } = extractSdkErrorDetails(err);
+  if (statusCode === 502 || statusCode === 503 || statusCode === 504 || statusCode === 529) {
+    return true;
+  }
+  return (
+    combinedLower.includes('high demand') ||
+    combinedLower.includes('overloaded') ||
+    combinedLower.includes('temporarily unavailable') ||
+    combinedLower.includes('try again') ||
+    combinedLower.includes('econnreset') ||
+    combinedLower.includes('etimedout') ||
+    combinedLower.includes('fetch failed')
+  );
+}
+
+export function isParseOrEmptyResponseError(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
+  return (
+    msg.includes('ساختار json') ||
+    msg.includes('پاسخ خالی') ||
+    msg.includes('ناقص قطع شد') ||
+    msg.includes('تصویری از سرویس دریافت نشد')
+  );
+}
+
 export function classifyCooldownMs(err: unknown): number {
+  if (isParseOrEmptyResponseError(err)) {
+    return 0;
+  }
   const { statusCode, combinedLower } = extractSdkErrorDetails(err);
   if (
     statusCode === 401 ||
@@ -319,22 +391,21 @@ export function classifyCooldownMs(err: unknown): number {
     combinedLower.includes('location is not supported') ||
     combinedLower.includes('permission_denied')
   ) {
-    return 5 * 60 * 1000;
+    return 2 * 60 * 1000;
   }
-  if (
-    statusCode === 429 ||
-    combinedLower.includes('rate limit') ||
-    combinedLower.includes('quota') ||
-    combinedLower.includes('resource_exhausted')
-  ) {
-    return 90 * 1000;
+  if (isHardQuotaOrBillingError(err)) {
+    return 2 * 60 * 1000;
   }
-  return 45 * 1000;
+  if (isBurstRateLimitError(err)) {
+    return 10 * 1000;
+  }
+  return 8 * 1000;
 }
 
 export function markCandidateCooldown(cfg: AIConfigInput, err: unknown, durationMs?: number): void {
-  const id = getCandidateCooldownKey(cfg);
   const ttl = durationMs ?? classifyCooldownMs(err);
+  if (ttl <= 0) return;
+  const id = getCandidateCooldownKey(cfg);
   const msg = err instanceof Error ? err.message : String(err || 'خطا');
   providerKeyCooldowns.set(id, { until: Date.now() + ttl, reason: msg.slice(0, 120) });
 }
@@ -562,6 +633,15 @@ export function formatProviderError(
     );
   }
 
+  if (isFreeTierZeroQuotaError(rawErr)) {
+    const isImageModel = /image|imagen|banana/i.test(model);
+    return new Error(
+      isImageModel
+        ? `مدل تولید تصویر «${model}» در پلن رایگان (Free Tier) سهمیه صفر دارد. برای فعال شدن تولید تصویر، یک کلید Gemini دارای اعتبار/Billing فعال انتخاب کنید.`
+        : `مدل «${model}» در پلن رایگان (Free Tier) سهمیه ندارد. یک کلید دارای اعتبار/Billing فعال انتخاب کنید یا از مدل رایگان مثل gemini-3.5-flash-lite استفاده کنید.`
+    );
+  }
+
   if (
     statusCode === 429 ||
     combinedLower.includes('429') ||
@@ -569,8 +649,11 @@ export function formatProviderError(
     combinedLower.includes('resource_exhausted') ||
     combinedLower.includes('quota')
   ) {
+    const isImageModel = /image|imagen|banana/i.test(model);
     return new Error(
-      `سقف درخواست (Rate Limit / Quota) برای مدل «${model}» پر شده است. کمی بعد دوباره تلاش کنید یا از کلید/مدل دیگری (مثل gemini-3.5-flash-lite) استفاده کنید.`
+      isImageModel
+        ? `سقف درخواست (Rate Limit / Quota) برای مدل تصویرساز «${model}» پر شده است. کمی بعد دوباره تلاش کنید یا کلید Gemini دارای اعتبار (Billing) دیگری اضافه کنید.`
+        : `سقف درخواست (Rate Limit / Quota) برای مدل «${model}» پر شده است. کمی بعد دوباره تلاش کنید یا از کلید/مدل دیگری (مثل gemini-3.5-flash-lite) استفاده کنید.`
     );
   }
 
@@ -602,6 +685,7 @@ export function formatProviderError(
 }
 
 function isRetryableGeminiError(err: unknown): boolean {
+  if (isFreeTierZeroQuotaError(err)) return false;
   const { statusCode, combinedLower } = extractSdkErrorDetails(err);
   if (statusCode === 429 || statusCode === 503 || statusCode === 404) return true;
   if (
@@ -626,6 +710,19 @@ function isRetryableGeminiError(err: unknown): boolean {
     combinedLower.includes('invalid model') ||
     combinedLower.includes('unknown model')
   );
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function parseRetryAfterMs(headerVal: string | null): number {
+  if (!headerVal) return 0;
+  const secs = Number(headerVal);
+  if (Number.isFinite(secs) && secs > 0) {
+    return Math.min(secs * 1000, 4500);
+  }
+  return 0;
 }
 
 async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
@@ -735,7 +832,7 @@ export async function runSingleAIText(params: {
   jsonMode?: boolean;
   timeoutMs?: number;
 }): Promise<string> {
-  const { config, systemInstruction, messages, jsonMode, timeoutMs = 38_000 } = params;
+  const { config, systemInstruction, messages, jsonMode, timeoutMs = 90_000 } = params;
 
   if (config.provider === 'server_gemini' || config.provider === 'gemini') {
     const apiKey =
@@ -814,11 +911,11 @@ export async function runSingleAIText(params: {
         | { type: 'document'; mime_type: string; data: string }
       > = [{ type: 'text', text: conversationText }];
 
-      // Attach binary image/PDF parts (prioritize recent messages up to 6 total media items)
+      // Attach binary image/PDF parts (prioritize recent messages up to 30 total media items)
       const mediaItems: SanitizedAttachment[] = [];
-      for (let i = normalizedMessages.length - 1; i >= 0 && mediaItems.length < 6; i--) {
+      for (let i = normalizedMessages.length - 1; i >= 0 && mediaItems.length < 30; i--) {
         const m = normalizedMessages[i];
-        for (let j = m.attachments.length - 1; j >= 0 && mediaItems.length < 6; j--) {
+        for (let j = m.attachments.length - 1; j >= 0 && mediaItems.length < 30; j--) {
           const att = m.attachments[j];
           if ((att.kind === 'image' || att.kind === 'pdf') && att.data) {
             mediaItems.unshift(att);
@@ -826,55 +923,66 @@ export async function runSingleAIText(params: {
         }
       }
 
-      for (const att of mediaItems) {
-        if (!att.data) continue;
+      mediaItems.forEach((att, idx) => {
+        if (!att.data) return;
+        const label = `[${att.kind === 'image' ? 'تصویر' : 'PDF'} شماره ${idx + 1}: ${att.name}]`;
+        blocks.push({ type: 'text', text: label });
         if (att.kind === 'image') {
           blocks.push({ type: 'image', mime_type: att.mimeType, data: att.data });
         } else if (att.kind === 'pdf') {
           blocks.push({ type: 'document', mime_type: 'application/pdf', data: att.data });
         }
-      }
+      });
       geminiInput = blocks;
     }
 
     let lastError: unknown = null;
     for (let i = 0; i < candidateModels.length; i++) {
       const modelName = candidateModels[i];
-      try {
-        const interaction = await withTimeout(
-          ai.interactions.create({
-            model: modelName,
-            system_instruction: systemInstruction,
-            input: geminiInput,
-            store: false,
-            ...(jsonMode
-              ? {
-                  response_format: {
-                    type: 'text' as const,
-                    mime_type: 'application/json',
-                  },
-                }
-              : {}),
-          }),
-          timeoutMs,
-          modelName
-        );
+      for (let transientAttempt = 0; transientAttempt < 3; transientAttempt++) {
+        try {
+          const interaction = await withTimeout(
+            ai.interactions.create({
+              model: modelName,
+              system_instruction: systemInstruction,
+              input: geminiInput,
+              store: false,
+              ...(jsonMode
+                ? {
+                    response_format: {
+                      type: 'text' as const,
+                      mime_type: 'application/json',
+                    },
+                  }
+                : {}),
+            }),
+            timeoutMs,
+            modelName
+          );
 
-        const text = extractGeminiOutputText(interaction);
-        if (!text) {
-          throw new Error('پاسخ خالی از هوش مصنوعی دریافت شد.');
-        }
-        return text;
-      } catch (err) {
-        lastError = err;
-        const canRetry = i < candidateModels.length - 1 && isRetryableGeminiError(err);
-        if (canRetry) {
-          if (config.provider === 'server_gemini' && modelName === SERVER_GEMINI_PRIMARY) {
-            serverPrimaryCooldownUntil = Date.now() + 2 * 60 * 1000;
+          const text = extractGeminiOutputText(interaction);
+          if (!text) {
+            throw new Error('پاسخ خالی از هوش مصنوعی دریافت شد.');
           }
-          continue;
+          return text;
+        } catch (err) {
+          lastError = err;
+          if (
+            transientAttempt < 2 &&
+            (isBurstRateLimitError(err) || isTransientServerError(err))
+          ) {
+            await sleepMs(1000 * (transientAttempt + 1));
+            continue;
+          }
+          const canRetry = i < candidateModels.length - 1 && isRetryableGeminiError(err);
+          if (canRetry) {
+            if (config.provider === 'server_gemini' && modelName === SERVER_GEMINI_PRIMARY) {
+              serverPrimaryCooldownUntil = Date.now() + 15 * 1000;
+            }
+            break;
+          }
+          throw formatProviderError(config.provider, modelName, err);
         }
-        throw formatProviderError(config.provider, modelName, err);
       }
     }
     throw formatProviderError(
@@ -904,13 +1012,18 @@ export async function runSingleAIText(params: {
         return { role: m.role, content: text };
       }
       const contentBlocks: Array<Record<string, unknown>> = [];
+      let mediaIdx = 0;
       for (const att of m.attachments) {
         if (att.kind === 'image' && att.data) {
+          mediaIdx += 1;
+          contentBlocks.push({ type: 'text', text: `[تصویر شماره ${mediaIdx}: ${att.name}]` });
           contentBlocks.push({
             type: 'image',
             source: { type: 'base64', media_type: att.mimeType, data: att.data },
           });
         } else if (att.kind === 'pdf' && att.data) {
+          mediaIdx += 1;
+          contentBlocks.push({ type: 'text', text: `[PDF شماره ${mediaIdx}: ${att.name}]` });
           contentBlocks.push({
             type: 'document',
             source: { type: 'base64', media_type: 'application/pdf', data: att.data },
@@ -921,41 +1034,65 @@ export async function runSingleAIText(params: {
       return { role: m.role, content: contentBlocks };
     });
 
-    const res = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': apiKey,
-        'anthropic-version': '2023-06-01',
-      },
-      signal: AbortSignal.timeout(timeoutMs),
-      body: JSON.stringify({
-        model,
-        max_tokens: 8192,
-        system: systemInstruction,
-        messages: anthropicMessages,
-      }),
-    });
-
-    const data = (await res.json().catch(() => ({}))) as {
-      content?: Array<{ type: string; text?: string }>;
-      error?: unknown;
+    const callAnthropic = async (maxTokens: number) => {
+      const res = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': apiKey,
+          'anthropic-version': '2023-06-01',
+        },
+        signal: AbortSignal.timeout(timeoutMs),
+        body: JSON.stringify({
+          model,
+          max_tokens: maxTokens,
+          system: systemInstruction,
+          messages: anthropicMessages,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        content?: Array<{ type: string; text?: string }>;
+        error?: unknown;
+      };
+      return { res, data };
     };
-    if (!res.ok) {
+
+    let maxTokens = 16_384;
+    let lastAnthropicErr: Error | null = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const { res, data } = await callAnthropic(maxTokens);
+      if (res.ok) {
+        const text = (data.content || [])
+          .filter((c) => c.type === 'text' && c.text)
+          .map((c) => c.text)
+          .join('')
+          .trim();
+        if (!text) throw new Error('پاسخ خالی از Claude دریافت شد.');
+        return text;
+      }
       const rawMsg = extractErrorMessageFromJson(data, `خطا در ارتباط با Claude (${res.status})`);
-      throw formatProviderError(
-        'anthropic',
-        model,
-        Object.assign(new Error(`${res.status} ${rawMsg}`), { statusCode: res.status })
-      );
+      if (
+        res.status === 400 &&
+        maxTokens > 8192 &&
+        rawMsg.toLowerCase().includes('max_tokens')
+      ) {
+        maxTokens = 8192;
+        continue;
+      }
+      const wrapped = Object.assign(new Error(`${res.status} ${rawMsg}`), { statusCode: res.status });
+      lastAnthropicErr = formatProviderError('anthropic', model, wrapped);
+      if (
+        attempt < 2 &&
+        (res.status === 429 || res.status === 529 || res.status === 503 || res.status === 502) &&
+        !isHardQuotaOrBillingError(wrapped)
+      ) {
+        const waitMs = parseRetryAfterMs(res.headers.get('retry-after')) || 1200 * (attempt + 1);
+        await sleepMs(waitMs);
+        continue;
+      }
+      throw lastAnthropicErr;
     }
-    const text = (data.content || [])
-      .filter((c) => c.type === 'text' && c.text)
-      .map((c) => c.text)
-      .join('')
-      .trim();
-    if (!text) throw new Error('پاسخ خالی از Claude دریافت شد.');
-    return text;
+    throw lastAnthropicErr || new Error('خطا در ارتباط با Claude.');
   }
 
   // OpenAI or OpenAI-compatible custom HTTPS endpoint
@@ -1079,10 +1216,13 @@ export async function runSingleAIText(params: {
       role: m.role,
       content: [
         { type: 'text', text },
-        ...images.map((img) => ({
-          type: 'image_url',
-          image_url: { url: `data:${img.mimeType};base64,${img.data}` },
-        })),
+        ...images.flatMap((img, idx) => [
+          { type: 'text', text: `[تصویر شماره ${idx + 1}: ${img.name}]` },
+          {
+            type: 'image_url',
+            image_url: { url: `data:${img.mimeType};base64,${img.data}`, detail: 'high' },
+          },
+        ]),
       ],
     };
   });
@@ -1115,48 +1255,57 @@ export async function runSingleAIText(params: {
   let lastModelErr: unknown = null;
   for (let i = 0; i < modelCandidates.length; i++) {
     const candidateModel = modelCandidates[i];
-    let { res, data } = await callOpenAICompatible(candidateModel, Boolean(jsonMode));
-    if (!res.ok && jsonMode && (res.status === 400 || res.status === 422)) {
-      const msg = extractErrorMessageFromJson(data, '').toLowerCase();
-      if (
-        msg.includes('response_format') ||
-        msg.includes('json_object') ||
-        msg.includes('json mode') ||
-        msg.includes('structured') ||
-        msg.includes('not supported')
-      ) {
-        ({ res, data } = await callOpenAICompatible(candidateModel, false));
+    for (let attempt = 0; attempt < 3; attempt++) {
+      let { res, data } = await callOpenAICompatible(candidateModel, Boolean(jsonMode));
+      if (!res.ok && jsonMode && (res.status === 400 || res.status === 422)) {
+        const msg = extractErrorMessageFromJson(data, '').toLowerCase();
+        if (
+          msg.includes('response_format') ||
+          msg.includes('json_object') ||
+          msg.includes('json mode') ||
+          msg.includes('structured') ||
+          msg.includes('not supported')
+        ) {
+          ({ res, data } = await callOpenAICompatible(candidateModel, false));
+        }
       }
+
+      if (res.ok) {
+        const text = data.choices?.[0]?.message?.content?.trim();
+        if (!text) throw new Error('پاسخ خالی از سرویس هوش مصنوعی دریافت شد.');
+        return text;
+      }
+
+      const rawMsg = extractErrorMessageFromJson(data, `خطا در ارتباط با سرویس هوش مصنوعی (${res.status})`);
+      const lowerErr = rawMsg.toLowerCase();
+      const wrapped = Object.assign(new Error(`${res.status} ${rawMsg}`), { statusCode: res.status });
+      lastModelErr = formatProviderError(config.provider, candidateModel, wrapped);
+
+      if (
+        attempt < 2 &&
+        (res.status === 429 || res.status === 503 || res.status === 502 || res.status === 504) &&
+        !isHardQuotaOrBillingError(wrapped)
+      ) {
+        const waitMs = parseRetryAfterMs(res.headers.get('retry-after')) || 1200 * (attempt + 1);
+        await sleepMs(waitMs);
+        continue;
+      }
+
+      const isModelError =
+        res.status === 404 ||
+        lowerErr.includes('decommission') ||
+        lowerErr.includes('deprecated') ||
+        lowerErr.includes('model_not_found') ||
+        lowerErr.includes('no endpoints found') ||
+        lowerErr.includes('does not exist') ||
+        lowerErr.includes('invalid model') ||
+        (res.status === 400 && lowerErr.includes('model'));
+
+      if (isModelError && i < modelCandidates.length - 1) {
+        break;
+      }
+      throw lastModelErr;
     }
-
-    if (res.ok) {
-      const text = data.choices?.[0]?.message?.content?.trim();
-      if (!text) throw new Error('پاسخ خالی از سرویس هوش مصنوعی دریافت شد.');
-      return text;
-    }
-
-    const rawMsg = extractErrorMessageFromJson(data, `خطا در ارتباط با سرویس هوش مصنوعی (${res.status})`);
-    const lowerErr = rawMsg.toLowerCase();
-    const isModelError =
-      res.status === 404 ||
-      lowerErr.includes('decommission') ||
-      lowerErr.includes('deprecated') ||
-      lowerErr.includes('model_not_found') ||
-      lowerErr.includes('no endpoints found') ||
-      lowerErr.includes('does not exist') ||
-      lowerErr.includes('invalid model') ||
-      (res.status === 400 && lowerErr.includes('model'));
-
-    lastModelErr = formatProviderError(
-      config.provider,
-      candidateModel,
-      Object.assign(new Error(`${res.status} ${rawMsg}`), { statusCode: res.status })
-    );
-
-    if (isModelError && i < modelCandidates.length - 1) {
-      continue;
-    }
-    throw lastModelErr;
   }
 
   throw lastModelErr instanceof Error
@@ -1290,7 +1439,7 @@ export async function runAITextWithMeta(params: {
     const targetSuccesses = Math.min(3, candidates.length);
     const successes: Array<{ label: string; cfg: AIConfigInput; text: string }> = [];
     let cursor = 0;
-    const draftTimeout = Math.min(params.timeoutMs ?? 32_000, 32_000);
+    const draftTimeout = Math.max(params.timeoutMs ?? 90_000, 90_000);
 
     // Pull replacement candidates automatically whenever an AI hits a rate limit or fails.
     while (successes.length < targetSuccesses && cursor < candidates.length) {
@@ -1332,7 +1481,7 @@ export async function runAITextWithMeta(params: {
         params.jsonMode
           ? 'خروجی نهایی باید دقیقاً همان ساختار JSON خواسته‌شده و کاملاً معتبر باشد (بدون هیچ متن اضافه‌ای بیرون از JSON).'
           : 'خروجی نهایی را تمیز، دقیق و به فارسی روان بنویس و اشاره کن چند دیدگاه ترکیب شده‌اند.',
-        ...successes.map((s, idx) => `\n=== دیدگاه ${idx + 1} (${s.label}) ===\n${s.text.slice(0, 14_000)}`),
+        ...successes.map((s, idx) => `\n=== دیدگاه ${idx + 1} (${s.label}) ===\n${s.text.slice(0, 32_000)}`),
       ].join('\n');
 
       try {
@@ -1341,7 +1490,7 @@ export async function runAITextWithMeta(params: {
           systemInstruction: params.systemInstruction,
           messages: [{ role: 'user', content: synthesisPrompt }],
           jsonMode: params.jsonMode,
-          timeoutMs: Math.min(params.timeoutMs ?? 35_000, 35_000),
+          timeoutMs: Math.max(params.timeoutMs ?? 90_000, 90_000),
         });
         return {
           text: synthesized,

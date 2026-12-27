@@ -46,9 +46,10 @@ const QUICK_URLS = [
   { label: 'Gemini (رایگان)', url: 'https://aistudio.google.com/apikey', base: 'بدون Base URL' },
   { label: 'Groq (سریع و رایگان)', url: 'https://console.groq.com/keys', base: 'https://api.groq.com/openai/v1' },
   { label: 'OpenRouter (چندمدلی)', url: 'https://openrouter.ai/keys', base: 'https://openrouter.ai/api/v1' },
-  { label: 'Vercel AI Gateway', url: 'https://vercel.com/dashboard', base: 'https://ai-gateway.vercel.sh/v1' },
+  { label: 'Vercel AI Gateway', url: 'https://vercel.com/javadi2810/~/ai-gateway/api-keys', base: 'https://ai-gateway.vercel.sh/v1' },
   { label: 'Cerebras (فوق‌سریع)', url: 'https://cloud.cerebras.ai/', base: 'https://api.cerebras.ai/v1' },
-  { label: 'SambaNova Cloud', url: 'https://cloud.sambanova.ai/', base: 'https://api.sambanova.ai/v1' },
+  { label: 'SambaNova Cloud', url: 'https://cloud.sambanova.ai/apis', base: 'https://api.sambanova.ai/v1' },
+  { label: 'FreeModel (OpenAI-Compatible)', url: 'https://freemodel.in/dashboard/api-keys', base: 'https://freemodel.in/v1' },
   { label: 'DeepSeek (اقتصادی)', url: 'https://platform.deepseek.com/api_keys', base: 'https://api.deepseek.com/v1' },
 ];
 

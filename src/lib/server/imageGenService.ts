@@ -23,6 +23,32 @@ export type AllowedImageAspectRatio =
   | '3:2'
   | '2:3';
 
+export interface ReferenceImageInput {
+  mimeType: string;
+  data: string;
+}
+
+const VALID_REF_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+
+export function sanitizeReferenceImages(raw: unknown): ReferenceImageInput[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ReferenceImageInput[] = [];
+  for (const item of raw) {
+    if (out.length >= 3) break;
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as { mimeType?: unknown; mime_type?: unknown; data?: unknown };
+    const rawData = typeof obj.data === 'string' ? obj.data.trim() : '';
+    const cleanedData = rawData.includes(',') && rawData.startsWith('data:')
+      ? rawData.slice(rawData.indexOf(',') + 1).trim()
+      : rawData;
+    if (!cleanedData || cleanedData.length < 32) continue;
+    const rawMime = String(obj.mimeType || obj.mime_type || 'image/jpeg').trim().toLowerCase();
+    const mimeType = VALID_REF_MIMES.has(rawMime) ? rawMime : 'image/jpeg';
+    out.push({ mimeType, data: cleanedData });
+  }
+  return out;
+}
+
 export const ALLOWED_ASPECT_RATIOS = new Set<string>([
   '1:1',
   '16:9',
@@ -167,6 +193,39 @@ export function resolveImageCandidates(config?: AIConfigInput): ImageKeyCandidat
       cfg,
     });
   };
+
+  const explicitFromImagePool = Array.isArray(config?.imageKeyPool)
+    ? config.imageKeyPool.filter((entry) => entry?.apiKey?.trim() && entry.useForImage === true)
+    : [];
+  const explicitFromKeyPool = Array.isArray(config?.keyPool)
+    ? config.keyPool.filter((entry) => entry?.apiKey?.trim() && entry.useForImage === true)
+    : [];
+  const hasExplicitImageSelection =
+    config?.hasExplicitImageKeys === true ||
+    explicitFromImagePool.length > 0 ||
+    explicitFromKeyPool.length > 0;
+
+  if (hasExplicitImageSelection) {
+    const dedicatedList =
+      explicitFromImagePool.length > 0
+        ? explicitFromImagePool
+        : explicitFromKeyPool.length > 0
+        ? explicitFromKeyPool
+        : (config?.imageKeyPool || []).filter((entry) => entry?.apiKey?.trim());
+
+    for (let i = 0; i < dedicatedList.length; i += 1) {
+      const entry = dedicatedList[i];
+      pushCandidate({
+        label: entry.label || `${entry.provider} #${i + 1}`,
+        provider: entry.provider,
+        apiKey: entry.apiKey,
+        model: entry.model,
+        baseUrl: entry.baseUrl,
+      });
+    }
+
+    return orderCandidatesByHealth(list);
+  }
 
   if (config && config.provider !== 'server_gemini' && config.apiKey?.trim()) {
     const activeLabel =
@@ -447,6 +506,7 @@ async function runGeminiImageCandidate(params: {
   candidate: ImageKeyCandidate;
   prompt: string;
   aspectRatio: AllowedImageAspectRatio;
+  referenceImages: ReferenceImageInput[];
   timeoutMs: number;
 }): Promise<{ buffer: Buffer; base64: string; mimeType: string; modelUsed: string }> {
   const models: string[] = [];
@@ -465,6 +525,18 @@ async function runGeminiImageCandidate(params: {
     },
   });
 
+  const geminiInput =
+    params.referenceImages.length > 0
+      ? [
+          ...params.referenceImages.map((img) => ({
+            type: 'image' as const,
+            mime_type: img.mimeType,
+            data: img.data,
+          })),
+          { type: 'text' as const, text: params.prompt },
+        ]
+      : params.prompt;
+
   let lastErr: unknown = null;
   for (const modelName of models) {
     const maxTries = 3;
@@ -473,7 +545,7 @@ async function runGeminiImageCandidate(params: {
         const interaction = await ai.interactions.create(
           {
             model: modelName,
-            input: params.prompt,
+            input: geminiInput,
             response_format: {
               type: 'image',
               aspect_ratio: params.aspectRatio,
@@ -516,6 +588,7 @@ async function runOpenAIImageCandidate(params: {
   candidate: ImageKeyCandidate;
   prompt: string;
   aspectRatio: AllowedImageAspectRatio;
+  referenceImages: ReferenceImageInput[];
   timeoutMs: number;
 }): Promise<{ buffer: Buffer; base64: string; mimeType: string; modelUsed: string }> {
   const models: string[] = [];
@@ -530,27 +603,57 @@ async function runOpenAIImageCandidate(params: {
   for (const modelName of models) {
     const isDalle3 = modelName.toLowerCase().includes('dall-e');
     const size = mapAspectRatioToSize(params.aspectRatio, isDalle3 ? 'dalle3' : 'gpt-image');
-    const body: Record<string, unknown> = {
-      model: modelName,
-      prompt: params.prompt,
-      n: 1,
-      size,
-      ...(isDalle3 ? { response_format: 'b64_json' } : {}),
-    };
 
     try {
-      const json = await fetchJsonWithTimeout(
-        'https://api.openai.com/v1/images/generations',
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${params.candidate.apiKey}`,
+      let json: unknown;
+      if (params.referenceImages.length > 0 && !isDalle3) {
+        const form = new FormData();
+        form.append('model', modelName);
+        form.append('prompt', params.prompt);
+        form.append('n', '1');
+        form.append('size', size);
+        const firstRef = params.referenceImages[0];
+        const ext = firstRef.mimeType.includes('png')
+          ? 'png'
+          : firstRef.mimeType.includes('webp')
+          ? 'webp'
+          : 'jpg';
+        const refBytes = Buffer.from(firstRef.data, 'base64');
+        form.append(
+          'image',
+          new Blob([refBytes], { type: firstRef.mimeType }),
+          `reference.${ext}`
+        );
+        json = await fetchJsonWithTimeout(
+          'https://api.openai.com/v1/images/edits',
+          {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${params.candidate.apiKey}` },
+            body: form,
           },
-          body: JSON.stringify(body),
-        },
-        params.timeoutMs
-      );
+          params.timeoutMs
+        );
+      } else {
+        const body: Record<string, unknown> = {
+          model: modelName,
+          prompt: params.prompt,
+          n: 1,
+          size,
+          ...(isDalle3 ? { response_format: 'b64_json' } : {}),
+        };
+        json = await fetchJsonWithTimeout(
+          'https://api.openai.com/v1/images/generations',
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${params.candidate.apiKey}`,
+            },
+            body: JSON.stringify(body),
+          },
+          params.timeoutMs
+        );
+      }
       const extracted = await extractImageFromOpenAIResponse(json, params.timeoutMs);
       if (!extracted) {
         throw new Error('تصویری از سرویس دریافت نشد. لطفاً توضیح دیگری امتحان کنید.');
@@ -571,6 +674,7 @@ async function runCustomImageCandidate(params: {
   candidate: ImageKeyCandidate;
   prompt: string;
   aspectRatio: AllowedImageAspectRatio;
+  referenceImages: ReferenceImageInput[];
   timeoutMs: number;
 }): Promise<{ buffer: Buffer; base64: string; mimeType: string; modelUsed: string }> {
   const apiRoot = stripChatCompletionsSuffix(params.candidate.baseUrl || '');
@@ -596,34 +700,49 @@ async function runCustomImageCandidate(params: {
 
     let lastErr: unknown = null;
     for (const modelName of models) {
-      // 1) Preferred OpenRouter unified image endpoint
-      const endpoints: Array<{ url: string; body: Record<string, unknown> }> = [
-        {
-          url: `${apiRoot}/images`,
-          body: {
-            model: modelName,
-            prompt: params.prompt,
-            aspect_ratio: params.aspectRatio,
-          },
+      const chatContent =
+        params.referenceImages.length > 0
+          ? [
+              ...params.referenceImages.map((img) => ({
+                type: 'image_url',
+                image_url: { url: `data:${img.mimeType};base64,${img.data}` },
+              })),
+              { type: 'text', text: params.prompt },
+            ]
+          : params.prompt;
+
+      const chatEp = {
+        url: `${apiRoot}/chat/completions`,
+        body: {
+          model: modelName,
+          messages: [{ role: 'user', content: chatContent }],
+          modalities: ['image', 'text'],
         },
-        {
-          url: `${apiRoot}/images/generations`,
-          body: {
-            model: modelName,
-            prompt: params.prompt,
-            n: 1,
-            size: mapAspectRatioToSize(params.aspectRatio, 'gpt-image'),
-          },
-        },
-        {
-          url: `${apiRoot}/chat/completions`,
-          body: {
-            model: modelName,
-            messages: [{ role: 'user', content: params.prompt }],
-            modalities: ['image', 'text'],
-          },
-        },
-      ];
+      };
+
+      const endpoints: Array<{ url: string; body: Record<string, unknown> }> =
+        params.referenceImages.length > 0
+          ? [chatEp]
+          : [
+              {
+                url: `${apiRoot}/images`,
+                body: {
+                  model: modelName,
+                  prompt: params.prompt,
+                  aspect_ratio: params.aspectRatio,
+                },
+              },
+              {
+                url: `${apiRoot}/images/generations`,
+                body: {
+                  model: modelName,
+                  prompt: params.prompt,
+                  n: 1,
+                  size: mapAspectRatioToSize(params.aspectRatio, 'gpt-image'),
+                },
+              },
+              chatEp,
+            ];
 
       for (const ep of endpoints) {
         try {
@@ -691,6 +810,7 @@ async function runCustomImageCandidate(params: {
 export async function generateImageBuffer(params: {
   prompt: string;
   aspectRatio?: string;
+  referenceImages?: ReferenceImageInput[];
   config?: AIConfigInput;
   timeoutMs?: number;
 }): Promise<{
@@ -707,11 +827,14 @@ export async function generateImageBuffer(params: {
     throw new Error('لطفاً توضیح تصویر را وارد کنید.');
   }
   const aspectRatio = normalizeAspectRatio(params.aspectRatio);
+  const referenceImages = sanitizeReferenceImages(params.referenceImages);
   const candidates = resolveImageCandidates(params.config);
 
   if (candidates.length === 0) {
     throw new Error(
-      'هیچ کلید API دارای قابلیت تولید تصویر فعال نیست. یک کلید Gemini دارای اعتبار (Billing)، OpenAI، OpenRouter یا سرویس دلخواه سازگار با /images/generations در تنظیمات اضافه کنید (سرویس‌های متنی مثل Anthropic/Groq/DeepSeek API تصویرساز ندارند).'
+      params.config?.hasExplicitImageKeys
+        ? 'کلیدهایی که در تنظیمات برای «تولید عکس» انتخاب کرده‌اید قابلیت تولید تصویر ندارند یا غیرفعال هستند. یک کلید Gemini دارای اعتبار (Billing)، OpenAI، OpenRouter یا سرویس دلخواه سازگار با /images/generations را برای «تولید عکس» فعال کنید.'
+        : 'هیچ کلید API دارای قابلیت تولید تصویر فعال نیست. یک کلید Gemini دارای اعتبار (Billing)، OpenAI، OpenRouter یا سرویس دلخواه سازگار با /images/generations در تنظیمات اضافه کنید (سرویس‌های متنی مثل Anthropic/Groq/DeepSeek API تصویرساز ندارند).'
     );
   }
 
@@ -729,6 +852,7 @@ export async function generateImageBuffer(params: {
               candidate,
               prompt,
               aspectRatio,
+              referenceImages,
               timeoutMs: perAttemptTimeout,
             })
           : candidate.provider === 'openai'
@@ -736,12 +860,14 @@ export async function generateImageBuffer(params: {
               candidate,
               prompt,
               aspectRatio,
+              referenceImages,
               timeoutMs: perAttemptTimeout,
             })
           : await runCustomImageCandidate({
               candidate,
               prompt,
               aspectRatio,
+              referenceImages,
               timeoutMs: perAttemptTimeout,
             });
 

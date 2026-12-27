@@ -12,20 +12,22 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import {
+  downloadCommitArchiveApi,
+  downloadCommitFileApi,
+  downloadRepoZipApi,
   fetchRepoCommitsWithFilesApi,
-  getCommitArchiveDownloadUrl,
-  getCommitFileDownloadUrl,
-  getRepoDownloadZipUrl,
   type CommitWithFilesItem,
 } from '@/lib/api';
+import type { AISettings } from '@/types';
 
 interface RecentCommitsDownloadCardProps {
   repoId: string;
   lastSyncedAt?: string;
+  settings?: AISettings;
 }
 
 const STATUS_BADGE: Record<string, { label: string; cls: string }> = {
-  modified: { label: 'M', cls: 'bg-amber-500/20 text-amber-300' },
+  modified: { label: 'M', cls: 'bg-zinc-200 dark:bg-white/[0.12] text-zinc-800 dark:text-zinc-200' },
   added: { label: 'A', cls: 'bg-emerald-500/20 text-emerald-300' },
   renamed: { label: 'R', cls: 'bg-sky-500/20 text-sky-300' },
   deleted: { label: 'D', cls: 'bg-rose-500/20 text-rose-300' },
@@ -34,11 +36,13 @@ const STATUS_BADGE: Record<string, { label: string; cls: string }> = {
 export function RecentCommitsDownloadCard({
   repoId,
   lastSyncedAt,
+  settings,
 }: RecentCommitsDownloadCardProps) {
   const [commits, setCommits] = useState<CommitWithFilesItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [expandedHash, setExpandedHash] = useState<string>('');
+  const [downloadingKey, setDownloadingKey] = useState<string>('');
 
   const loadCommits = async () => {
     setLoading(true);
@@ -63,25 +67,77 @@ export function RecentCommitsDownloadCard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [repoId, lastSyncedAt]);
 
+  const handleDownloadWorkingTree = async () => {
+    if (downloadingKey) return;
+    setDownloadingKey('current');
+    setError('');
+    try {
+      await downloadRepoZipApi(repoId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'خطا در ساخت و دانلود فایل ZIP پروژه.');
+    } finally {
+      setDownloadingKey('');
+    }
+  };
+
+  const handleDownloadCommitFullZip = async (hash: string) => {
+    if (downloadingKey) return;
+    setDownloadingKey(`commit:${hash}`);
+    setError('');
+    try {
+      await downloadCommitArchiveApi(repoId, hash, settings);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'خطا در دانلود نسخه کامل پروژه در این کامیت.'
+      );
+    } finally {
+      setDownloadingKey('');
+    }
+  };
+
+  const handleDownloadCommitFile = async (hash: string, filePath: string) => {
+    const key = `file:${hash}:${filePath}`;
+    if (downloadingKey) return;
+    setDownloadingKey(key);
+    setError('');
+    try {
+      await downloadCommitFileApi(repoId, hash, filePath, settings);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'خطا در دانلود این فایل.');
+    } finally {
+      setDownloadingKey('');
+    }
+  };
+
   return (
     <section className="rounded-[20px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#18181b] p-3.5 sm:p-5 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <Archive className="w-4 h-4 text-emerald-600 dark:text-[#00d294] shrink-0" />
-          <h2 className="text-[13px] sm:text-sm font-semibold text-slate-900 dark:text-slate-100">
-            دانلود فایل‌های ۲ کامیت قبلی و نسخه ویرایش‌شده
-          </h2>
+        <div className="space-y-0.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <Archive className="w-4 h-4 text-emerald-600 dark:text-[#00d294] shrink-0" />
+            <h2 className="text-[13px] sm:text-sm font-semibold text-slate-900 dark:text-slate-100">
+              دانلود کامل پروژه (نسخه فعلی ویرایش‌شده و تا ۲ کامیت قبل)
+            </h2>
+          </div>
+          <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+            دکمه ZIP کنار هر کامیت، کل فایل‌های کامل پروژه را در همان کامیت (نه فقط فایل‌های تغییریافته) دانلود می‌کند.
+          </p>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <a
-            href={getRepoDownloadZipUrl(repoId)}
-            download
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 dark:bg-[#00d294] hover:opacity-90 text-white dark:text-[#09090b] text-[11px] font-bold whitespace-nowrap"
+          <button
+            type="button"
+            disabled={downloadingKey !== ''}
+            onClick={() => void handleDownloadWorkingTree()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 dark:bg-[#00d294] hover:opacity-90 disabled:opacity-60 text-white dark:text-[#09090b] text-[11px] font-bold whitespace-nowrap cursor-pointer"
           >
-            <Download className="w-3.5 h-3.5" />
-            <span>دانلود نسخه فعلی / ویرایش‌شده (ZIP)</span>
-          </a>
+            {downloadingKey === 'current' ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Download className="w-3.5 h-3.5" />
+            )}
+            <span>دانلود کامل نسخه فعلی / ویرایش‌شده (ZIP)</span>
+          </button>
           <button
             type="button"
             disabled={loading}
@@ -113,6 +169,7 @@ export function RecentCommitsDownloadCard({
         <div className="space-y-2">
           {commits.map((commit, idx) => {
             const isOpen = expandedHash === commit.fullHash;
+            const isDownloadingCommit = downloadingKey === `commit:${commit.fullHash}`;
             const roleLabel =
               idx === 0 ? 'آخرین کامیت (HEAD)' : idx === 1 ? 'کامیت قبلی (۱ قبل)' : '۲ کامیت قبل';
             return (
@@ -128,7 +185,7 @@ export function RecentCommitsDownloadCard({
                   >
                     <GitCommitHorizontal
                       className={`w-4 h-4 shrink-0 ${
-                        idx === 0 ? 'text-emerald-600 dark:text-[#00d294]' : 'text-amber-500'
+                        idx === 0 ? 'text-emerald-600 dark:text-[#00d294]' : 'text-zinc-400'
                       }`}
                     />
                     <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold bg-white dark:bg-white/[0.06] border border-slate-200 dark:border-white/[0.08] text-slate-700 dark:text-zinc-200 shrink-0">
@@ -150,27 +207,34 @@ export function RecentCommitsDownloadCard({
                     )}
                   </button>
 
-                  <a
-                    href={getCommitArchiveDownloadUrl(repoId, commit.fullHash)}
-                    download
-                    className="inline-flex items-center justify-center gap-1 w-full sm:w-auto px-2.5 py-1.5 sm:py-1 rounded-lg border border-slate-200 dark:border-white/[0.1] hover:border-emerald-500/50 dark:hover:border-[#00d294]/50 bg-white dark:bg-[#18181b] text-[10.5px] font-medium text-slate-700 dark:text-zinc-200 shrink-0"
+                  <button
+                    type="button"
+                    disabled={downloadingKey !== ''}
+                    onClick={() => void handleDownloadCommitFullZip(commit.fullHash)}
+                    className="inline-flex items-center justify-center gap-1 w-full sm:w-auto px-2.5 py-1.5 sm:py-1 rounded-lg border border-slate-200 dark:border-white/[0.1] hover:border-emerald-500/50 dark:hover:border-[#00d294]/50 disabled:opacity-60 bg-white dark:bg-[#18181b] text-[10.5px] font-medium text-slate-700 dark:text-zinc-200 shrink-0 cursor-pointer"
                   >
-                    <Download className="w-3 h-3 text-emerald-600 dark:text-[#00d294]" />
-                    <span>دانلود ZIP کامیت</span>
-                  </a>
+                    {isDownloadingCommit ? (
+                      <Loader2 className="w-3 h-3 animate-spin text-emerald-600 dark:text-[#00d294]" />
+                    ) : (
+                      <Download className="w-3 h-3 text-emerald-600 dark:text-[#00d294]" />
+                    )}
+                    <span>دانلود کل پروژه این کامیت (ZIP)</span>
+                  </button>
                 </div>
 
                 {isOpen && (
                   <div className="border-t border-slate-200/70 dark:border-white/[0.06] px-3 py-2.5 space-y-1.5">
                     {commit.files.length === 0 ? (
                       <p className="text-[11px] text-slate-500 dark:text-zinc-400">
-                        فایل تغییریافته‌ای در این کامیت ثبت نشده است (می‌توانید کل ZIP کامیت را دانلود کنید).
+                        فهرست فایل‌های تغییریافته این کامیت در دسترس نیست، اما از دکمه «دانلود کل پروژه این کامیت (ZIP)» می‌توانید کل فایل‌های کامل پروژه را دانلود کنید.
                       </p>
                     ) : (
                       <div className="max-h-52 overflow-y-auto space-y-1">
                         {commit.files.map((file) => {
                           const badge = STATUS_BADGE[file.status] || STATUS_BADGE.modified;
                           const isDeleted = file.status === 'deleted';
+                          const isDownloadingFile =
+                            downloadingKey === `file:${commit.fullHash}:${file.path}`;
                           return (
                             <div
                               key={`${commit.fullHash}:${file.path}`}
@@ -193,14 +257,21 @@ export function RecentCommitsDownloadCard({
                                   حذف‌شده در این کامیت
                                 </span>
                               ) : (
-                                <a
-                                  href={getCommitFileDownloadUrl(repoId, commit.fullHash, file.path)}
-                                  download
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-[#00d294] text-[10px] font-sans font-semibold shrink-0"
+                                <button
+                                  type="button"
+                                  disabled={downloadingKey !== ''}
+                                  onClick={() =>
+                                    void handleDownloadCommitFile(commit.fullHash, file.path)
+                                  }
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-60 text-emerald-700 dark:text-[#00d294] text-[10px] font-sans font-semibold shrink-0 cursor-pointer"
                                 >
-                                  <Download className="w-3 h-3" />
+                                  {isDownloadingFile ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    <Download className="w-3 h-3" />
+                                  )}
                                   <span>دانلود فایل</span>
-                                </a>
+                                </button>
                               )}
                             </div>
                           );

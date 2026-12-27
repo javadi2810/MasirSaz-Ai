@@ -11,6 +11,7 @@ import {
   Paperclip,
   Plus,
   Sparkles,
+  Square,
   Zap,
 } from 'lucide-react';
 import type { AISettings, ChatAttachment, MultiModelMode } from '@/types';
@@ -68,6 +69,9 @@ export interface UnifiedAIComposerProps {
   placeholder?: string;
   loading?: boolean;
   disabled?: boolean;
+  /** Optional cancel handler; when provided and loading is true, renders a Stop button */
+  onStop?: () => void;
+  stopLabel?: string;
   /** Allows submitting even when input is empty (e.g. attachments present) */
   allowEmptySubmit?: boolean;
   submitLabel?: string;
@@ -101,6 +105,8 @@ export function UnifiedAIComposer({
   placeholder = 'تغییری بده، ایده بپرس یا هر چیزی بنویس...',
   loading = false,
   disabled = false,
+  onStop,
+  stopLabel = 'توقف ارسال',
   allowEmptySubmit = false,
   submitLabel = 'ارسال',
   onPaste,
@@ -453,25 +459,37 @@ export function UnifiedAIComposer({
               {listening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
             </button>
 
-            <button
-              type="submit"
-              disabled={!canSubmit}
-              aria-label={submitLabel}
-              title={submitLabel}
-              className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors shrink-0 ${
-                canSubmit
-                  ? 'bg-emerald-600 dark:bg-[#00d294] hover:opacity-90 text-white dark:text-[#09090b] cursor-pointer'
-                  : darkSurface
-                  ? 'bg-[#343438] text-zinc-500 cursor-not-allowed'
-                  : 'bg-zinc-200 text-zinc-400 dark:bg-[#343438] dark:text-zinc-500 cursor-not-allowed'
-              }`}
-            >
-              {loading ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <ArrowUp className="w-4 h-4" />
-              )}
-            </button>
+            {loading && onStop ? (
+              <button
+                type="button"
+                onClick={onStop}
+                aria-label={stopLabel}
+                title={stopLabel}
+                className="w-8 h-8 rounded-full flex items-center justify-center transition-colors shrink-0 cursor-pointer bg-rose-600 hover:bg-rose-500 text-white"
+              >
+                <Square className="w-3 h-3 fill-current" />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={!canSubmit}
+                aria-label={submitLabel}
+                title={submitLabel}
+                className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors shrink-0 ${
+                  canSubmit
+                    ? 'bg-emerald-600 dark:bg-[#00d294] hover:opacity-90 text-white dark:text-[#09090b] cursor-pointer'
+                    : darkSurface
+                    ? 'bg-[#343438] text-zinc-500 cursor-not-allowed'
+                    : 'bg-zinc-200 text-zinc-400 dark:bg-[#343438] dark:text-zinc-500 cursor-not-allowed'
+                }`}
+              >
+                {loading ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <ArrowUp className="w-4 h-4" />
+                )}
+              </button>
+            )}
           </div>
         </div>
       </div>

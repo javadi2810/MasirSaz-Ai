@@ -6,6 +6,7 @@ import {
   getPoolEntriesForProfile,
   hasSavedKeyForCard,
   hasSavedKeyForProvider,
+  isActiveKeyImageOnly,
   maskApiKey,
   normalizeAISettings,
   resolveEffectiveMultiMode,
@@ -264,4 +265,139 @@ test('normalizeAISettings keeps more than 12 API keys without truncating', () =>
   assert.equal(resolveEffectiveMultiMode(normalized, 'simple'), 'failover');
   assert.equal(resolveEffectiveMultiMode(normalized, 'coding'), 'synthesize');
 });
+
+test('per-feature routing isolates image-only keys and orders review, chat, roadmap, and coding roles', () => {
+  const settings = normalizeAISettings({
+    provider: 'server_gemini',
+    keyPool: [
+      {
+        id: 'img_only',
+        label: 'Image Only Gemini',
+        provider: 'gemini',
+        apiKey: 'AIzaImageOnly111',
+        model: 'gemini-3.1-flash-lite-image',
+        baseUrl: '',
+        enabled: true,
+        useForSimple: false,
+        useForCoding: false,
+        useForReview: false,
+        useForChat: false,
+        useForRoadmap: false,
+        useForImage: true,
+      },
+      {
+        id: 'review_key',
+        label: 'Review Key',
+        provider: 'openai',
+        apiKey: 'sk-review-222',
+        model: 'gpt-6-luna',
+        baseUrl: '',
+        enabled: true,
+        useForSimple: false,
+        useForCoding: false,
+        useForReview: true,
+        useForChat: false,
+        useForRoadmap: false,
+        useForImage: false,
+      },
+      {
+        id: 'roadmap_key',
+        label: 'Roadmap Key',
+        provider: 'custom',
+        apiKey: 'gsk_roadmap_333',
+        model: 'openai/gpt-oss-120b',
+        baseUrl: 'https://api.groq.com/openai/v1',
+        enabled: true,
+        useForSimple: false,
+        useForCoding: false,
+        useForReview: false,
+        useForChat: false,
+        useForRoadmap: true,
+        useForImage: false,
+      },
+      {
+        id: 'coding_key',
+        label: 'Coding Key',
+        provider: 'custom',
+        apiKey: 'gsk_coding_444',
+        model: 'openai/gpt-oss-120b',
+        baseUrl: 'https://api.groq.com/openai/v1',
+        enabled: true,
+        useForSimple: false,
+        useForCoding: true,
+        useForReview: false,
+        useForChat: true,
+        useForRoadmap: false,
+        useForImage: false,
+      },
+    ],
+  });
+
+  const coding = getPoolEntriesForProfile(settings, 'coding').map((k) => k.id);
+  const review = getPoolEntriesForProfile(settings, 'review').map((k) => k.id);
+  const chat = getPoolEntriesForProfile(settings, 'chat').map((k) => k.id);
+  const roadmap = getPoolEntriesForProfile(settings, 'roadmap').map((k) => k.id);
+  const image = getPoolEntriesForProfile(settings, 'image').map((k) => k.id);
+
+  assert.equal(coding.includes('img_only'), false);
+  assert.equal(review.includes('img_only'), false);
+  assert.equal(chat.includes('img_only'), false);
+  assert.equal(roadmap.includes('img_only'), false);
+
+  assert.equal(coding[0], 'coding_key');
+  assert.equal(review[0], 'review_key');
+  assert.equal(chat[0], 'coding_key');
+  assert.equal(roadmap[0], 'roadmap_key');
+  assert.deepEqual(image, ['img_only']);
+});
+
+test('isActiveKeyImageOnly detects active single-slot key matching an image-only pool entry', () => {
+  const settings = normalizeAISettings({
+    provider: 'gemini',
+    apiKey: 'AIzaImageOnly111',
+    keyPool: [
+      {
+        id: 'img_only',
+        label: 'Image Only',
+        provider: 'gemini',
+        apiKey: 'AIzaImageOnly111',
+        model: 'gemini-3.1-flash-lite-image',
+        baseUrl: '',
+        enabled: true,
+        useForSimple: false,
+        useForCoding: false,
+        useForReview: false,
+        useForChat: false,
+        useForRoadmap: false,
+        useForImage: true,
+      },
+      {
+        id: 'dual_key',
+        label: 'Dual',
+        provider: 'openai',
+        apiKey: 'sk-dual-key-999',
+        model: 'gpt-6-luna',
+        baseUrl: '',
+        enabled: true,
+        useForSimple: true,
+        useForCoding: true,
+        useForReview: true,
+        useForChat: true,
+        useForRoadmap: true,
+        useForImage: true,
+      },
+    ],
+  });
+
+  assert.equal(isActiveKeyImageOnly(settings), true);
+  assert.equal(
+    isActiveKeyImageOnly({ ...settings, provider: 'openai', apiKey: 'sk-dual-key-999' }),
+    false
+  );
+  assert.equal(
+    isActiveKeyImageOnly({ ...settings, provider: 'server_gemini', apiKey: '' }),
+    false
+  );
+});
+
 

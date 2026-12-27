@@ -128,33 +128,46 @@ export function RoadmapGoalCard({
             </div>
           )}
 
-          <div className="flex flex-wrap items-center gap-2 pt-0.5">
-            <button
-              type="button"
-              disabled={generatingRoadmap || (!mainGoal.trim() && !(project.ideaItems?.length) && !project.repoId)}
-              onClick={() => onGenerateRoadmap(hasRoadmapStages ? 'update' : 'create')}
-              className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 dark:bg-[#00d294] hover:opacity-90 disabled:opacity-45 text-xs font-semibold text-white dark:text-[#09090b] cursor-pointer whitespace-nowrap"
-            >
-              {generatingRoadmap ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Sparkles className="w-3.5 h-3.5" />
-              )}
-              <span>
-                {hasRoadmapStages ? 'به‌روزرسانی نقشه از هدف (با حفظ تیک‌ها)' : 'ساخت نقشه راه از این هدف'}
-              </span>
-            </button>
-            {hasRoadmapStages && (
-              <button
-                type="button"
-                disabled={generatingRoadmap || (!mainGoal.trim() && !(project.ideaItems?.length) && !project.repoId)}
-                onClick={() => onGenerateRoadmap('create')}
-                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-white/[0.1] hover:bg-zinc-50 dark:hover:bg-white/[0.05] disabled:opacity-45 text-xs font-medium text-zinc-700 dark:text-[#f4f4f5] cursor-pointer whitespace-nowrap"
-              >
-                <span>بازسازی کامل از صفر</span>
-              </button>
-            )}
-          </div>
+          {(() => {
+            const canGenerate = Boolean(
+              mainGoal.trim() ||
+                project.goals?.length ||
+                project.ideaItems?.length ||
+                project.ideas?.trim() ||
+                project.goalChatHistory?.length ||
+                project.ideasChatHistory?.length ||
+                project.repoId
+            );
+            return (
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <button
+                  type="button"
+                  disabled={generatingRoadmap || !canGenerate}
+                  onClick={() => onGenerateRoadmap(hasRoadmapStages ? 'update' : 'create')}
+                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 dark:bg-[#00d294] hover:opacity-90 disabled:opacity-45 text-xs font-semibold text-white dark:text-[#09090b] cursor-pointer whitespace-nowrap"
+                >
+                  {generatingRoadmap ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {hasRoadmapStages ? 'به‌روزرسانی نقشه از هدف (با حفظ تیک‌ها)' : 'ساخت نقشه راه از این هدف'}
+                  </span>
+                </button>
+                {hasRoadmapStages && (
+                  <button
+                    type="button"
+                    disabled={generatingRoadmap || !canGenerate}
+                    onClick={() => onGenerateRoadmap('create')}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-white/[0.1] hover:bg-zinc-50 dark:hover:bg-white/[0.05] disabled:opacity-45 text-xs font-medium text-zinc-700 dark:text-[#f4f4f5] cursor-pointer whitespace-nowrap"
+                  >
+                    <span>بازسازی کامل از صفر</span>
+                  </button>
+                )}
+              </div>
+            );
+          })()}
         </div>
 
         {/* AI Goal Advisor Panel */}

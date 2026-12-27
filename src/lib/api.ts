@@ -20,7 +20,10 @@ import type {
   TreeEntry,
 } from '../types';
 import {
+  getImagePoolEntries,
   getPoolEntriesForProfile,
+  hasExplicitImageKeysInPool,
+  isActiveKeyImageOnly,
   resolveEffectiveMultiMode,
   sanitizeApiKey,
   validateHeaderSafeToken,
@@ -66,13 +69,15 @@ function buildAIHeaders(
 ): Record<string, string> {
   const effectiveProfile = settings.activeTaskProfile || defaultProfile;
   const effectiveMode = resolveEffectiveMultiMode(settings, effectiveProfile);
+  const activeIsImageOnly = effectiveProfile !== 'image' && isActiveKeyImageOnly(settings);
+  const effectiveProvider = activeIsImageOnly ? 'server_gemini' : settings.provider;
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    'x-ai-provider': settings.provider,
+    'x-ai-provider': effectiveProvider,
     'x-ai-multi-mode': effectiveMode,
     'x-ai-task-profile': effectiveProfile,
   };
-  if (settings.provider !== 'server_gemini') {
+  if (effectiveProvider !== 'server_gemini') {
     const keyErr = validateHeaderSafeToken(settings.apiKey, 'کلید API');
     if (keyErr) throw new Error(keyErr);
     const cleanedKey = sanitizeApiKey(settings.apiKey);
@@ -107,13 +112,8 @@ function buildRepoHeaders(settings: AISettings): {
   return { headers, skippedInvalidToken: false };
 }
 
-function buildAIConfigBody(
-  settings: AISettings,
-  defaultProfile: AITaskProfile = 'simple'
-) {
-  const effectiveProfile = settings.activeTaskProfile || defaultProfile;
-  const effectiveMode = resolveEffectiveMultiMode(settings, effectiveProfile);
-  const keyPool = getPoolEntriesForProfile(settings, effectiveProfile).map((entry) => ({
+function mapPoolEntryToBody(entry: NonNullable<AISettings['keyPool']>[number]) {
+  return {
     id: entry.id,
     label: entry.label,
     provider: entry.provider,
@@ -122,24 +122,65 @@ function buildAIConfigBody(
     baseUrl: entry.baseUrl.trim() || undefined,
     useForSimple: entry.useForSimple !== false,
     useForCoding: entry.useForCoding !== false,
-  }));
+    ...(entry.useForReview !== undefined ? { useForReview: entry.useForReview } : {}),
+    ...(entry.useForChat !== undefined ? { useForChat: entry.useForChat } : {}),
+    ...(entry.useForRoadmap !== undefined ? { useForRoadmap: entry.useForRoadmap } : {}),
+    ...(entry.useForImage !== undefined ? { useForImage: entry.useForImage } : {}),
+  };
+}
+
+function buildAIConfigBody(
+  settings: AISettings,
+  defaultProfile: AITaskProfile = 'simple'
+) {
+  const effectiveProfile = settings.activeTaskProfile || defaultProfile;
+  const effectiveMode = resolveEffectiveMultiMode(settings, effectiveProfile);
+  const keyPool = getPoolEntriesForProfile(settings, effectiveProfile).map(mapPoolEntryToBody);
+  const hasExplicitImageKeys = hasExplicitImageKeysInPool(settings);
+  // Always include the dedicated image pool so every AI endpoint can both
+  // (a) block image-only keys from text/chat calls and (b) invoke them whenever an image is needed.
+  const imagePoolEntries = getImagePoolEntries(settings).map(mapPoolEntryToBody);
+  const activeIsImageOnly = effectiveProfile !== 'image' && isActiveKeyImageOnly(settings);
+  const effectiveProvider = activeIsImageOnly ? 'server_gemini' : settings.provider;
 
   const cleanedActiveKey =
-    settings.provider !== 'server_gemini' ? sanitizeApiKey(settings.apiKey) : '';
+    effectiveProvider !== 'server_gemini' ? sanitizeApiKey(settings.apiKey) : '';
 
   return {
-    provider: settings.provider,
-    model: settings.model.trim() || undefined,
-    baseUrl: settings.baseUrl.trim() || undefined,
+    provider: effectiveProvider,
+    model: activeIsImageOnly ? undefined : settings.model.trim() || undefined,
+    baseUrl: activeIsImageOnly ? undefined : settings.baseUrl.trim() || undefined,
     ...(cleanedActiveKey ? { apiKey: cleanedActiveKey } : {}),
     multiModelMode: effectiveMode,
     taskProfile: effectiveProfile,
     keyPool,
+    ...(imagePoolEntries.length > 0 ? { imageKeyPool: imagePoolEntries } : {}),
+    hasExplicitImageKeys,
   };
 }
 
+export function isAbortError(err: unknown): boolean {
+  if (!err) return false;
+  if (typeof DOMException !== 'undefined' && err instanceof DOMException) {
+    return err.name === 'AbortError';
+  }
+  if (err instanceof Error) {
+    return err.name === 'AbortError';
+  }
+  return false;
+}
+
+function makeAbortError(): Error {
+  if (typeof DOMException !== 'undefined') {
+    return new DOMException('Request aborted by user', 'AbortError');
+  }
+  const err = new Error('Request aborted by user');
+  err.name = 'AbortError';
+  return err;
+}
+
 function formatClientNetworkError(err: unknown): Error {
-  if (err instanceof DOMException && err.name === 'AbortError') {
+  if (isAbortError(err)) {
     return new Error('زمان ارتباط با سرور به پایان رسید. اتصال اینترنت گوشی را بررسی کنید و دوباره تلاش کنید.');
   }
   const msg = err instanceof Error ? err.message : String(err || '');
@@ -162,14 +203,32 @@ async function fetchWithTimeout(
   init: RequestInit,
   timeoutMs: number
 ): Promise<Response> {
+  const externalSignal = init.signal ?? undefined;
+  if (externalSignal?.aborted) {
+    throw makeAbortError();
+  }
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  let timedOut = false;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+  const timer = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
   try {
     return await fetch(url, { ...init, signal: controller.signal });
   } catch (err) {
+    if (externalSignal?.aborted && !timedOut) {
+      throw makeAbortError();
+    }
     throw formatClientNetworkError(err);
   } finally {
     window.clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
   }
 }
 
@@ -188,6 +247,9 @@ async function fetchWithRepoRestore(
     timeoutMs ? fetchWithTimeout(url, init, timeoutMs) : fetch(url, init);
 
   let res = await doRequest();
+  if (init.signal?.aborted) {
+    throw makeAbortError();
+  }
   if (!repoId || res.ok) return res;
   if (res.status !== 404 && res.status !== 400 && res.status !== 410) return res;
 
@@ -202,6 +264,9 @@ async function fetchWithRepoRestore(
 
   const restored = await restoreRepoSnapshotToServer(repoId);
   if (!restored) return res;
+  if (init.signal?.aborted) {
+    throw makeAbortError();
+  }
 
   res = await doRequest();
   return res;
@@ -244,7 +309,10 @@ async function parseResponse<T>(res: Response): Promise<T> {
   return data;
 }
 
-async function readKeepAliveJsonResponse<T>(res: Response): Promise<T> {
+async function readKeepAliveJsonResponse<T>(
+  res: Response,
+  signal?: AbortSignal
+): Promise<T> {
   const contentType = (res.headers.get('content-type') || '').toLowerCase();
   if (!contentType.includes('application/x-ndjson') || !res.body) {
     return parseResponse<T>(res);
@@ -279,6 +347,14 @@ async function readKeepAliveJsonResponse<T>(res: Response): Promise<T> {
 
   try {
     while (true) {
+      if (signal?.aborted) {
+        try {
+          await reader.cancel();
+        } catch {
+          // Ignore stream cancel errors
+        }
+        throw makeAbortError();
+      }
       const { done, value } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
@@ -295,12 +371,18 @@ async function readKeepAliveJsonResponse<T>(res: Response): Promise<T> {
       handleLine(buffer);
     }
   } catch (err) {
+    if (signal?.aborted || isAbortError(err)) {
+      throw makeAbortError();
+    }
     throw formatClientNetworkError(err);
   } finally {
     reader.releaseLock();
   }
 
   if (!hasResult) {
+    if (signal?.aborted) {
+      throw makeAbortError();
+    }
     throw new Error(
       'ارتباط با سرور قبل از تکمیل پاسخ قطع شد. دوباره امتحان کنید.'
     );
@@ -805,6 +887,7 @@ export async function runCodeEditorApi(params: {
   editorSkills?: EditorSkillItem[];
   roadmapPrompt?: string;
   history: Array<{ role: 'user' | 'assistant'; content: string; attachments?: ChatAttachment[] }>;
+  signal?: AbortSignal;
 }): Promise<{
   reply: string;
   edits: CodeEditorProposedEdit[];
@@ -824,6 +907,7 @@ export async function runCodeEditorApi(params: {
     '/api/ai/code-editor',
     {
       method: 'POST',
+      signal: params.signal,
       headers: {
         ...buildAIHeaders(params.settings, 'coding'),
         'x-stream-keepalive': '1',
@@ -857,16 +941,21 @@ export async function runCodeEditorApi(params: {
     },
     clientTimeoutMs
   );
-  return readKeepAliveJsonResponse(res);
+  return readKeepAliveJsonResponse(res, params.signal);
 }
 
 export async function testAIConnectionApi(
   settings: AISettings
 ): Promise<{ ok: boolean; reply: string }> {
+  const testSettings: AISettings = {
+    ...settings,
+    keyPool: [],
+    multiModelMode: 'failover',
+  };
   const res = await fetch('/api/ai/test', {
     method: 'POST',
-    headers: buildAIHeaders(settings),
-    body: JSON.stringify({ aiConfig: buildAIConfigBody(settings) }),
+    headers: buildAIHeaders(testSettings),
+    body: JSON.stringify({ aiConfig: buildAIConfigBody(testSettings) }),
   });
   return parseResponse(res);
 }
@@ -893,9 +982,9 @@ export async function generateRoadmapApi(params: {
 }> {
   const res = await fetchWithRepoRestore(params.repoId, '/api/ai/generate-roadmap', {
     method: 'POST',
-    headers: buildAIHeaders(params.settings, 'coding'),
+    headers: buildAIHeaders(params.settings, 'roadmap'),
     body: JSON.stringify({
-      aiConfig: buildAIConfigBody(params.settings, 'coding'),
+      aiConfig: buildAIConfigBody(params.settings, 'roadmap'),
       projectName: params.projectName,
       mainGoal: params.mainGoal || '',
       ideas: params.ideas,
@@ -945,9 +1034,9 @@ export async function linkIdeasToRoadmapApi(params: {
 }> {
   const res = await fetch('/api/ai/link-ideas-roadmap', {
     method: 'POST',
-    headers: buildAIHeaders(params.settings),
+    headers: buildAIHeaders(params.settings, 'roadmap'),
     body: JSON.stringify({
-      aiConfig: buildAIConfigBody(params.settings),
+      aiConfig: buildAIConfigBody(params.settings, 'roadmap'),
       projectName: params.projectName,
       ideaItems: params.ideaItems,
       roadmap: params.roadmap,
@@ -974,9 +1063,9 @@ export async function brainstormIdeaApi(params: {
 }> {
   const res = await fetchWithRepoRestore(params.repoId, '/api/ai/brainstorm-idea', {
     method: 'POST',
-    headers: buildAIHeaders(params.settings),
+    headers: buildAIHeaders(params.settings, 'roadmap'),
     body: JSON.stringify({
-      aiConfig: buildAIConfigBody(params.settings),
+      aiConfig: buildAIConfigBody(params.settings, 'roadmap'),
       projectName: params.projectName,
       ideas: params.ideas,
       goals: params.goals || [],
@@ -1018,9 +1107,9 @@ export async function refineIdeaApi(params: {
 }> {
   const res = await fetchWithRepoRestore(params.repoId, '/api/ai/refine-idea', {
     method: 'POST',
-    headers: buildAIHeaders(params.settings),
+    headers: buildAIHeaders(params.settings, 'roadmap'),
     body: JSON.stringify({
-      aiConfig: buildAIConfigBody(params.settings),
+      aiConfig: buildAIConfigBody(params.settings, 'roadmap'),
       projectName: params.projectName,
       repoId: params.repoId,
       repoMeta: params.repoMeta,
@@ -1081,9 +1170,9 @@ export async function reviewProjectApi(params: {
 }> {
   const res = await fetchWithRepoRestore(params.repoId, '/api/ai/review-project', {
     method: 'POST',
-    headers: buildAIHeaders(params.settings, 'coding'),
+    headers: buildAIHeaders(params.settings, 'review'),
     body: JSON.stringify({
-      aiConfig: buildAIConfigBody(params.settings, 'coding'),
+      aiConfig: buildAIConfigBody(params.settings, 'review'),
       projectName: params.projectName,
       mainGoal: params.mainGoal || '',
       goals: params.goals || [],
@@ -1126,9 +1215,9 @@ export async function runFinalAuditApi(params: {
 }): Promise<{ audit: ProjectAudit }> {
   const res = await fetchWithRepoRestore(params.repoId, '/api/ai/final-audit', {
     method: 'POST',
-    headers: buildAIHeaders(params.settings, 'coding'),
+    headers: buildAIHeaders(params.settings, 'review'),
     body: JSON.stringify({
-      aiConfig: buildAIConfigBody(params.settings, 'coding'),
+      aiConfig: buildAIConfigBody(params.settings, 'review'),
       projectName: params.projectName,
       ideas: params.ideas,
       ideaItems: params.ideaItems || [],
@@ -1163,9 +1252,9 @@ export async function refineIssueApi(params: {
 }> {
   const res = await fetchWithRepoRestore(params.repoId, '/api/ai/refine-issue', {
     method: 'POST',
-    headers: buildAIHeaders(params.settings),
+    headers: buildAIHeaders(params.settings, 'review'),
     body: JSON.stringify({
-      aiConfig: buildAIConfigBody(params.settings),
+      aiConfig: buildAIConfigBody(params.settings, 'review'),
       repoId: params.repoId,
       ideas: params.ideas,
       issue: {
@@ -1196,9 +1285,9 @@ export async function syncAfterPullApi(params: {
 }): Promise<{ report: SyncReport }> {
   const res = await fetchWithRepoRestore(params.repoId, '/api/ai/sync-after-pull', {
     method: 'POST',
-    headers: buildAIHeaders(params.settings, 'coding'),
+    headers: buildAIHeaders(params.settings, 'review'),
     body: JSON.stringify({
-      aiConfig: buildAIConfigBody(params.settings, 'coding'),
+      aiConfig: buildAIConfigBody(params.settings, 'review'),
       projectName: params.projectName,
       repoId: params.repoId,
       roadmap: params.roadmap,
@@ -1244,9 +1333,9 @@ export async function refineStageApi(params: {
 }> {
   const res = await fetchWithRepoRestore(params.repoId, '/api/ai/refine-stage', {
     method: 'POST',
-    headers: buildAIHeaders(params.settings),
+    headers: buildAIHeaders(params.settings, 'roadmap'),
     body: JSON.stringify({
-      aiConfig: buildAIConfigBody(params.settings),
+      aiConfig: buildAIConfigBody(params.settings, 'roadmap'),
       repoId: params.repoId,
       mainGoal: params.mainGoal || '',
       goals: Array.isArray(params.goals) ? params.goals : [],
@@ -1290,6 +1379,7 @@ export async function chatWithProjectApi(params: {
   repoId?: string;
   roadmap: ProjectRoadmap;
   history: ChatMessage[];
+  signal?: AbortSignal;
 }): Promise<{
   reply: string;
   referencedFiles: string[];
@@ -1297,25 +1387,34 @@ export async function chatWithProjectApi(params: {
   imageRequest?: { prompt: string; aspectRatio: string } | null;
   modelsUsed?: string[];
 }> {
-  const res = await fetchWithRepoRestore(params.repoId, '/api/ai/chat', {
-    method: 'POST',
-    headers: buildAIHeaders(params.settings),
-    body: JSON.stringify({
-      aiConfig: buildAIConfigBody(params.settings),
-      projectName: params.projectName,
-      mainGoal: params.mainGoal || '',
-      ideas: params.ideas,
-      goals: params.goals || [],
-      ideaItems: params.ideaItems || [],
-      review: params.review,
-      repoMeta: params.repoMeta,
-      lastSyncReport: params.lastSyncReport || null,
-      repoId: params.repoId,
-      roadmap: params.roadmap,
-      history: serializeHistoryForApi(params.history),
-    }),
-  });
-  return parseResponse(res);
+  const res = await fetchWithRepoRestore(
+    params.repoId,
+    '/api/ai/chat',
+    {
+      method: 'POST',
+      signal: params.signal,
+      headers: {
+        ...buildAIHeaders(params.settings, 'chat'),
+        'x-stream-keepalive': '1',
+      },
+      body: JSON.stringify({
+        aiConfig: buildAIConfigBody(params.settings, 'chat'),
+        projectName: params.projectName,
+        mainGoal: params.mainGoal || '',
+        ideas: params.ideas,
+        goals: params.goals || [],
+        ideaItems: params.ideaItems || [],
+        review: params.review,
+        repoMeta: params.repoMeta,
+        lastSyncReport: params.lastSyncReport || null,
+        repoId: params.repoId,
+        roadmap: params.roadmap,
+        history: serializeHistoryForApi(params.history),
+      }),
+    },
+    180_000
+  );
+  return readKeepAliveJsonResponse(res, params.signal);
 }
 
 export type SuggestedReviewIssue = Omit<IssueItem, 'id' | 'status' | 'chatHistory'>;
@@ -1337,9 +1436,9 @@ export async function chatWithReviewApi(params: {
 }> {
   const res = await fetchWithRepoRestore(params.repoId, '/api/ai/review-chat', {
     method: 'POST',
-    headers: buildAIHeaders(params.settings),
+    headers: buildAIHeaders(params.settings, 'review'),
     body: JSON.stringify({
-      aiConfig: buildAIConfigBody(params.settings),
+      aiConfig: buildAIConfigBody(params.settings, 'review'),
       projectName: params.projectName,
       ideas: params.ideas,
       ideaItems: params.ideaItems || [],
@@ -1366,9 +1465,9 @@ export async function reviewComponentApi(params: {
 }> {
   const res = await fetchWithRepoRestore(params.repoId, '/api/ai/review-component', {
     method: 'POST',
-    headers: buildAIHeaders(params.settings, 'coding'),
+    headers: buildAIHeaders(params.settings, 'review'),
     body: JSON.stringify({
-      aiConfig: buildAIConfigBody(params.settings, 'coding'),
+      aiConfig: buildAIConfigBody(params.settings, 'review'),
       projectName: params.projectName,
       repoId: params.repoId,
       filePath: params.filePath,
@@ -1442,9 +1541,9 @@ export async function analyzeMonetizationApi(params: {
 }): Promise<{ analysis: import('../types').MonetizationAnalysis }> {
   const res = await fetchWithRepoRestore(params.repoId, '/api/ai/analyze-monetization', {
     method: 'POST',
-    headers: buildAIHeaders(params.settings),
+    headers: buildAIHeaders(params.settings, 'review'),
     body: JSON.stringify({
-      aiConfig: buildAIConfigBody(params.settings),
+      aiConfig: buildAIConfigBody(params.settings, 'review'),
       projectName: params.projectName,
       ideas: params.ideas,
       ideaItems: params.ideaItems || [],
@@ -1469,9 +1568,9 @@ export async function chatWithMonetizationApi(params: {
 }): Promise<{ reply: string; referencedFiles: string[] }> {
   const res = await fetchWithRepoRestore(params.repoId, '/api/ai/monetization-chat', {
     method: 'POST',
-    headers: buildAIHeaders(params.settings),
+    headers: buildAIHeaders(params.settings, 'chat'),
     body: JSON.stringify({
-      aiConfig: buildAIConfigBody(params.settings),
+      aiConfig: buildAIConfigBody(params.settings, 'chat'),
       projectName: params.projectName,
       ideas: params.ideas,
       ideaItems: params.ideaItems || [],
@@ -1513,9 +1612,9 @@ export async function analyzeBackendApi(params: {
 }> {
   const res = await fetchWithRepoRestore(params.repoId, '/api/ai/analyze-backend', {
     method: 'POST',
-    headers: buildAIHeaders(params.settings, 'coding'),
+    headers: buildAIHeaders(params.settings, 'review'),
     body: JSON.stringify({
-      aiConfig: buildAIConfigBody(params.settings, 'coding'),
+      aiConfig: buildAIConfigBody(params.settings, 'review'),
       projectName: params.projectName,
       ideas: params.ideas,
       ideaItems: params.ideaItems || [],
@@ -1543,9 +1642,9 @@ export async function chatWithBackendApi(params: {
 }> {
   const res = await fetchWithRepoRestore(params.repoId, '/api/ai/backend-chat', {
     method: 'POST',
-    headers: buildAIHeaders(params.settings),
+    headers: buildAIHeaders(params.settings, 'chat'),
     body: JSON.stringify({
-      aiConfig: buildAIConfigBody(params.settings),
+      aiConfig: buildAIConfigBody(params.settings, 'chat'),
       projectName: params.projectName,
       ideas: params.ideas,
       ideaItems: params.ideaItems || [],
@@ -1571,9 +1670,9 @@ export async function runDesignAuditApi(params: {
 }> {
   const res = await fetchWithRepoRestore(params.repoId, '/api/ai/design-audit', {
     method: 'POST',
-    headers: buildAIHeaders(params.settings, 'coding'),
+    headers: buildAIHeaders(params.settings, 'review'),
     body: JSON.stringify({
-      aiConfig: buildAIConfigBody(params.settings, 'coding'),
+      aiConfig: buildAIConfigBody(params.settings, 'review'),
       projectName: params.projectName,
       mainGoal: params.mainGoal || '',
       ideas: params.ideas || '',
@@ -1595,9 +1694,9 @@ export async function runBrowserTestApi(params: {
 }): Promise<{ report: import('../types').BrowserTestReport }> {
   const res = await fetchWithRepoRestore(params.repoId, '/api/ai/browser-test', {
     method: 'POST',
-    headers: buildAIHeaders(params.settings),
+    headers: buildAIHeaders(params.settings, 'review'),
     body: JSON.stringify({
-      aiConfig: buildAIConfigBody(params.settings),
+      aiConfig: buildAIConfigBody(params.settings, 'review'),
       projectName: params.projectName,
       url: params.url,
       viewport: params.viewport,
@@ -1644,9 +1743,9 @@ export async function goalAdvisorApi(params: {
 }> {
   const res = await fetchWithRepoRestore(params.repoId, '/api/ai/goal-advisor', {
     method: 'POST',
-    headers: buildAIHeaders(params.settings),
+    headers: buildAIHeaders(params.settings, 'chat'),
     body: JSON.stringify({
-      aiConfig: buildAIConfigBody(params.settings),
+      aiConfig: buildAIConfigBody(params.settings, 'chat'),
       projectName: params.projectName,
       mainGoal: params.mainGoal,
       repoId: params.repoId,
@@ -1679,9 +1778,9 @@ export async function ideasChatApi(params: {
 }> {
   const res = await fetchWithRepoRestore(params.repoId, '/api/ai/ideas-chat', {
     method: 'POST',
-    headers: buildAIHeaders(params.settings),
+    headers: buildAIHeaders(params.settings, 'chat'),
     body: JSON.stringify({
-      aiConfig: buildAIConfigBody(params.settings),
+      aiConfig: buildAIConfigBody(params.settings, 'chat'),
       projectName: params.projectName,
       mainGoal: params.mainGoal || '',
       repoId: params.repoId,
@@ -1702,8 +1801,10 @@ export async function generateImageApi(params: {
   settings: AISettings;
   prompt: string;
   aspectRatio?: '1:1' | '16:9' | '9:16' | '4:3' | '3:4' | '3:2' | '2:3';
+  referenceImages?: Array<{ mimeType: string; data: string }>;
   repoId?: string;
   savePath?: string;
+  signal?: AbortSignal;
 }): Promise<{
   dataUrl: string;
   mimeType: string;
@@ -1713,26 +1814,30 @@ export async function generateImageApi(params: {
   modelUsed?: string;
   savedFile?: { path: string; size: number; rawUrl: string };
 }> {
-  const baseAiConfig = buildAIConfigBody(params.settings, 'coding');
+  const baseAiConfig = buildAIConfigBody(params.settings, 'image');
   const res = await fetchWithTimeout(
     '/api/ai/generate-image',
     {
       method: 'POST',
+      signal: params.signal,
       headers: {
-        ...buildAIHeaders(params.settings, 'coding'),
+        ...buildAIHeaders(params.settings, 'image'),
         'x-stream-keepalive': '1',
       },
       body: JSON.stringify({
         aiConfig: baseAiConfig,
         prompt: params.prompt,
         aspectRatio: params.aspectRatio || '16:9',
+        ...(params.referenceImages && params.referenceImages.length > 0
+          ? { referenceImages: params.referenceImages.slice(0, 3) }
+          : {}),
         ...(params.repoId ? { repoId: params.repoId } : {}),
         ...(params.savePath ? { savePath: params.savePath } : {}),
       }),
     },
     180_000
   );
-  return readKeepAliveJsonResponse(res);
+  return readKeepAliveJsonResponse(res, params.signal);
 }
 
 export async function createRepoFolderApi(repoId: string, path: string): Promise<{ ok: boolean; entry: { path: string } }> {
@@ -1897,9 +2002,9 @@ export async function generateLaunchGuideApi(params: {
 }): Promise<{ launchGuide: import('../types').ProjectLaunchGuide }> {
   const res = await fetchWithRepoRestore(params.repoId, '/api/ai/launch-guide', {
     method: 'POST',
-    headers: buildAIHeaders(params.settings, 'coding'),
+    headers: buildAIHeaders(params.settings, 'roadmap'),
     body: JSON.stringify({
-      aiConfig: buildAIConfigBody(params.settings, 'coding'),
+      aiConfig: buildAIConfigBody(params.settings, 'roadmap'),
       projectName: params.projectName,
       repoId: params.repoId,
       repoUrl: params.repoUrl || '',

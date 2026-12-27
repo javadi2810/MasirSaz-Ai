@@ -28,6 +28,7 @@ export async function POST(req: NextRequest) {
     const result = await generateImageBuffer({
       prompt,
       aspectRatio: body?.aspectRatio,
+      referenceImages: body?.referenceImages,
       config,
       timeoutMs: 90_000,
     });

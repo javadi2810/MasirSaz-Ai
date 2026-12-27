@@ -11,8 +11,7 @@ export async function POST(req: NextRequest) {
     if (!name) {
       return NextResponse.json({ error: 'نام پروژه را وارد کنید.' }, { status: 400 });
     }
-    const template = body?.template === 'static-html' ? 'static-html' : 'blank';
-    const repo = await createLocalScratchWorkspace({ name, template });
+    const repo = await createLocalScratchWorkspace({ name, template: 'blank' });
     return NextResponse.json({ repo }, { status: 201 });
   } catch (err) {
     return jsonError(400, err);

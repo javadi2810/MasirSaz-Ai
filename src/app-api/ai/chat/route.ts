@@ -5,7 +5,12 @@ import {
   runAITextWithMeta,
   type ChatMessageInput,
 } from '@/lib/server/aiService';
-import { headersToRecord, jsonError } from '@/lib/server/http';
+import {
+  createKeepAliveNdjsonResponse,
+  headersToRecord,
+  jsonError,
+  wantsKeepAliveStream,
+} from '@/lib/server/http';
 import {
   formatBackendAnalysisContext,
   formatFullGoalsContext,
@@ -16,6 +21,10 @@ import {
   formatSyncReportContext,
 } from '@/lib/server/projectContext';
 import type { ChatArtifact, ChatArtifactKind } from '@/types';
+import {
+  extractImageBlockFromReply,
+  inferFallbackImageRequest,
+} from '@/lib/chatImageHelper';
 
 export const runtime = 'nodejs';
 
@@ -107,24 +116,9 @@ function extractArtifactsAndImagePrompt(rawReply: string): {
     }
   );
 
-  cleanReply = cleanReply.replace(
-    /```masirsaz-image\s*([\s\S]*?)```/gi,
-    (_full, jsonBody: string) => {
-      try {
-        const parsed = JSON.parse(jsonBody.trim()) as Record<string, unknown>;
-        const prompt = String(parsed.prompt || '').trim().slice(0, 1000);
-        if (prompt && !imageRequest) {
-          imageRequest = {
-            prompt,
-            aspectRatio: typeof parsed.aspectRatio === 'string' ? parsed.aspectRatio : '16:9',
-          };
-        }
-        return '';
-      } catch {
-        return _full;
-      }
-    }
-  );
+  const extractedImg = extractImageBlockFromReply(cleanReply);
+  cleanReply = extractedImg.cleanReply;
+  imageRequest = extractedImg.imageRequest;
 
   return {
     cleanReply: cleanReply.trim(),
@@ -135,8 +129,11 @@ function extractArtifactsAndImagePrompt(rawReply: string): {
 
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => ({}));
-  try {
-    const config = extractAIConfigFromRequest(headersToRecord(req.headers), body?.aiConfig);
+  const reqHeaders = headersToRecord(req.headers);
+  const useKeepAlive = wantsKeepAliveStream(req.headers);
+
+  const runWork = async () => {
+    const config = extractAIConfigFromRequest(reqHeaders, body?.aiConfig);
     const projectName = String(body?.projectName || 'پروژه').slice(0, 120);
     const mainGoal = String(body?.mainGoal || '').slice(0, 6000);
     const ideas = String(body?.ideas || '').slice(0, 8000);
@@ -152,7 +149,7 @@ export async function POST(req: NextRequest) {
       : [];
 
     if (history.length === 0) {
-      return NextResponse.json({ error: 'پیامی برای ارسال وجود ندارد.' }, { status: 400 });
+      throw Object.assign(new Error('پیامی برای ارسال وجود ندارد.'), { statusCode: 400 });
     }
 
     const latestUserText =
@@ -169,13 +166,11 @@ export async function POST(req: NextRequest) {
     });
 
     if (repoId && repoCtx.missing) {
-      return NextResponse.json(
-        {
-          error:
-            'فایل‌های این ریپازیتوری روی سرور یافت نشد. لطفاً از تب «ریپازیتوری» دوباره کلون یا Pull کنید تا هوش مصنوعی کد واقعی را ببیند.',
-          repoMissing: true,
-        },
-        { status: 404 }
+      throw Object.assign(
+        new Error(
+          'فایل‌های این ریپازیتوری روی سرور یافت نشد. لطفاً از تب «ریپازیتوری» دوباره کلون یا Pull کنید تا هوش مصنوعی کد واقعی را ببیند.'
+        ),
+        { statusCode: 404, repoMissing: true }
       );
     }
 
@@ -208,9 +203,9 @@ export async function POST(req: NextRequest) {
 مقدار \`kind\` می‌تواند یکی از این‌ها باشد: \`json\`, \`markdown\`, \`html\`, \`pdf_html\`, \`csv\`, \`svg\`, \`text\`, \`code\`.
 برای ساخت **PDF**، از \`kind: "pdf_html"\` استفاده کن و متن یا HTML تمیز و فارسی (RTL) در \`content\` بگذار تا دکمه دانلود/چاپ PDF فعال شود.
 برای ساخت **گرافیک برداری/لوگو/دیاگرام**، می‌توانی از \`kind: "svg"\` استفاده کنی (حتی بدون هزینه اضافی!).
-2. هر وقت کاربر خواست **یک تصویر/عکس تولید شود**، علاوه بر توضیح کوتاه، این بلوک را در پاسخ بگذار تا رابط کاربری تصویر واقعی بسازد و دکمه دانلود PNG نمایش دهد:
+2. هر وقت کاربر خواست **یک تصویر/عکس تولید شود** یا **عکسی را که پیوست کرده ادیت، روتوش، زیباسازی، تغییر پس‌زمینه یا آماده چاپ کند** (حتی اگر در پیام جدید فقط گفت «انجام بده خب»، «بساز» یا «شروع کن»)، **هرگز فقط قول متنی نده!** علاوه بر یک جمله کوتاه فارسی، حتماً فوراً این بلوک را در پاسخ بگذار تا رابط کاربری از طریق کلیدهای اختصاصی تصویرساز کاربر تصویر نهایی را تولید کند و دکمه دانلود PNG نمایش دهد:
 \`\`\`masirsaz-image
-{"prompt":"توضیح دقیق و واضح تصویر به انگلیسی","aspectRatio":"16:9"}
+{"prompt":"توضیح دقیق و سینمایی به انگلیسی برای تولید یا ادیت عکس پیوست‌شده (در صورت ادیت پرتره حتماً حفظ دقیق چهره، هویت و ژست سوژه و ارتقای نورپردازی و کیفیت چاپی را ذکر کن)","aspectRatio":"3:4"}
 \`\`\`
 
 قوانین پاسخ:
@@ -256,16 +251,45 @@ ${repoCtx.text}`;
       })),
     });
 
-    const { cleanReply, artifacts, imageRequest } = extractArtifactsAndImagePrompt(rawReply);
+    const extracted = extractArtifactsAndImagePrompt(rawReply);
+    const { cleanReply, artifacts } = extracted;
+    const imageRequest =
+      extracted.imageRequest ||
+      inferFallbackImageRequest({
+        cleanReply,
+        history,
+      });
 
-    return NextResponse.json({
+    return {
       reply: cleanReply || (artifacts.length > 0 ? 'فایل درخواستی ساخته شد و آماده دانلود است.' : rawReply),
       referencedFiles: repoCtx.referencedFiles,
       artifacts,
       imageRequest,
       modelsUsed,
-    });
+    };
+  };
+
+  if (useKeepAlive) {
+    return createKeepAliveNdjsonResponse(runWork);
+  }
+
+  try {
+    const payload = await runWork();
+    return NextResponse.json(payload);
   } catch (err) {
-    return jsonError(400, err);
+    const status =
+      typeof (err as { statusCode?: number })?.statusCode === 'number'
+        ? (err as { statusCode: number }).statusCode
+        : 400;
+    if ((err as { repoMissing?: boolean })?.repoMissing) {
+      return NextResponse.json(
+        {
+          error: err instanceof Error ? err.message : 'فایل‌های ریپازیتوری یافت نشد.',
+          repoMissing: true,
+        },
+        { status }
+      );
+    }
+    return jsonError(status, err);
   }
 }

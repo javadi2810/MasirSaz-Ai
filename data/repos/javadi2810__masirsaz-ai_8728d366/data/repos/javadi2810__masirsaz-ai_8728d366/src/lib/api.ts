@@ -5,6 +5,7 @@ import type {
   ChatArtifact,
   ChatAttachment,
   ChatMessage,
+  EditorSkillItem,
   IdeaEvaluation,
   IdeaItem,
   IssueItem,
@@ -510,12 +511,14 @@ export async function runCodeEditorApi(params: {
   roadmap?: ProjectRoadmap;
   ideaItems?: IdeaItem[];
   review?: ProjectReview;
+  editorSkills?: EditorSkillItem[];
   roadmapPrompt?: string;
   history: Array<{ role: 'user' | 'assistant'; content: string }>;
 }): Promise<{
   reply: string;
   edits: CodeEditorProposedEdit[];
   referencedFiles: string[];
+  activeSkills?: string[];
   modelsUsed?: string[];
   attempts?: AIAttemptTrace[];
   pipelineMode?: CodeEditorPipelineMode;
@@ -545,6 +548,7 @@ export async function runCodeEditorApi(params: {
         roadmap: params.roadmap || null,
         ideaItems: params.ideaItems || [],
         review: stripReviewForMonetizationContext(params.review),
+        editorSkills: Array.isArray(params.editorSkills) ? params.editorSkills.slice(0, 20) : [],
         roadmapPrompt: params.roadmapPrompt || '',
         history: params.history.slice(-16).map((m) => ({
           role: m.role,
@@ -1300,6 +1304,43 @@ export async function generateImageApi(params: {
       }),
     },
     95_000
+  );
+  return parseResponse(res);
+}
+
+export interface FetchedSkillRepoPayload {
+  name: string;
+  repoSlug: string;
+  repoUrl: string;
+  description: string;
+  instructions: string;
+  syncedFiles: string[];
+  syncedAt: string;
+  stars?: number;
+}
+
+export async function fetchSkillRepoApi(params: {
+  repoUrl: string;
+  githubToken?: string;
+}): Promise<{ skill: FetchedSkillRepoPayload }> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  const cleanedGh = sanitizeApiKey(params.githubToken || '');
+  if (cleanedGh && !validateHeaderSafeToken(cleanedGh, 'توکن گیت‌هاب')) {
+    headers['x-github-token'] = cleanedGh;
+  }
+  const res = await fetchWithTimeout(
+    '/api/skills/fetch-repo',
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        repoUrl: params.repoUrl,
+        githubToken: cleanedGh,
+      }),
+    },
+    20_000
   );
   return parseResponse(res);
 }

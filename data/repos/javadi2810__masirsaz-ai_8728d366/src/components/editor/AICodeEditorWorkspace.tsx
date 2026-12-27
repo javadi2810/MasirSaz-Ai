@@ -11,8 +11,11 @@ import {
   FileDiff,
   FilePlus2,
   FolderOpen,
+  FolderPlus,
   GitBranch,
   GripVertical,
+  ImagePlus,
+  Keyboard,
   Loader2,
   Map as MapIcon,
   Play,
@@ -23,6 +26,7 @@ import {
   ShieldAlert,
   Sparkles,
   SquareSplitHorizontal,
+  Trash2,
   Undo2,
   Upload,
   WrapText,
@@ -30,15 +34,23 @@ import {
 } from 'lucide-react';
 import type { AISettings, CommitChangedFile, ProjectData, RepoSummary, TreeEntry } from '@/types';
 import {
+  copyRepoEntryApi,
+  createRepoFolderApi,
+  deleteRepoEntryApi,
+  downloadRepoZipApi,
   fetchRepoChangesApi,
   fetchRepoDiffApi,
   fetchRepoFileUniversalApi,
   fetchRepoTreeApi,
-  getRepoDownloadZipUrl,
+  renameRepoEntryApi,
   revertRepoFileApi,
   saveRepoFileApi,
+  searchRepoFilesApi,
+  uploadRepoBinaryFileApi,
+  type CodeEditorProposedDelete,
   type CodeEditorProposedEdit,
   type EditorFileKind,
+  type RepoSearchMatch,
 } from '@/lib/api';
 import {
   loadEditorPanelWidthAsync,
@@ -46,18 +58,30 @@ import {
   saveEditorPanelWidthAsync,
   saveRepoFileTreeAsync,
 } from '@/lib/storage';
-import { NestedFileTree } from '@/components/NestedFileTree';
+import {
+  INTERNAL_DRAG_MIME,
+  NestedFileTree,
+  type ExplorerClipboardItem,
+} from '@/components/NestedFileTree';
 import { PullRiskModal } from '@/components/repo/PullRiskModal';
 import { ScratchToGitHubCard } from '@/components/repo/ScratchToGitHubCard';
 import { CodeMirrorEditor, getLanguageLabel, type CursorPosition } from './CodeMirrorEditor';
 import { SafeMarkdownPreview, UniversalFileViewer } from './UniversalFileViewer';
 import { QuickOpenModal } from './QuickOpenModal';
-import { EditorRoadmapPanel } from './EditorRoadmapPanel';
-import { EditorReviewPanel } from './EditorReviewPanel';
+import { EditorRoadmapPanel, findNextUndoneStage } from './EditorRoadmapPanel';
+import { EditorReviewPanel, findNextOpenIssue } from './EditorReviewPanel';
 import { ProjectPreviewModal } from './ProjectPreviewModal';
 import { InlineSplitPreviewPane } from './InlineSplitPreviewPane';
 import { DiffViewer } from './DiffViewer';
-import { CodeEditorChatPanel, type EditorChatMessage } from './CodeEditorChatPanel';
+import { ImageGeneratorModal } from './ImageGeneratorModal';
+import { MoveCopyEntryModal } from './MoveCopyEntryModal';
+import { ExplorerShortcutsModal } from './ExplorerShortcutsModal';
+import {
+  CodeEditorChatPanel,
+  type ActiveIssueMeta,
+  type ActiveStageMeta,
+  type EditorChatMessage,
+} from './CodeEditorChatPanel';
 import {
   computeLineHighlights,
   getFirstHighlightedLine,
@@ -109,11 +133,28 @@ interface AICodeEditorWorkspaceProps {
   onAttachGitHubRepo?: (repo: RepoSummary, url: string) => void;
   onChangeSettings?: (next: AISettings) => void;
   onToggleStageDone: (phaseId: string, stageId: string) => void;
+  onMarkStageDone?: (phaseId: string, stageId: string, note?: string) => void;
   onToggleIssueResolved: (issueId: string) => void;
+  onMarkIssueResolved?: (issueId: string, note?: string) => void;
+  onMarkDesignIssueDone?: (issueId: string) => void;
+  onMarkBackendSectionDone?: (sectionId: string) => void;
   onSyncAfterPull?: () => void;
   onRunReview?: () => void;
   onNotify: (text: string, tone?: 'ok' | 'err') => void;
-  pendingPrompt?: { title: string; prompt: string } | null;
+  onLocalFilesChanged?: (
+    repoId: string,
+    modifiedCount: number,
+    modifiedFiles: CommitChangedFile[]
+  ) => void;
+  pendingPrompt?: {
+    title: string;
+    prompt: string;
+    phaseId?: string;
+    stageId?: string;
+    issueId?: string;
+    designIssueId?: string;
+    backendSectionId?: string;
+  } | null;
   onPendingPromptConsumed?: () => void;
 }
 
@@ -131,6 +172,35 @@ function triggerDownloadText(filename: string, content: string) {
   a.click();
   a.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function readFileAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = result.indexOf(',');
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () => reject(new Error('خواندن فایل ناموفق بود.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function remapPathPrefix(target: string, fromPath: string, toPath: string): string {
+  if (target === fromPath) return toPath;
+  if (target.startsWith(`${fromPath}/`)) {
+    return `${toPath}${target.slice(fromPath.length)}`;
+  }
+  return target;
+}
+
+function encodePreviewStaticPath(relPath: string): string {
+  return relPath
+    .split('/')
+    .filter(Boolean)
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
 }
 
 function isPreviewableTextFile(filePath: string, kind: EditorFileKind): boolean {
@@ -160,10 +230,15 @@ export function AICodeEditorWorkspace({
   onAttachGitHubRepo,
   onChangeSettings,
   onToggleStageDone,
+  onMarkStageDone,
   onToggleIssueResolved,
+  onMarkIssueResolved,
+  onMarkDesignIssueDone,
+  onMarkBackendSectionDone,
   onSyncAfterPull,
   onRunReview,
   onNotify,
+  onLocalFilesChanged,
   pendingPrompt,
   onPendingPromptConsumed,
 }: AICodeEditorWorkspaceProps) {
@@ -197,8 +272,47 @@ export function AICodeEditorWorkspace({
   const [previewOpen, setPreviewOpen] = useState(false);
   const [splitPreviewOpen, setSplitPreviewOpen] = useState(false);
   const [githubBridgeOpen, setGithubBridgeOpen] = useState(false);
+  const [imageGenOpen, setImageGenOpen] = useState(false);
+  const [clipboard, setClipboard] = useState<ExplorerClipboardItem | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ path: string; type: 'file' | 'dir' } | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [externalInlineCreate, setExternalInlineCreate] = useState<{
+    mode: 'new-file' | 'new-folder';
+    parentDir: string;
+    nonce: number;
+  } | null>(null);
+  const [externalRenameRequest, setExternalRenameRequest] = useState<{
+    path: string;
+    nonce: number;
+  } | null>(null);
+  const [moveModalState, setMoveModalState] = useState<{
+    path: string;
+    type: 'file' | 'dir';
+    mode: 'move' | 'copy';
+  } | null>(null);
+  const [movingEntry, setMovingEntry] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [filesSubTab, setFilesSubTab] = useState<'tree' | 'search'>('tree');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchCaseSensitive, setSearchCaseSensitive] = useState(false);
+  const [searchResults, setSearchResults] = useState<RepoSearchMatch[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchTruncated, setSearchTruncated] = useState(false);
+  const [uploadingFiles, setUploadingFiles] = useState(false);
+  const [isDragOverTree, setIsDragOverTree] = useState(false);
+  const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const [previewRefreshNonce, setPreviewRefreshNonce] = useState(0);
-  const [localPendingPrompt, setLocalPendingPrompt] = useState<{ title: string; prompt: string } | null>(null);
+  const [localPendingPrompt, setLocalPendingPrompt] = useState<{
+    title: string;
+    prompt: string;
+    phaseId?: string;
+    stageId?: string;
+    issueId?: string;
+    designIssueId?: string;
+    backendSectionId?: string;
+  } | null>(null);
+  const [activeStageMeta, setActiveStageMeta] = useState<ActiveStageMeta | null>(null);
+  const [activeIssueMeta, setActiveIssueMeta] = useState<ActiveIssueMeta | null>(null);
 
   const [panelWidth, setPanelWidth] = useState<number>(DEFAULT_PANEL_WIDTH);
   const panelWidthLoadedRef = useRef(false);
@@ -241,18 +355,29 @@ export function AICodeEditorWorkspace({
     onNotifyRef.current = onNotify;
   }, [onNotify]);
 
+  const onLocalFilesChangedRef = useRef(onLocalFilesChanged);
+  useEffect(() => {
+    onLocalFilesChangedRef.current = onLocalFilesChanged;
+  }, [onLocalFilesChanged]);
+
+  const loadedChangesRepoIdRef = useRef<string | null>(null);
+
   const refreshRepoState = useCallback(async () => {
     if (!repoId) {
       setTree([]);
       setModifiedFiles([]);
+      loadedChangesRepoIdRef.current = null;
       return;
     }
     setTreeLoading(true);
     try {
-      // Hydrate cached tree structure immediately from IndexedDB while fetching latest
-      const cachedTree = await loadRepoFileTreeAsync(repoId);
-      if (cachedTree && cachedTree.length > 0) {
-        setTree((curr) => (curr.length === 0 ? cachedTree : curr));
+      // Hydrate cached tree structure only on initial load for this repo
+      // so deleting files never flashes stale cached entries back.
+      if (loadedChangesRepoIdRef.current !== repoId) {
+        const cachedTree = await loadRepoFileTreeAsync(repoId);
+        if (cachedTree && cachedTree.length > 0) {
+          setTree((curr) => (curr.length === 0 ? cachedTree : curr));
+        }
       }
 
       const [treeRes, changesRes] = await Promise.all([
@@ -265,6 +390,7 @@ export function AICodeEditorWorkspace({
       const nextTree = treeRes.tree || [];
       setTree(nextTree);
       setModifiedFiles(changesRes.modifiedFiles || []);
+      loadedChangesRepoIdRef.current = repoId;
       void saveRepoFileTreeAsync(repoId, nextTree, project.id);
     } catch (err) {
       onNotifyRef.current(
@@ -284,12 +410,34 @@ export function AICodeEditorWorkspace({
     setChatMessages([]);
     setPreviewOpen(false);
     setSplitPreviewOpen(false);
+    setClipboard(null);
+    setDeleteTarget(null);
+    setMoveModalState(null);
+    setSearchResults([]);
+    setSearchQuery('');
     setPreviewRefreshNonce(0);
+    loadedChangesRepoIdRef.current = null;
   }, [repoId]);
 
   useEffect(() => {
     void refreshRepoState();
   }, [repoId, project.repoMeta?.lastSyncedAt, refreshRepoState]);
+
+  const mergedModifiedFiles = useMemo<CommitChangedFile[]>(() => {
+    const unsavedTabs = openTabs
+      .filter((t) => (t.kind === 'text' || t.kind === 'svg') && t.content !== t.savedContent)
+      .map((t) => ({ path: t.path, status: 'modified' as const }));
+    const unsavedSet = new Set(unsavedTabs.map((t) => t.path));
+    return [
+      ...unsavedTabs,
+      ...modifiedFiles.filter((m) => !unsavedSet.has(m.path)),
+    ];
+  }, [openTabs, modifiedFiles]);
+
+  useEffect(() => {
+    if (!repoId || loadedChangesRepoIdRef.current !== repoId) return;
+    onLocalFilesChangedRef.current?.(repoId, mergedModifiedFiles.length, mergedModifiedFiles);
+  }, [repoId, mergedModifiedFiles]);
 
   // Smooth drag resizing on RTL right-side AI Code Editor panel
   useEffect(() => {
@@ -343,6 +491,34 @@ export function AICodeEditorWorkspace({
     [tree, modifiedStatusMap]
   );
 
+  const emptyDirPaths = useMemo(
+    () => tree.filter((t) => t.type === 'dir').map((t) => t.path),
+    [tree]
+  );
+
+  const allFolderPaths = useMemo(() => {
+    const set = new Set<string>();
+    for (const item of tree) {
+      const clean = item.path.replace(/^\/+|\/+$/g, '');
+      if (!clean) continue;
+      const parts = clean.split('/');
+      if (item.type === 'dir') {
+        let acc = '';
+        for (const seg of parts) {
+          acc = acc ? `${acc}/${seg}` : seg;
+          set.add(acc);
+        }
+      } else {
+        let acc = '';
+        for (let i = 0; i < parts.length - 1; i += 1) {
+          acc = acc ? `${acc}/${parts[i]}` : parts[i];
+          set.add(acc);
+        }
+      }
+    }
+    return [...set].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  }, [tree]);
+
   const treeFiles = useMemo(() => {
     const q = treeFilter.trim().toLowerCase();
     return allFileItems
@@ -378,11 +554,21 @@ export function AICodeEditorWorkspace({
     return { total, done };
   }, [project.roadmap]);
 
-  const handleOpenFile = async (relPath: string) => {
+  const handleOpenFile = async (relPath: string, targetLine?: number) => {
     if (!repoId) return;
     setDiffView(null);
     const existing = openTabs.find((t) => t.path === relPath);
     if (existing) {
+      if (typeof targetLine === 'number' && targetLine > 0) {
+        const scrollRequestId = Date.now();
+        setOpenTabs((prev) =>
+          prev.map((t) =>
+            t.path === relPath
+              ? { ...t, previewMode: false, scrollToLine: targetLine, scrollRequestId }
+              : t
+          )
+        );
+      }
       setActivePath(relPath);
       setMobilePane('code');
       return;
@@ -391,6 +577,7 @@ export function AICodeEditorWorkspace({
     try {
       const res = await fetchRepoFileUniversalApi(repoId, relPath);
       const kind: EditorFileKind = res.file.kind || 'text';
+      const jump = typeof targetLine === 'number' && targetLine > 0;
       setOpenTabs((prev) => [
         ...prev,
         {
@@ -404,7 +591,9 @@ export function AICodeEditorWorkspace({
           downloadUrl: res.file.downloadUrl,
           hexPreview: res.file.hexPreview,
           truncated: res.file.truncated,
-          previewMode: kind === 'svg',
+          previewMode: jump ? false : kind === 'svg',
+          scrollToLine: jump ? targetLine : undefined,
+          scrollRequestId: jump ? Date.now() : undefined,
         },
       ]);
       setActivePath(res.file.path);
@@ -419,12 +608,9 @@ export function AICodeEditorWorkspace({
     }
   };
 
-  const handleCreateNewFile = async () => {
+  const handleCreateFileInline = async (rawPath: string) => {
     if (!repoId) return;
-    const cleaned = newFilePath
-      .trim()
-      .replace(/\\/g, '/')
-      .replace(/^\/+/, '');
+    const cleaned = rawPath.trim().replace(/\\/g, '/').replace(/^\/+/, '');
     if (!cleaned) return;
     if (cleaned.split('/').some((s) => s === '..' || s === '.git' || s === '.masirsaz-meta.json')) {
       onNotifyRef.current('مسیر فایل نامعتبر است.', 'err');
@@ -442,10 +628,244 @@ export function AICodeEditorWorkspace({
       setNewFilePath('');
       setCreatingFile(false);
       setMobilePane('code');
+      setPreviewRefreshNonce((n) => n + 1);
       await refreshRepoState();
       onNotifyRef.current(`فایل جدید ${cleaned} ساخته شد.`);
     } catch (err) {
       onNotifyRef.current(err instanceof Error ? err.message : 'خطا در ساخت فایل جدید.', 'err');
+    }
+  };
+
+  const handleCreateNewFile = async () => {
+    await handleCreateFileInline(newFilePath);
+  };
+
+  const handleCreateFolderInline = async (rawPath: string) => {
+    if (!repoId) return;
+    const cleaned = rawPath.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    if (!cleaned) return;
+    try {
+      const res = await createRepoFolderApi(repoId, cleaned);
+      setSelectedFolderPath(res.entry.path);
+      await refreshRepoState();
+      onNotifyRef.current(`پوشه ${res.entry.path} ساخته شد.`);
+    } catch (err) {
+      onNotifyRef.current(err instanceof Error ? err.message : 'خطا در ساخت پوشه.', 'err');
+    }
+  };
+
+  const handleRenameEntry = useCallback(async (fromPath: string, toPath: string) => {
+    if (!repoId || fromPath === toPath) return;
+    try {
+      const res = await renameRepoEntryApi(repoId, fromPath, toPath);
+      const src = res.moved.fromPath;
+      const dst = res.moved.toPath;
+      setOpenTabs((prev) =>
+        prev.map((t) => {
+          const nextPath = remapPathPrefix(t.path, src, dst);
+          if (nextPath === t.path) return t;
+          return { ...t, path: nextPath };
+        })
+      );
+      setActivePath((curr) => remapPathPrefix(curr, src, dst));
+      setSelectedFolderPath((curr) => remapPathPrefix(curr, src, dst));
+      setClipboard((curr) =>
+        curr ? { ...curr, path: remapPathPrefix(curr.path, src, dst) } : null
+      );
+      setDiffView((curr) =>
+        curr ? { ...curr, title: remapPathPrefix(curr.title, src, dst) } : null
+      );
+      setPreviewRefreshNonce((n) => n + 1);
+      await refreshRepoState();
+      onNotifyRef.current(`انتقال / تغییر نام انجام شد: ${dst}`);
+    } catch (err) {
+      onNotifyRef.current(err instanceof Error ? err.message : 'خطا در انتقال یا تغییر نام.', 'err');
+      throw err;
+    }
+  }, [repoId, refreshRepoState]);
+
+  const handleMoveEntry = useCallback(
+    async (fromPath: string, targetDir: string) => {
+      const baseName = fromPath.split('/').pop() || fromPath;
+      const cleanDir = targetDir.replace(/^\/+|\/+$/g, '');
+      const toPath = cleanDir ? `${cleanDir}/${baseName}` : baseName;
+      if (toPath === fromPath) return;
+      await handleRenameEntry(fromPath, toPath);
+    },
+    [handleRenameEntry]
+  );
+
+  const handleMoveOrCopyConfirm = useCallback(
+    async (fromPath: string, targetDir: string, mode: 'move' | 'copy') => {
+      if (!repoId || movingEntry) return;
+      setMovingEntry(true);
+      const baseName = fromPath.split('/').pop() || fromPath;
+      const cleanDir = targetDir.replace(/^\/+|\/+$/g, '');
+      const toPath = cleanDir ? `${cleanDir}/${baseName}` : baseName;
+      try {
+        if (mode === 'move') {
+          await handleRenameEntry(fromPath, toPath);
+          setClipboard((curr) => (curr && curr.path === fromPath && curr.mode === 'cut' ? null : curr));
+        } else {
+          const res = await copyRepoEntryApi(repoId, fromPath, toPath, true);
+          setPreviewRefreshNonce((n) => n + 1);
+          await refreshRepoState();
+          onNotifyRef.current(`کپی انجام شد: ${res.copied.toPath}`);
+        }
+        setMoveModalState(null);
+      } catch (err) {
+        if (mode !== 'move') {
+          onNotifyRef.current(err instanceof Error ? err.message : 'خطا در کپی فایل یا پوشه.', 'err');
+        }
+      } finally {
+        setMovingEntry(false);
+      }
+    },
+    [repoId, movingEntry, handleRenameEntry, refreshRepoState]
+  );
+
+  const handleConfirmDelete = async () => {
+    if (!repoId || !deleteTarget || deleting) return;
+    setDeleting(true);
+    const target = deleteTarget;
+    try {
+      await deleteRepoEntryApi(repoId, target.path);
+      const matchesDeleted = (p: string) =>
+        p === target.path || p.startsWith(`${target.path}/`);
+      setOpenTabs((prev) => {
+        const next = prev.filter((t) => !matchesDeleted(t.path));
+        setActivePath((curr) =>
+          matchesDeleted(curr) ? (next.length > 0 ? next[next.length - 1].path : '') : curr
+        );
+        return next;
+      });
+      setSelectedFolderPath((curr) => (matchesDeleted(curr) ? '' : curr));
+      setDiffView((curr) => (curr && matchesDeleted(curr.title) ? null : curr));
+      setClipboard((curr) => (curr && matchesDeleted(curr.path) ? null : curr));
+      setTree((prev) => {
+        const nextTree = prev.filter((item) => !matchesDeleted(item.path));
+        void saveRepoFileTreeAsync(repoId, nextTree, project.id);
+        return nextTree;
+      });
+      setDeleteTarget(null);
+      setPreviewRefreshNonce((n) => n + 1);
+      await refreshRepoState();
+      onNotifyRef.current(
+        `${target.type === 'dir' ? 'پوشه' : 'فایل'} ${target.path} حذف شد.`
+      );
+    } catch (err) {
+      onNotifyRef.current(err instanceof Error ? err.message : 'خطا در حذف مورد.', 'err');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handlePasteEntry = useCallback(async (targetDir: string) => {
+    if (!repoId || !clipboard) return;
+    const baseName = clipboard.path.split('/').pop() || clipboard.path;
+    const cleanDir = targetDir.replace(/^\/+|\/+$/g, '');
+    const toPath = cleanDir ? `${cleanDir}/${baseName}` : baseName;
+    try {
+      if (clipboard.mode === 'copy') {
+        const res = await copyRepoEntryApi(repoId, clipboard.path, toPath, true);
+        setPreviewRefreshNonce((n) => n + 1);
+        await refreshRepoState();
+        onNotifyRef.current(`کپی انجام شد: ${res.copied.toPath}`);
+      } else {
+        if (toPath === clipboard.path) {
+          setClipboard(null);
+          return;
+        }
+        await handleRenameEntry(clipboard.path, toPath);
+        setClipboard(null);
+      }
+    } catch (err) {
+      onNotifyRef.current(err instanceof Error ? err.message : 'خطا در Paste.', 'err');
+    }
+  }, [repoId, clipboard, handleRenameEntry, refreshRepoState]);
+
+  const handleDuplicateEntry = useCallback(async (relPath: string) => {
+    if (!repoId) return;
+    try {
+      const res = await copyRepoEntryApi(repoId, relPath, relPath, true);
+      setPreviewRefreshNonce((n) => n + 1);
+      await refreshRepoState();
+      onNotifyRef.current(`نسخه کپی ساخته شد: ${res.copied.toPath}`);
+    } catch (err) {
+      onNotifyRef.current(err instanceof Error ? err.message : 'خطا در تکثیر مورد.', 'err');
+    }
+  }, [repoId, refreshRepoState]);
+
+  const handleCopyPath = async (relPath: string) => {
+    try {
+      await navigator.clipboard.writeText(relPath);
+      onNotifyRef.current(`مسیر کپی شد: ${relPath}`);
+    } catch {
+      onNotifyRef.current('کپی مسیر در کلیپ‌بورد انجام نشد.', 'err');
+    }
+  };
+
+  const handleDownloadRepoFile = (relPath: string) => {
+    if (!repoId) return;
+    const url = `/api/repos/${encodeURIComponent(repoId)}/raw?path=${encodeURIComponent(relPath)}&download=1`;
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = relPath.split('/').pop() || 'file';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  };
+
+  const handleUploadFiles = async (fileList: FileList | File[]) => {
+    if (!repoId || uploadingFiles) return;
+    const files = Array.from(fileList);
+    if (files.length === 0) return;
+    setUploadingFiles(true);
+    let okCount = 0;
+    try {
+      const targetDir = selectedFolderPath.replace(/^\/+|\/+$/g, '');
+      for (const file of files) {
+        if (file.size > 8 * 1024 * 1024) {
+          onNotifyRef.current(`حجم فایل ${file.name} بیش از ۸ مگابایت است.`, 'err');
+          continue;
+        }
+        const safeName = file.name.replace(/[\\/]+/g, '_').trim();
+        if (!safeName) continue;
+        const relPath = targetDir ? `${targetDir}/${safeName}` : safeName;
+        const base64 = await readFileAsBase64(file);
+        await uploadRepoBinaryFileApi(repoId, relPath, base64);
+        okCount += 1;
+      }
+      if (okCount > 0) {
+        setPreviewRefreshNonce((n) => n + 1);
+        await refreshRepoState();
+        onNotifyRef.current(`${okCount} فایل با موفقیت آپلود شد.`);
+      }
+    } catch (err) {
+      onNotifyRef.current(err instanceof Error ? err.message : 'خطا در آپلود فایل.', 'err');
+    } finally {
+      setUploadingFiles(false);
+    }
+  };
+
+  const handleRunProjectSearch = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!repoId) return;
+    const q = searchQuery.trim();
+    if (!q) {
+      setSearchResults([]);
+      setSearchTruncated(false);
+      return;
+    }
+    setSearchLoading(true);
+    try {
+      const res = await searchRepoFilesApi(repoId, q, searchCaseSensitive);
+      setSearchResults(res.matches || []);
+      setSearchTruncated(Boolean(res.truncated));
+    } catch (err) {
+      onNotifyRef.current(err instanceof Error ? err.message : 'خطا در جست‌وجوی پروژه.', 'err');
+    } finally {
+      setSearchLoading(false);
     }
   };
 
@@ -480,20 +900,99 @@ export function AICodeEditorWorkspace({
     }
   }, [repoId, activeTab, isTextEditable, saving, refreshRepoState]);
 
-  // Global IDE shortcuts: Ctrl+P Quick Open, Ctrl+S Save
+  // Global IDE & file-explorer shortcuts:
+  // Ctrl+P Quick Open, Ctrl+S Save, plus Copy/Cut/Paste/Duplicate/Move/Rename/Delete
+  // when focus is not inside a text input or CodeMirror editor.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
+      const mod = e.ctrlKey || e.metaKey;
+      const lower = e.key.toLowerCase();
+
+      if (mod && lower === 'p') {
         e.preventDefault();
         setQuickOpenVisible((v) => !v);
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        return;
+      }
+      if (mod && lower === 's') {
         e.preventDefault();
         void handleSaveActive();
+        return;
+      }
+
+      if (!repoId || quickOpenVisible || moveModalState || deleteTarget || shortcutsOpen) {
+        return;
+      }
+
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        target?.isContentEditable ||
+        Boolean(target?.closest?.('.cm-editor'))
+      ) {
+        return;
+      }
+
+      const activeEntry = selectedFolderPath
+        ? { path: selectedFolderPath, type: 'dir' as const }
+        : activePath
+        ? { path: activePath, type: 'file' as const }
+        : null;
+
+      // Avoid hijacking normal browser text selection copy
+      const hasTextSelection = Boolean(window.getSelection?.()?.toString().trim());
+
+      if (mod && lower === 'c' && activeEntry && !hasTextSelection) {
+        e.preventDefault();
+        setClipboard({ mode: 'copy', path: activeEntry.path, type: activeEntry.type });
+        onNotifyRef.current(`کپی شد: ${activeEntry.path}`);
+      } else if (mod && lower === 'x' && activeEntry && !hasTextSelection) {
+        e.preventDefault();
+        setClipboard({ mode: 'cut', path: activeEntry.path, type: activeEntry.type });
+        onNotifyRef.current(`آماده انتقال: ${activeEntry.path}`);
+      } else if (mod && lower === 'v' && clipboard) {
+        e.preventDefault();
+        const destDir =
+          selectedFolderPath ||
+          (activePath && activePath.includes('/')
+            ? activePath.slice(0, activePath.lastIndexOf('/'))
+            : '');
+        void handlePasteEntry(destDir);
+      } else if (mod && lower === 'd' && activeEntry) {
+        e.preventDefault();
+        void handleDuplicateEntry(activeEntry.path);
+      } else if (e.altKey && lower === 'm' && activeEntry) {
+        e.preventDefault();
+        setMoveModalState({ path: activeEntry.path, type: activeEntry.type, mode: 'move' });
+      } else if (e.key === 'F2' && activeEntry) {
+        e.preventDefault();
+        setSideTab('files');
+        setFilesSubTab('tree');
+        setMobilePane('side');
+        setSidebarOpen(true);
+        setExternalRenameRequest({ path: activeEntry.path, nonce: Date.now() });
+      } else if (e.key === 'Delete' && activeEntry) {
+        e.preventDefault();
+        setDeleteTarget(activeEntry);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleSaveActive]);
+  }, [
+    repoId,
+    activePath,
+    selectedFolderPath,
+    clipboard,
+    quickOpenVisible,
+    moveModalState,
+    deleteTarget,
+    shortcutsOpen,
+    handleSaveActive,
+    handlePasteEntry,
+    handleDuplicateEntry,
+  ]);
 
   const handleRevertActive = async () => {
     if (!repoId || !activeTab || !isTextEditable || reverting) return;
@@ -627,6 +1126,9 @@ export function AICodeEditorWorkspace({
     setActivePath(edit.path);
     setDiffView(null);
     setMobilePane('code');
+    if (/\.html?$/i.test(edit.path)) {
+      setSplitPreviewOpen(true);
+    }
     setPreviewRefreshNonce((n) => n + 1);
     if (messageId) {
       setChatMessages((prev) =>
@@ -655,6 +1157,50 @@ export function AICodeEditorWorkspace({
     onNotifyRef.current(`${edits.length} فایل با موفقیت به‌روزرسانی شدند.`);
   };
 
+  const deleteEntryFromDisk = async (item: CodeEditorProposedDelete, messageId?: string) => {
+    if (!repoId) return;
+    await deleteRepoEntryApi(repoId, item.path);
+    const matchesDeleted = (p: string) => p === item.path || p.startsWith(`${item.path}/`);
+    setOpenTabs((prev) => {
+      const next = prev.filter((t) => !matchesDeleted(t.path));
+      setActivePath((curr) =>
+        matchesDeleted(curr) ? (next.length > 0 ? next[next.length - 1].path : '') : curr
+      );
+      return next;
+    });
+    setSelectedFolderPath((curr) => (matchesDeleted(curr) ? '' : curr));
+    setDiffView((curr) => (curr && matchesDeleted(curr.title) ? null : curr));
+    setClipboard((curr) => (curr && matchesDeleted(curr.path) ? null : curr));
+    setTree((prev) => {
+      const nextTree = prev.filter((entry) => !matchesDeleted(entry.path));
+      void saveRepoFileTreeAsync(repoId, nextTree, project.id);
+      return nextTree;
+    });
+    if (messageId) {
+      setChatMessages((prev) =>
+        prev.map((m) =>
+          m.id === messageId
+            ? { ...m, deletedPaths: [...new Set([...(m.deletedPaths || []), item.path])] }
+            : m
+        )
+      );
+    }
+    setPreviewRefreshNonce((n) => n + 1);
+    await refreshRepoState();
+    onNotifyRef.current(`فایل یا پوشه ${item.path} به‌طور کامل حذف شد.`);
+  };
+
+  const handleDeleteAllEntries = async (
+    messageId: string,
+    items: CodeEditorProposedDelete[]
+  ) => {
+    if (!repoId) return;
+    for (const item of items) {
+      await deleteEntryFromDisk(item, messageId);
+    }
+    onNotifyRef.current(`${items.length} مورد با موفقیت حذف شدند.`);
+  };
+
   const handleCopyActive = async () => {
     if (!activeTab || !isTextEditable) return;
     try {
@@ -666,10 +1212,112 @@ export function AICodeEditorWorkspace({
     }
   };
 
-  const sendPromptToAI = useCallback((title: string, prompt: string) => {
-    setLocalPendingPrompt({ title, prompt });
-    setMobilePane('ai');
-  }, []);
+  const sendPromptToAI = useCallback(
+    (
+      title: string,
+      prompt: string,
+      stageMeta?: { phaseId: string; stageId: string }
+    ) => {
+      setLocalPendingPrompt({
+        title,
+        prompt,
+        phaseId: stageMeta?.phaseId,
+        stageId: stageMeta?.stageId,
+      });
+      setMobilePane('ai');
+    },
+    []
+  );
+
+  const sendIssueToAI = useCallback(
+    (title: string, prompt: string, issueMeta?: { issueId: string }) => {
+      setLocalPendingPrompt({
+        title,
+        prompt,
+        issueId: issueMeta?.issueId,
+      });
+      setMobilePane('ai');
+    },
+    []
+  );
+
+  const handleStageCompleted = useCallback(
+    (messageId: string, stage: ActiveStageMeta, note: string) => {
+      if (onMarkStageDone) {
+        onMarkStageDone(stage.phaseId, stage.stageId, note);
+      } else {
+        const alreadyDone = (project.roadmap?.phases || []).some(
+          (ph) =>
+            ph.id === stage.phaseId &&
+            ph.stages.some((st) => st.id === stage.stageId && st.done)
+        );
+        if (!alreadyDone) {
+          onToggleStageDone(stage.phaseId, stage.stageId);
+        }
+      }
+      setChatMessages((prev) =>
+        prev.map((m) => (m.id === messageId ? { ...m, stageCompleted: true } : m))
+      );
+      const nextStage = findNextUndoneStage(project.roadmap, stage.stageId);
+      if (nextStage) {
+        onNotifyRef.current(
+          `مرحله «${stage.title}» تیک خورد. مرحله بعدی: «${nextStage.stage.title}»`
+        );
+      } else {
+        onNotifyRef.current(
+          `مرحله «${stage.title}» تیک خورد. تبریک، همه مراحل نقشه راه کامل شد!`
+        );
+      }
+    },
+    [onMarkStageDone, onToggleStageDone, project.roadmap]
+  );
+
+  const handleIssueResolved = useCallback(
+    (messageId: string, issue: ActiveIssueMeta, note: string) => {
+      if (issue.kind === 'review_issue') {
+        if (onMarkIssueResolved) {
+          onMarkIssueResolved(issue.id, note);
+        } else {
+          const alreadyResolved = (project.review?.issues || []).some(
+            (i) => i.id === issue.id && i.status === 'resolved'
+          );
+          if (!alreadyResolved) {
+            onToggleIssueResolved(issue.id);
+          }
+        }
+      } else if (issue.kind === 'design_issue') {
+        onMarkDesignIssueDone?.(issue.id);
+      } else if (issue.kind === 'backend_section') {
+        onMarkBackendSectionDone?.(issue.id);
+      }
+
+      setChatMessages((prev) =>
+        prev.map((m) => (m.id === messageId ? { ...m, issueResolved: true } : m))
+      );
+
+      if (issue.kind === 'review_issue') {
+        const nextIssue = findNextOpenIssue(project.review, issue.id);
+        if (nextIssue) {
+          onNotifyRef.current(
+            `ایراد «${issue.title}» تیک خورد. مورد بعدی: «${nextIssue.issue.title}»`
+          );
+        } else {
+          onNotifyRef.current(
+            `ایراد «${issue.title}» تیک خورد. همه ایرادات نقد و بررسی رفع شدند!`
+          );
+        }
+      } else {
+        onNotifyRef.current(`مورد «${issue.title}» انجام شد و تیک خورد.`);
+      }
+    },
+    [
+      onMarkBackendSectionDone,
+      onMarkDesignIssueDone,
+      onMarkIssueResolved,
+      onToggleIssueResolved,
+      project.review,
+    ]
+  );
 
   const effectivePendingPrompt = localPendingPrompt || pendingPrompt || null;
   const consumePendingPrompt = useCallback(() => {
@@ -781,19 +1429,28 @@ export function AICodeEditorWorkspace({
                 <span>پنل جانبی</span>
               </button>
 
-              <a
-                href={getRepoDownloadZipUrl(repoId, isLocalScratch ? { flat: true } : undefined)}
-                download
+              <button
+                type="button"
+                onClick={() => {
+                  void downloadRepoZipApi(repoId, isLocalScratch ? { flat: true } : undefined).catch(
+                    (err) => {
+                      onNotifyRef.current(
+                        err instanceof Error ? err.message : 'خطا در ساخت و دانلود فایل ZIP پروژه.',
+                        'err'
+                      );
+                    }
+                  );
+                }}
                 title={
                   isLocalScratch
                     ? 'دانلود پروژه به‌صورت ZIP آماده آپلود مستقیم در ریشه ریپازیتوری گیت‌هاب'
                     : 'دانلود کل ریپازیتوری ویرایش‌شده به صورت ZIP برای جایگزینی محلی و git push'
                 }
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-white/[0.1] hover:border-[#00d294]/50 text-[11px] font-medium text-zinc-200 whitespace-nowrap"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-white/[0.1] hover:border-[#00d294]/50 text-[11px] font-medium text-zinc-200 whitespace-nowrap cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5 text-[#00d294]" />
                 <span className="hidden xl:inline">دانلود ZIP</span>
-              </a>
+              </button>
 
               {isLocalScratch ? (
                 <button
@@ -873,54 +1530,31 @@ export function AICodeEditorWorkspace({
               شروع کدنویسی از صفر یا اتصال به گیت‌هاب
             </h2>
             <p className="text-xs text-zinc-400 leading-6">
-              برای شروع نیازی به ریپازیتوری گیت‌هاب نیست؛ می‌توانید همین‌جا یک فضای کاری محلی بسازید، با هوش مصنوعی کد بزنید، تغییرات رنگی خطوط را ببینید و خروجی را زنده اجرا کنید.
+              اگر ریپازیتوری گیت‌هاب متصل کنید فقط فایل‌های واقعی همان ریپازیتوری نمایش داده می‌شود؛ و اگر از صفر شروع کنید محیط کد ادیتور کاملاً خالی و بدون هیچ فایل اضافه‌ای باز می‌شود.
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2.5">
             {onAttachLocalWorkspace && (
-              <>
-                <button
-                  type="button"
-                  disabled={creatingWorkspace !== null}
-                  onClick={async () => {
-                    setCreatingWorkspace('static-html');
-                    try {
-                      await onAttachLocalWorkspace('static-html');
-                      setSplitPreviewOpen(true);
-                    } finally {
-                      setCreatingWorkspace(null);
-                    }
-                  }}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#00d294] hover:opacity-90 disabled:opacity-50 text-[#09090b] text-xs font-bold cursor-pointer"
-                >
-                  {creatingWorkspace === 'static-html' ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Play className="w-4 h-4" />
-                  )}
-                  <span>ساخت پروژه آماده وب (HTML/CSS/JS)</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={creatingWorkspace !== null}
-                  onClick={async () => {
-                    setCreatingWorkspace('blank');
-                    try {
-                      await onAttachLocalWorkspace('blank');
-                    } finally {
-                      setCreatingWorkspace(null);
-                    }
-                  }}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-white/[0.15] bg-[#18181b] hover:border-[#00d294]/50 disabled:opacity-50 text-zinc-100 text-xs font-semibold cursor-pointer"
-                >
-                  {creatingWorkspace === 'blank' ? (
-                    <Loader2 className="w-4 h-4 animate-spin text-[#00d294]" />
-                  ) : (
-                    <FilePlus2 className="w-4 h-4 text-[#00d294]" />
-                  )}
-                  <span>ساخت فضای کاری کاملاً خالی</span>
-                </button>
-              </>
+              <button
+                type="button"
+                disabled={creatingWorkspace !== null}
+                onClick={async () => {
+                  setCreatingWorkspace('blank');
+                  try {
+                    await onAttachLocalWorkspace('blank');
+                  } finally {
+                    setCreatingWorkspace(null);
+                  }
+                }}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#00d294] hover:opacity-90 disabled:opacity-50 text-[#09090b] text-xs font-bold cursor-pointer"
+              >
+                {creatingWorkspace === 'blank' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <FilePlus2 className="w-4 h-4" />
+                )}
+                <span>ساخت فضای کاری کاملاً خالی</span>
+              </button>
             )}
             <button
               type="button"
@@ -964,9 +1598,26 @@ export function AICodeEditorWorkspace({
               onPreviewEdit={(edit) => void handlePreviewProposedEdit(edit)}
               onApplyEdit={async (msgId, edit) => applyEditToDisk(edit, msgId)}
               onApplyAllEdits={handleApplyAllEdits}
+              onDeleteEntry={async (msgId, item) => deleteEntryFromDisk(item, msgId)}
+              onDeleteAllEntries={handleDeleteAllEntries}
               onOpenSkills={onOpenSkills}
+              onOpenImageGenerator={() => setImageGenOpen(true)}
+              onOpenGeneratedFile={(p) => void handleOpenFile(p)}
+              onOpenPreview={() => {
+                setSplitPreviewOpen(true);
+                setMobilePane('code');
+                setPreviewRefreshNonce((n) => n + 1);
+              }}
+              onFilesMutated={() => {
+                setPreviewRefreshNonce((n) => n + 1);
+                void refreshRepoState();
+              }}
               pendingPrompt={effectivePendingPrompt}
               onPendingPromptConsumed={consumePendingPrompt}
+              onActiveStageChange={setActiveStageMeta}
+              onStageCompleted={handleStageCompleted}
+              onActiveIssueChange={setActiveIssueMeta}
+              onIssueResolved={handleIssueResolved}
             />
           </aside>
 
@@ -1242,11 +1893,27 @@ export function AICodeEditorWorkspace({
                   ) : activeTab.previewMode &&
                     (activeTab.path.toLowerCase().endsWith('.html') ||
                       activeTab.path.toLowerCase().endsWith('.htm')) ? (
-                    <UniversalFileViewer
-                      path={activeTab.path}
-                      kind="text"
-                      htmlContent={activeTab.content}
-                    />
+                    <div className="h-full w-full flex flex-col bg-white">
+                      {isDirty && (
+                        <div className="px-3 py-1.5 bg-amber-950 text-amber-100 border-b border-amber-500/30 flex items-center justify-between gap-2 text-[11px] shrink-0">
+                          <span>این فایل HTML تغییرات ذخیره‌نشده دارد و پیش‌نمایش آخرین نسخه ذخیره‌شده را نشان می‌دهد.</span>
+                          <button
+                            type="button"
+                            onClick={() => void handleSaveActive()}
+                            className="px-2.5 py-0.5 rounded bg-amber-400 text-zinc-950 font-bold cursor-pointer shrink-0"
+                          >
+                            ذخیره و تازه‌سازی
+                          </button>
+                        </div>
+                      )}
+                      <iframe
+                        key={`${repoId}:${activeTab.path}:${previewRefreshNonce}`}
+                        src={`/api/repos/${encodeURIComponent(repoId)}/preview-static/${encodePreviewStaticPath(activeTab.path)}?t=${previewRefreshNonce}`}
+                        sandbox="allow-scripts allow-forms allow-same-origin allow-modals allow-popups"
+                        title={`پیش‌نمایش ${activeTab.path}`}
+                        className="flex-1 w-full border-0 bg-white"
+                      />
+                    </div>
                   ) : (
                     <CodeMirrorEditor
                       filePath={activeTab.path}
@@ -1405,96 +2072,337 @@ export function AICodeEditorWorkspace({
 
               {sideTab === 'files' && (
                 <>
+                  <input
+                    ref={uploadInputRef}
+                    type="file"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => {
+                      if (e.target.files) {
+                        void handleUploadFiles(e.target.files);
+                      }
+                      e.target.value = '';
+                    }}
+                  />
                   <div className="p-2.5 border-b border-white/[0.08] space-y-2 shrink-0">
                     <div className="flex items-center justify-between gap-1">
-                      <span className="text-[11px] font-semibold text-zinc-300 truncate">
-                        فایل‌های ریپازیتوری ({allFileItems.length})
-                      </span>
+                      <div className="inline-flex rounded-lg bg-[#09090b] p-0.5 border border-white/[0.08] text-[10.5px]">
+                        <button
+                          type="button"
+                          onClick={() => setFilesSubTab('tree')}
+                          className={`px-2 py-0.5 rounded-md font-semibold cursor-pointer ${
+                            filesSubTab === 'tree'
+                              ? 'bg-[#00d294]/18 text-[#00d294]'
+                              : 'text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          فایل‌ها ({allFileItems.length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFilesSubTab('search')}
+                          className={`px-2 py-0.5 rounded-md font-semibold cursor-pointer ${
+                            filesSubTab === 'search'
+                              ? 'bg-[#00d294]/18 text-[#00d294]'
+                              : 'text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          جست‌وجو
+                        </button>
+                      </div>
                       <div className="flex items-center gap-0.5 shrink-0">
                         <button
                           type="button"
-                          onClick={() => setCreatingFile((v) => !v)}
+                          onClick={() => {
+                            setFilesSubTab('tree');
+                            setExternalInlineCreate({
+                              mode: 'new-file',
+                              parentDir: selectedFolderPath,
+                              nonce: Date.now(),
+                            });
+                          }}
                           title="ساخت فایل جدید"
                           aria-label="ساخت فایل جدید"
-                          className={`p-1 rounded cursor-pointer ${
-                            creatingFile
-                              ? 'text-[#00d294] bg-[#00d294]/10'
-                              : 'text-zinc-400 hover:text-[#00d294]'
-                          }`}
+                          className="p-1 rounded text-zinc-400 hover:text-[#00d294] hover:bg-white/[0.05] cursor-pointer"
                         >
                           <FilePlus2 className="w-3.5 h-3.5" />
                         </button>
                         <button
                           type="button"
+                          onClick={() => {
+                            setFilesSubTab('tree');
+                            setExternalInlineCreate({
+                              mode: 'new-folder',
+                              parentDir: selectedFolderPath,
+                              nonce: Date.now(),
+                            });
+                          }}
+                          title="ساخت پوشه جدید"
+                          aria-label="ساخت پوشه جدید"
+                          className="p-1 rounded text-zinc-400 hover:text-[#00d294] hover:bg-white/[0.05] cursor-pointer"
+                        >
+                          <FolderPlus className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={uploadingFiles}
+                          onClick={() => uploadInputRef.current?.click()}
+                          title="آپلود فایل یا تصویر از سیستم"
+                          aria-label="آپلود فایل"
+                          className="p-1 rounded text-zinc-400 hover:text-[#00d294] hover:bg-white/[0.05] disabled:opacity-40 cursor-pointer"
+                        >
+                          {uploadingFiles ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00d294]" />
+                          ) : (
+                            <Upload className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setImageGenOpen(true)}
+                          title="تولید تصویر با AI در پروژه"
+                          aria-label="تولید تصویر با AI"
+                          className="p-1 rounded text-zinc-400 hover:text-[#00d294] hover:bg-white/[0.05] cursor-pointer"
+                        >
+                          <ImagePlus className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShortcutsOpen(true)}
+                          title="کلیدهای میانبر مدیریت فایل‌ها"
+                          aria-label="کلیدهای میانبر مدیریت فایل‌ها"
+                          className="p-1 rounded text-zinc-400 hover:text-[#00d294] hover:bg-white/[0.05] cursor-pointer"
+                        >
+                          <Keyboard className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => void refreshRepoState()}
                           title="به‌روزرسانی لیست فایل‌ها"
-                          className="p-1 rounded text-zinc-400 hover:text-[#00d294] cursor-pointer"
+                          aria-label="به‌روزرسانی لیست فایل‌ها"
+                          className="p-1 rounded text-zinc-400 hover:text-[#00d294] hover:bg-white/[0.05] cursor-pointer"
                         >
                           <RotateCcw className={`w-3.5 h-3.5 ${treeLoading ? 'animate-spin' : ''}`} />
                         </button>
                       </div>
                     </div>
-                    {creatingFile && (
-                      <form
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          void handleCreateNewFile();
-                        }}
-                        className="flex items-center gap-1"
-                      >
-                        <input
-                          dir="ltr"
-                          autoFocus
-                          value={newFilePath}
-                          onChange={(e) => setNewFilePath(e.target.value)}
-                          placeholder="src/newFile.ts"
-                          className="flex-1 min-w-0 rounded-md border border-[#00d294]/50 bg-[#09090b] px-2 py-1 font-mono text-[11px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
-                        />
-                        <button
-                          type="submit"
-                          className="px-2 py-1 rounded-md bg-[#00d294] text-[#09090b] text-[10.5px] font-bold cursor-pointer shrink-0"
-                        >
-                          بساز
-                        </button>
+
+                    {filesSubTab === 'tree' ? (
+                      <>
+                        {creatingFile && (
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              void handleCreateNewFile();
+                            }}
+                            className="flex items-center gap-1"
+                          >
+                            <input
+                              dir="ltr"
+                              autoFocus
+                              value={newFilePath}
+                              onChange={(e) => setNewFilePath(e.target.value)}
+                              placeholder="src/newFile.ts"
+                              className="flex-1 min-w-0 rounded-md border border-[#00d294]/50 bg-[#09090b] px-2 py-1 font-mono text-[11px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+                            />
+                            <button
+                              type="submit"
+                              className="px-2 py-1 rounded-md bg-[#00d294] text-[#09090b] text-[10.5px] font-bold cursor-pointer shrink-0"
+                            >
+                              بساز
+                            </button>
+                          </form>
+                        )}
+                        <div className="relative">
+                          <Search className="w-3.5 h-3.5 text-zinc-500 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            value={treeFilter}
+                            onChange={(e) => setTreeFilter(e.target.value)}
+                            placeholder="فیلتر نام فایل..."
+                            className="w-full rounded-lg border border-white/[0.1] bg-[#09090b] pr-8 pl-2.5 py-1.5 text-base sm:text-[11px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-[#00d294]"
+                          />
+                        </div>
+                      </>
+                    ) : (
+                      <form onSubmit={(e) => void handleRunProjectSearch(e)} className="space-y-1.5">
+                        <div className="flex items-center gap-1">
+                          <input
+                            dir="auto"
+                            value={searchQuery}
+                            onChange={(e) => setSearchQuery(e.target.value)}
+                            placeholder="جست‌وجو در متن همه فایل‌ها..."
+                            className="flex-1 min-w-0 rounded-lg border border-white/[0.1] bg-[#09090b] px-2.5 py-1.5 text-base sm:text-[11px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-[#00d294]"
+                          />
+                          <button
+                            type="submit"
+                            disabled={searchLoading}
+                            className="px-2.5 py-1.5 rounded-lg bg-[#00d294] text-[#09090b] text-[10.5px] font-bold cursor-pointer shrink-0 disabled:opacity-50"
+                          >
+                            {searchLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'بگرد'}
+                          </button>
+                        </div>
+                        <label className="inline-flex items-center gap-1.5 text-[10.5px] text-zinc-400 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={searchCaseSensitive}
+                            onChange={(e) => setSearchCaseSensitive(e.target.checked)}
+                            className="w-3 h-3 accent-[#00d294]"
+                          />
+                          <span>حساس به حروف بزرگ/کوچک</span>
+                        </label>
                       </form>
                     )}
-                    <div className="relative">
-                      <Search className="w-3.5 h-3.5 text-zinc-500 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <input
-                        value={treeFilter}
-                        onChange={(e) => setTreeFilter(e.target.value)}
-                        placeholder="جست‌وجوی فایل..."
-                        className="w-full rounded-lg border border-white/[0.1] bg-[#09090b] pr-8 pl-2.5 py-1.5 text-base sm:text-[11px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-[#00d294]"
-                      />
+                  </div>
+
+                  {filesSubTab === 'tree' ? (
+                    <div
+                      onDragOver={(e) => {
+                        if (
+                          e.dataTransfer.types.includes('Files') &&
+                          !e.dataTransfer.types.includes(INTERNAL_DRAG_MIME)
+                        ) {
+                          e.preventDefault();
+                          setIsDragOverTree(true);
+                        }
+                      }}
+                      onDragLeave={(e) => {
+                        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                          setIsDragOverTree(false);
+                        }
+                      }}
+                      onDrop={(e) => {
+                        setIsDragOverTree(false);
+                        if (e.dataTransfer.types.includes(INTERNAL_DRAG_MIME)) {
+                          return;
+                        }
+                        if (e.dataTransfer.files?.length) {
+                          e.preventDefault();
+                          void handleUploadFiles(e.dataTransfer.files);
+                        }
+                      }}
+                      className={`flex-1 min-h-0 overflow-hidden relative ${
+                        isDragOverTree ? 'ring-2 ring-inset ring-[#00d294]/60 bg-[#00d294]/[0.05]' : ''
+                      }`}
+                    >
+                      {treeLoading && tree.length === 0 ? (
+                        <div className="flex items-center justify-center py-8 gap-2 text-xs text-zinc-400">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00d294]" />
+                          <span>بارگذاری...</span>
+                        </div>
+                      ) : (
+                        <NestedFileTree
+                          key={repoId}
+                          files={treeFiles}
+                          emptyDirs={emptyDirPaths}
+                          selectedPath={activePath}
+                          selectedFolderPath={selectedFolderPath}
+                          onSelectFile={(p) => {
+                            setSelectedFolderPath('');
+                            void handleOpenFile(p);
+                          }}
+                          onSelectFolder={(folder) => {
+                            setSelectedFolderPath(folder);
+                          }}
+                          forceExpandAll={Boolean(treeFilter.trim())}
+                          maxHeightClass="h-full"
+                          darkSurface
+                          showBadges
+                          showToolbar={false}
+                          enableExplorerActions
+                          clipboard={clipboard}
+                          onClipboardChange={(item) => {
+                            setClipboard(item);
+                            if (item) {
+                              onNotifyRef.current(
+                                item.mode === 'cut'
+                                  ? `آماده انتقال: ${item.path}`
+                                  : `کپی شد: ${item.path}`
+                              );
+                            }
+                          }}
+                          onCreateFile={handleCreateFileInline}
+                          onCreateFolder={handleCreateFolderInline}
+                          onRenameEntry={handleRenameEntry}
+                          onMoveEntry={handleMoveEntry}
+                          onOpenMoveModal={(p, type, mode) =>
+                            setMoveModalState({ path: p, type, mode })
+                          }
+                          onRequestDelete={(p, type) => setDeleteTarget({ path: p, type })}
+                          onPasteEntry={handlePasteEntry}
+                          onDuplicateEntry={(p) => handleDuplicateEntry(p)}
+                          onCopyPath={(p) => void handleCopyPath(p)}
+                          onDownloadFile={handleDownloadRepoFile}
+                          onSendToAI={(p, type) => {
+                            if (type === 'dir') {
+                              setSelectedFolderPath(p);
+                              sendPromptToAI(
+                                `بررسی پوشه ${p}`,
+                                `پوشه ${p} و فایل‌هایش را بررسی و تحلیل کن.`
+                              );
+                            } else {
+                              void handleOpenFile(p);
+                              sendPromptToAI(
+                                `بررسی فایل ${p}`,
+                                `فایل ${p} را بررسی کن و اگر ایراد یا بهبود مهمی دارد پیشنهاد بده.`
+                              );
+                            }
+                          }}
+                          externalInlineCreate={externalInlineCreate}
+                          externalRenameRequest={externalRenameRequest}
+                          emptyLabel={
+                            treeFilter.trim()
+                              ? 'فایلی با این نام پیدا نشد.'
+                              : 'این فضای کاری خالی است. می‌توانید با دکمه‌های بالا فایل یا پوشه بسازید، آپلود کنید یا از هوش مصنوعی بخواهید پروژه را بسازد.'
+                          }
+                        />
+                      )}
+                      {isDragOverTree && (
+                        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#09090b]/75 text-xs font-semibold text-[#00d294]">
+                          رها کنید تا فایل‌ها در پروژه آپلود شوند
+                        </div>
+                      )}
                     </div>
-                  </div>
-                  <div className="flex-1 min-h-0 overflow-hidden">
-                    {treeLoading && tree.length === 0 ? (
-                      <div className="flex items-center justify-center py-8 gap-2 text-xs text-zinc-400">
-                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00d294]" />
-                        <span>بارگذاری...</span>
-                      </div>
-                    ) : (
-                      <NestedFileTree
-                        key={repoId}
-                        files={treeFiles}
-                        selectedPath={activePath}
-                        selectedFolderPath={selectedFolderPath}
-                        onSelectFile={(p) => {
-                          setSelectedFolderPath('');
-                          void handleOpenFile(p);
-                        }}
-                        onSelectFolder={(folder) => {
-                          setSelectedFolderPath(folder);
-                        }}
-                        forceExpandAll={Boolean(treeFilter.trim())}
-                        maxHeightClass="h-full"
-                        darkSurface
-                        showBadges
-                        showToolbar={false}
-                      />
-                    )}
-                  </div>
+                  ) : (
+                    <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-1">
+                      {searchLoading ? (
+                        <div className="flex items-center justify-center py-8 gap-2 text-xs text-zinc-400">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00d294]" />
+                          <span>در حال جست‌وجو...</span>
+                        </div>
+                      ) : searchResults.length === 0 ? (
+                        <div className="py-8 px-3 text-center text-[11px] text-zinc-500">
+                          {searchQuery.trim()
+                            ? 'نتیجه‌ای پیدا نشد.'
+                            : 'عبارتی وارد کنید تا در تمام فایل‌های پروژه جست‌وجو شود.'}
+                        </div>
+                      ) : (
+                        <>
+                          <div className="px-1.5 pb-1 text-[10px] text-zinc-500 tabular-nums">
+                            {searchResults.length} نتیجه{searchTruncated ? ' (نمایش محدودشده)' : ''}
+                          </div>
+                          {searchResults.map((match, idx) => (
+                            <button
+                              key={`${match.path}:${match.line}:${match.column}:${idx}`}
+                              type="button"
+                              onClick={() => void handleOpenFile(match.path, match.line)}
+                              className="w-full text-right rounded-lg border border-white/[0.06] bg-[#14151a] hover:border-[#00d294]/40 px-2.5 py-2 space-y-1 cursor-pointer transition-colors"
+                            >
+                              <div className="flex items-center justify-between gap-2 text-[10.5px] font-mono" dir="ltr">
+                                <span className="text-[#00d294] truncate">{match.path}</span>
+                                <span className="text-zinc-500 shrink-0 tabular-nums">:{match.line}</span>
+                              </div>
+                              <div
+                                dir="ltr"
+                                className="text-[10.5px] font-mono text-zinc-300 truncate"
+                              >
+                                {match.preview}
+                              </div>
+                            </button>
+                          ))}
+                        </>
+                      )}
+                    </div>
+                  )}
                 </>
               )}
 
@@ -1504,6 +2412,7 @@ export function AICodeEditorWorkspace({
                     roadmap={project.roadmap}
                     syncing={syncing}
                     modifiedCount={modifiedFiles.length}
+                    activeStageId={activeStageMeta?.stageId || null}
                     onToggleStageDone={onToggleStageDone}
                     onOpenFile={(p) => void handleOpenFile(p)}
                     onRunStageInAI={sendPromptToAI}
@@ -1520,9 +2429,12 @@ export function AICodeEditorWorkspace({
                     syncing={syncing}
                     reviewing={reviewing}
                     modifiedCount={modifiedFiles.length}
+                    activeIssueId={
+                      activeIssueMeta?.kind === 'review_issue' ? activeIssueMeta.id : null
+                    }
                     onToggleIssueResolved={onToggleIssueResolved}
                     onOpenFile={(p) => void handleOpenFile(p)}
-                    onFixIssueInAI={sendPromptToAI}
+                    onFixIssueInAI={sendIssueToAI}
                     onSyncProgress={onSyncAfterPull}
                     onRunReview={onRunReview}
                   />
@@ -1617,6 +2529,102 @@ export function AICodeEditorWorkspace({
           </div>
         </div>
       )}
+      {/* AI Image Generator Modal */}
+      {repoId && (
+        <ImageGeneratorModal
+          open={imageGenOpen}
+          repoId={repoId}
+          settings={settings}
+          defaultFolder={selectedFolderPath || 'images'}
+          onClose={() => setImageGenOpen(false)}
+          onSaved={(savedPath) => {
+            setPreviewRefreshNonce((n) => n + 1);
+            void refreshRepoState();
+            onNotifyRef.current(`تصویر ساخته و ذخیره شد: ${savedPath}`);
+          }}
+        />
+      )}
+
+      {/* Custom Delete Confirmation Modal */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-[75] flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 bg-black/75 backdrop-blur-[2px]"
+            onClick={() => !deleting && setDeleteTarget(null)}
+            aria-hidden="true"
+          />
+          <div className="relative z-10 w-full max-w-md rounded-2xl border border-rose-500/35 bg-[#12141a] text-zinc-100 shadow-2xl p-5 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center shrink-0">
+                <Trash2 className="w-4 h-4 text-rose-400" />
+              </div>
+              <div className="space-y-1 min-w-0">
+                <h3 className="text-sm font-bold text-zinc-100">
+                  تأیید حذف {deleteTarget.type === 'dir' ? 'پوشه' : 'فایل'}
+                </h3>
+                <p className="text-xs text-zinc-400 leading-5">
+                  {deleteTarget.type === 'dir'
+                    ? 'تمام فایل‌ها و زیرپوشه‌های داخل این پوشه از فضای کاری پروژه حذف می‌شوند:'
+                    : 'این فایل از فضای کاری پروژه حذف می‌شود:'}
+                </p>
+                <code
+                  dir="ltr"
+                  className="block mt-1.5 px-2.5 py-1.5 rounded-lg bg-[#09090b] border border-white/[0.08] font-mono text-[11px] text-rose-200 break-all"
+                >
+                  {deleteTarget.path}
+                </code>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setDeleteTarget(null)}
+                className="px-3.5 py-2 rounded-xl border border-white/[0.1] hover:bg-white/[0.06] text-xs text-zinc-300 cursor-pointer"
+              >
+                انصراف
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void handleConfirmDelete()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+              >
+                {deleting ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>در حال حذف...</span>
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>بله، حذف کن</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Move / Copy Entry to Folder Modal */}
+      {moveModalState && (
+        <MoveCopyEntryModal
+          open={Boolean(moveModalState)}
+          entryPath={moveModalState.path}
+          entryType={moveModalState.type}
+          initialMode={moveModalState.mode}
+          allFolders={allFolderPaths}
+          busy={movingEntry}
+          onConfirm={handleMoveOrCopyConfirm}
+          onClose={() => !movingEntry && setMoveModalState(null)}
+        />
+      )}
+
+      {/* Keyboard Shortcuts Cheat Sheet Modal */}
+      <ExplorerShortcutsModal
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
+      />
     </div>
   );
 }

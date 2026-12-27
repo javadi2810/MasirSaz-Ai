@@ -4,9 +4,6 @@ import express, {
   type Request as ExpressRequest,
   type Response as ExpressResponse,
 } from 'express';
-import fs from 'node:fs';
-import path from 'node:path';
-import { createServer as createViteServer } from 'vite';
 
 /**
  * Registers shared request parsing and PWA response header middlewares.
@@ -15,7 +12,23 @@ export function registerCoreMiddlewares(app: Express): void {
   app.set('trust proxy', true);
 
   // Keep raw body bytes on /api so Web Request.json() parses identically to Next.js.
-  app.use('/api', express.raw({ type: () => true, limit: '25mb' }));
+  // Skip parsing if a serverless runtime (e.g. Vercel) already populated req.body.
+  const rawBodyParser = express.raw({ type: () => true, limit: '50mb' });
+  app.use('/api', (req, res, next) => {
+    if (req.method === 'GET' || req.method === 'HEAD') {
+      next();
+      return;
+    }
+    if (
+      req.body !== undefined &&
+      req.body !== null &&
+      (Buffer.isBuffer(req.body) || typeof req.body === 'string' || typeof req.body === 'object')
+    ) {
+      next();
+      return;
+    }
+    rawBodyParser(req, res, next);
+  });
 
   app.use('/sw.js', (_req, res, next) => {
     res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
@@ -57,26 +70,4 @@ export function registerErrorHandler(app: Express): void {
       res.status(status).json({ error: message });
     }
   );
-}
-
-/**
- * Serves built frontend assets in production or mounts Vite dev middleware in development.
- */
-export async function registerFrontendServing(app: Express): Promise<void> {
-  const isProd = process.env.NODE_ENV === 'production';
-  const distDir = path.resolve(process.cwd(), 'dist');
-
-  if (isProd && fs.existsSync(distDir)) {
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
-    });
-    return;
-  }
-
-  const vite = await createViteServer({
-    server: { middlewareMode: true },
-    appType: 'spa',
-  });
-  app.use(vite.middlewares);
 }

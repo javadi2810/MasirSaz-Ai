@@ -30,6 +30,7 @@ import {
   MessageAttachments,
 } from '@/components/ChatAttachmentBar';
 import {
+  isAbortError,
   runCodeEditorApi,
   type AIAttemptTrace,
   type CodeEditorGeneratedImage,
@@ -466,8 +467,46 @@ export function CodeEditorChatPanel({
   const [sending, setSending] = useState(false);
   const [applyingKey, setApplyingKey] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [stoppedNote, setStoppedNote] = useState('');
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
 
+  const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
+
+  const handleStop = () => {
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+    }
+    setSending(false);
+    setError('');
+    setStoppedNote('ارسال متوقف شد. هر زمان خواستید می‌توانید با یک کلیک دوباره ارسال کنید.');
+  };
+
+  const handleCopyUserMessage = async (msgId: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    setCopiedMsgId(msgId);
+    window.setTimeout(() => {
+      setCopiedMsgId((prev) => (prev === msgId ? null : prev));
+    }, 1800);
+  };
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
@@ -623,35 +662,18 @@ export function CodeEditorChatPanel({
     }
   };
 
-  const handleSend = async (
-    customText?: string,
-    roadmapPromptOverride?: string,
-    stageOverride?: ActiveStageMeta | null,
-    issueOverride?: ActiveIssueMeta | null
-  ) => {
-    const rawText = (customText ?? input).trim();
-    const currentAttachments = customText ? [] : pendingAttachments;
-    if ((!rawText && currentAttachments.length === 0) || sending) return;
-    const promptText =
-      rawText || 'تصویر یا فایل پیوست‌شده را دقیق بررسی کن و تغییرات یا کد لازم را اعمال کن.';
-    const boundStage = stageOverride !== undefined ? stageOverride : customText ? null : activeStage;
-    const boundIssue = issueOverride !== undefined ? issueOverride : customText ? null : activeIssue;
-
-    setError('');
-    setRoadmapPickerOpen(false);
-
-    const userMsg: EditorChatMessage = {
-      id: makeMsgId(),
-      role: 'user',
-      content: promptText,
-      attachments: currentAttachments.length > 0 ? currentAttachments : undefined,
-    };
-    const nextHistory = [...messages, userMsg];
-    onChangeMessages(nextHistory);
-    if (!customText) {
-      setInput('');
-      setPendingAttachments([]);
-    }
+  const executeEditorRequest = async (params: {
+    baseHistory: EditorChatMessage[];
+    apiHistory: EditorChatMessage[];
+    afterIndex?: number;
+    roadmapPromptOverride?: string;
+    boundStage: ActiveStageMeta | null;
+    boundIssue: ActiveIssueMeta | null;
+    clearActiveBindings: boolean;
+  }) => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setSending(true);
 
     try {
@@ -672,13 +694,15 @@ export function CodeEditorChatPanel({
         ideaItems: project.ideaItems,
         review: project.review,
         editorSkills: project.editorSkills,
-        roadmapPrompt: roadmapPromptOverride || selectedRoadmapPrompt || undefined,
-        history: nextHistory.map((m) => ({
+        roadmapPrompt: params.roadmapPromptOverride || selectedRoadmapPrompt || undefined,
+        signal: controller.signal,
+        history: params.apiHistory.map((m) => ({
           role: m.role,
           content: m.content,
           attachments: m.attachments,
         })),
       });
+      if (controller.signal.aborted) return;
 
       const returnedEdits = res.edits || [];
       const returnedDeletes = res.deletes || [];
@@ -701,15 +725,23 @@ export function CodeEditorChatPanel({
         draftCount: res.draftCount,
         appliedPaths: [],
         deletedPaths: [],
-        stageMeta: boundStage || undefined,
-        issueMeta: boundIssue || undefined,
+        stageMeta: params.boundStage || undefined,
+        issueMeta: params.boundIssue || undefined,
       };
-      onChangeMessages([...nextHistory, assistantMsg]);
+      const updatedHistory =
+        params.afterIndex === undefined || params.afterIndex >= params.baseHistory.length - 1
+          ? [...params.baseHistory, assistantMsg]
+          : [
+              ...params.baseHistory.slice(0, params.afterIndex + 1),
+              assistantMsg,
+              ...params.baseHistory.slice(params.afterIndex + 1),
+            ];
+      onChangeMessages(updatedHistory);
       setSelectedRoadmapPrompt('');
-      if (boundStage && !customText) {
+      if (params.boundStage && params.clearActiveBindings) {
         setActiveStage(null);
       }
-      if (boundIssue && !customText) {
+      if (params.boundIssue && params.clearActiveBindings) {
         setActiveIssue(null);
       }
 
@@ -721,17 +753,17 @@ export function CodeEditorChatPanel({
         setApplyingKey(`${assistantId}:__all__`);
         try {
           await onApplyAllEdits(assistantId, returnedEdits);
-          if (boundStage && onStageCompleted) {
+          if (params.boundStage && onStageCompleted) {
             onStageCompleted(
               assistantId,
-              boundStage,
+              params.boundStage,
               `فایل‌ها ایجاد و ذخیره شدند (${returnedEdits.length} فایل)`
             );
           }
-          if (boundIssue && onIssueResolved) {
+          if (params.boundIssue && onIssueResolved) {
             onIssueResolved(
               assistantId,
-              boundIssue,
+              params.boundIssue,
               `تغییرات اصلاحی اعمال و ذخیره شدند (${returnedEdits.length} فایل)`
             );
           }
@@ -741,17 +773,17 @@ export function CodeEditorChatPanel({
           setApplyingKey(null);
         }
       } else if (returnedEdits.length === 0 && returnedImages.length > 0) {
-        if (boundStage && onStageCompleted) {
+        if (params.boundStage && onStageCompleted) {
           onStageCompleted(
             assistantId,
-            boundStage,
+            params.boundStage,
             `تصاویر مورد نیاز تولید و ذخیره شدند (${returnedImages.length} فایل)`
           );
         }
-        if (boundIssue && onIssueResolved) {
+        if (params.boundIssue && onIssueResolved) {
           onIssueResolved(
             assistantId,
-            boundIssue,
+            params.boundIssue,
             `تصاویر اصلاحی تولید و ذخیره شدند (${returnedImages.length} فایل)`
           );
         }
@@ -768,11 +800,87 @@ export function CodeEditorChatPanel({
         }
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'خطا در ارتباط با هوش مصنوعی کد ادیتور.');
+      if (isAbortError(err) || controller.signal.aborted) {
+        setStoppedNote('ارسال متوقف شد. هر زمان خواستید می‌توانید با یک کلیک دوباره ارسال کنید.');
+      } else {
+        setError(err instanceof Error ? err.message : 'خطا در ارتباط با هوش مصنوعی کد ادیتور.');
+      }
     } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+      }
       setSending(false);
     }
   };
+
+  const handleSend = async (
+    customText?: string,
+    roadmapPromptOverride?: string,
+    stageOverride?: ActiveStageMeta | null,
+    issueOverride?: ActiveIssueMeta | null
+  ) => {
+    const rawText = (customText ?? input).trim();
+    const currentAttachments = customText ? [] : pendingAttachments;
+    if ((!rawText && currentAttachments.length === 0) || sending) return;
+    const promptText =
+      rawText || 'تصویر یا فایل پیوست‌شده را دقیق بررسی کن و تغییرات یا کد لازم را اعمال کن.';
+    const boundStage = stageOverride !== undefined ? stageOverride : customText ? null : activeStage;
+    const boundIssue = issueOverride !== undefined ? issueOverride : customText ? null : activeIssue;
+
+    setError('');
+    setStoppedNote('');
+    setRoadmapPickerOpen(false);
+
+    const userMsg: EditorChatMessage = {
+      id: makeMsgId(),
+      role: 'user',
+      content: promptText,
+      attachments: currentAttachments.length > 0 ? currentAttachments : undefined,
+    };
+    const nextHistory = [...messages, userMsg];
+    onChangeMessages(nextHistory);
+    if (!customText) {
+      setInput('');
+      setPendingAttachments([]);
+    }
+
+    await executeEditorRequest({
+      baseHistory: nextHistory,
+      apiHistory: nextHistory,
+      roadmapPromptOverride,
+      boundStage,
+      boundIssue,
+      clearActiveBindings: !customText,
+    });
+  };
+
+  const handleRetryMessage = async (msgIndex: number) => {
+    if (sending) return;
+    const target = messages[msgIndex];
+    if (!target || target.role !== 'user') return;
+    setError('');
+    setStoppedNote('');
+
+    await executeEditorRequest({
+      baseHistory: messages,
+      apiHistory: messages.slice(0, msgIndex + 1),
+      afterIndex: msgIndex,
+      boundStage: activeStage,
+      boundIssue: activeIssue,
+      clearActiveBindings: false,
+    });
+  };
+
+  const lastUnansweredUserIndex = (() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const m = messages[i];
+      if (m.role === 'user' && (i === messages.length - 1 || messages[i + 1]?.role === 'user')) {
+        return i;
+      }
+      if (m.role === 'assistant') break;
+    }
+    return -1;
+  })();
 
   const handleApplyOne = async (msgId: string, edit: CodeEditorProposedEdit) => {
     const key = `${msgId}:${edit.path}`;
@@ -1020,7 +1128,12 @@ export function CodeEditorChatPanel({
             </div>
           </div>
         ) : (
-          messages.map((msg) => {
+          messages.map((msg, msgIdx) => {
+            const isUser = msg.role === 'user';
+            const isUnanswered =
+              isUser &&
+              !sending &&
+              (msgIdx === messages.length - 1 || messages[msgIdx + 1]?.role === 'user');
             const metaParts: string[] = [];
             if (msg.role === 'assistant') {
               if (msg.pipelineMode === 'multi_ai_council') {
@@ -1043,18 +1156,50 @@ export function CodeEditorChatPanel({
               <div
                 key={msg.id}
                 className={`animate-panel-in text-xs leading-6 ${
-                  msg.role === 'user'
-                    ? 'rounded-2xl bg-[#1c1d24] border border-white/[0.07] text-zinc-100 px-3.5 py-2.5 mr-4'
+                  isUser
+                    ? 'rounded-2xl bg-[#1c1d24] border border-white/[0.07] text-zinc-100 px-3.5 py-2.5 mr-4 space-y-2'
                     : 'text-zinc-200 px-1 space-y-2.5'
                 }`}
               >
-                {msg.role === 'user' && msg.attachments && msg.attachments.length > 0 && (
+                {isUser && msg.attachments && msg.attachments.length > 0 && (
                   <MessageAttachments attachments={msg.attachments} onDarkBubble />
                 )}
                 {msg.role === 'assistant' ? (
                   <FormattedMessageText content={msg.content} />
                 ) : (
                   <div className="whitespace-pre-wrap break-words">{msg.content}</div>
+                )}
+
+                {isUser && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-white/[0.06]">
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyUserMessage(msg.id, msg.content)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.08] text-[10px] text-zinc-300 hover:text-white transition-colors cursor-pointer"
+                    >
+                      {copiedMsgId === msg.id ? (
+                        <>
+                          <Check className="w-3 h-3 text-[#00d294]" />
+                          <span className="text-[#00d294]">کپی شد</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          <span>کپی</span>
+                        </>
+                      )}
+                    </button>
+                    {isUnanswered && (
+                      <button
+                        type="button"
+                        onClick={() => void handleRetryMessage(msgIdx)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-[#00d294]/35 bg-[#00d294]/10 hover:bg-[#00d294]/20 text-[10px] font-medium text-[#00d294] transition-colors cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>ارسال مجدد</span>
+                      </button>
+                    )}
+                  </div>
                 )}
 
                 {metaParts.length > 0 && (
@@ -1378,16 +1523,51 @@ export function CodeEditorChatPanel({
         )}
 
         {sending && (
-          <div className="animate-panel-in flex items-center gap-2 px-2 py-1.5 text-xs text-zinc-400">
-            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00d294] shrink-0" />
-            <span>{sendingLabel}</span>
+          <div className="animate-panel-in flex items-center justify-between gap-2 px-2 py-1.5 text-xs text-zinc-400">
+            <div className="flex items-center gap-2 min-w-0">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00d294] shrink-0" />
+              <span className="truncate">{sendingLabel}</span>
+            </div>
+            <button
+              type="button"
+              onClick={handleStop}
+              className="rounded-lg border border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/20 px-2 py-0.5 text-[10.5px] font-medium text-rose-300 cursor-pointer shrink-0"
+            >
+              توقف
+            </button>
           </div>
         )}
       </div>
 
+      {stoppedNote && !sending && (
+        <div className="mx-3 mb-2 px-3 py-2 rounded-xl border border-amber-500/30 bg-amber-950/30 text-[11px] text-amber-200 leading-5 flex items-center justify-between gap-2 flex-wrap">
+          <span>{stoppedNote}</span>
+          {lastUnansweredUserIndex !== -1 && (
+            <button
+              type="button"
+              onClick={() => void handleRetryMessage(lastUnansweredUserIndex)}
+              className="inline-flex items-center gap-1 rounded-lg border border-amber-400/40 bg-amber-500/15 hover:bg-amber-500/25 px-2 py-0.5 text-[10.5px] font-semibold text-amber-100 cursor-pointer shrink-0"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>ارسال مجدد</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {error && (
-        <div className="mx-3 mb-2 px-3 py-2 rounded-xl border border-rose-500/30 bg-rose-950/35 text-[11px] text-rose-200 leading-5">
-          {error}
+        <div className="mx-3 mb-2 px-3 py-2 rounded-xl border border-rose-500/30 bg-rose-950/35 text-[11px] text-rose-200 leading-5 flex items-center justify-between gap-2 flex-wrap">
+          <span>{error}</span>
+          {!sending && lastUnansweredUserIndex !== -1 && (
+            <button
+              type="button"
+              onClick={() => void handleRetryMessage(lastUnansweredUserIndex)}
+              className="inline-flex items-center gap-1 rounded-lg border border-rose-400/40 bg-rose-500/15 hover:bg-rose-500/25 px-2 py-0.5 text-[10.5px] font-semibold text-rose-100 cursor-pointer shrink-0"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>ارسال مجدد</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -1398,6 +1578,8 @@ export function CodeEditorChatPanel({
           value={input}
           onChange={setInput}
           onSubmit={() => void handleSend()}
+          onStop={handleStop}
+          stopLabel="توقف ارسال"
           placeholder={placeholderText}
           loading={sending}
           allowEmptySubmit={pendingAttachments.length > 0}

@@ -373,14 +373,34 @@ export function IdeasView({
         ideas: project.ideas,
         goals,
         ideaItems,
+        goalChatHistory: (project.goalChatHistory || []).map((m) => ({
+          role: m.role,
+          content: m.content,
+        })),
+        ideasChatHistory: (project.ideasChatHistory || []).map((m) => ({
+          role: m.role,
+          content: m.content,
+        })),
         repoId: project.repoId,
         mode,
         currentRoadmap: mode === 'update' ? project.roadmap : undefined,
+        review: project.review || null,
+        designReviews: project.designReviews || {},
+        editorSkills: project.editorSkills || [],
       });
 
       const nextRoadmap: ProjectRoadmap = {
         summary: res.roadmap.summary || project.roadmap.summary,
         visionNotes: res.roadmap.visionNotes || project.roadmap.visionNotes,
+        targetStack: Array.isArray(res.roadmap.targetStack)
+          ? res.roadmap.targetStack
+          : project.roadmap.targetStack,
+        activeSkills: Array.isArray(res.roadmap.activeSkills)
+          ? res.roadmap.activeSkills
+          : project.roadmap.activeSkills,
+        goalRequirements: Array.isArray(res.roadmap.goalRequirements)
+          ? res.roadmap.goalRequirements
+          : undefined,
         phases: (res.roadmap.phases || []).map((p, pi) => ({
           id: p.id || `phase-${pi + 1}`,
           title: p.title || `فاز ${pi + 1}`,
@@ -395,6 +415,10 @@ export function IdeasView({
             prompt: s.prompt || '',
             commitMessage: s.commitMessage || 'feat: update implementation',
             done: Boolean(s.done),
+            aiTask: typeof s.aiTask === 'string' ? s.aiTask : undefined,
+            userTask: typeof s.userTask === 'string' ? s.userTask : undefined,
+            stackTags: Array.isArray(s.stackTags) ? s.stackTags : undefined,
+            skillsUsed: Array.isArray(s.skillsUsed) ? s.skillsUsed : undefined,
             relatedGoalIds: Array.isArray(s.relatedGoalIds) ? s.relatedGoalIds : [],
             relatedIdeaIds: Array.isArray(s.relatedIdeaIds) ? s.relatedIdeaIds : [],
             relatedIdeaNumbers: Array.isArray(s.relatedIdeaNumbers) ? s.relatedIdeaNumbers : [],

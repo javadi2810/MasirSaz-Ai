@@ -85,6 +85,7 @@ interface StoredRepoMeta {
   owner: string;
   repo: string;
   lastSyncedAt?: string;
+  lastEditedAt?: string;
   mode?: 'git' | 'github_api' | 'local_scratch';
   isLocalScratch?: boolean;
   branch?: string;
@@ -698,6 +699,7 @@ export async function cloneOrPullRepo(
 
     const summary = await buildRepoSummary(parsed.id, parsed.url, parsed.owner, parsed.repo);
     await writeRepoMeta(repoDir, summary, { mode: 'git' });
+    invalidateRepoContextCache(parsed.id);
     return { summary, action, ...(tokenIgnored ? { tokenIgnored: true } : {}) };
   });
 }
@@ -757,6 +759,7 @@ export async function pullExistingRepoDetailed(
 
     const summary = await buildRepoSummary(meta.id, meta.url, meta.owner, meta.repo);
     await writeRepoMeta(repoDir, summary, { mode: 'git' });
+    invalidateRepoContextCache(meta.id);
     return { summary, ...(tokenIgnored ? { tokenIgnored: true } : {}) };
   });
 }
@@ -1204,12 +1207,113 @@ function isReadableTextFile(relPath: string): boolean {
 const lastAutoSyncAt = new Map<string, number>();
 const AUTO_SYNC_INTERVAL_MS = 90_000;
 
-function getContextBudget(provider?: string, deep = true): {
+const CONTEXT_CACHE_TTL_MS = 60_000;
+const CONTEXT_CACHE_MAX_ENTRIES = 40;
+
+interface CachedContextEntry {
+  repoId: string;
+  versionKey: string;
+  expiresAt: number;
+  result: RepoContextResult;
+}
+
+const repoContextCache = new Map<string, CachedContextEntry>();
+
+export function invalidateRepoContextCache(repoId?: string): void {
+  if (!repoId) {
+    repoContextCache.clear();
+    return;
+  }
+  for (const [key, entry] of repoContextCache.entries()) {
+    if (entry.repoId === repoId) {
+      repoContextCache.delete(key);
+    }
+  }
+}
+
+function getCachedRepoContext(cacheKey: string, versionKey: string): RepoContextResult | null {
+  const entry = repoContextCache.get(cacheKey);
+  if (!entry) return null;
+  if (entry.versionKey !== versionKey || Date.now() > entry.expiresAt) {
+    repoContextCache.delete(cacheKey);
+    return null;
+  }
+  // Refresh LRU order
+  repoContextCache.delete(cacheKey);
+  repoContextCache.set(cacheKey, entry);
+  return { ...entry.result, cacheHit: true };
+}
+
+function setCachedRepoContext(
+  cacheKey: string,
+  repoId: string,
+  versionKey: string,
+  result: RepoContextResult
+): void {
+  if (result.missing) return;
+  if (repoContextCache.size >= CONTEXT_CACHE_MAX_ENTRIES) {
+    const oldestKey = repoContextCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      repoContextCache.delete(oldestKey);
+    }
+  }
+  repoContextCache.set(cacheKey, {
+    repoId,
+    versionKey,
+    expiresAt: Date.now() + CONTEXT_CACHE_TTL_MS,
+    result: { ...result, cacheHit: false },
+  });
+}
+
+function buildContextCacheKey(params: {
+  mode: 'full' | 'compact';
+  repoId: string;
+  provider?: string;
+  deep?: boolean;
+  queryText?: string;
+  targetFiles?: string[];
+  maxSnippets?: number;
+  maxCharsPerSnippet?: number;
+  maxTotalChars?: number;
+}): string {
+  const normTargets = [...(params.targetFiles || [])]
+    .map((f) => f.replace(/\\/g, '/').replace(/^\/+/, '').trim())
+    .filter(Boolean)
+    .sort()
+    .join(',');
+  const normQuery = String(params.queryText || '').trim().toLowerCase().slice(0, 400);
+  const raw = [
+    params.mode,
+    params.repoId,
+    String(params.provider || 'server_gemini').toLowerCase(),
+    String(params.deep !== false),
+    normTargets,
+    normQuery,
+    String(params.maxSnippets ?? ''),
+    String(params.maxCharsPerSnippet ?? ''),
+    String(params.maxTotalChars ?? ''),
+  ].join('|');
+  return crypto.createHash('sha1').update(raw).digest('hex');
+}
+
+export function estimateTokensFromChars(charCount: number): number {
+  if (!charCount || charCount <= 0) return 0;
+  // ~3.5 characters per token is a reliable conservative estimate for mixed code/Persian text
+  return Math.ceil(charCount / 3.5);
+}
+
+export function estimateTokens(text: string): number {
+  if (!text) return 0;
+  return estimateTokensFromChars(text.length);
+}
+
+export function getContextBudget(provider?: string, deep = true): {
   maxTotalChars: number;
   maxFiles: number;
   perFileLimit: number;
   treeFetchLimit: number;
   treeShowLimit: number;
+  maxTokensBudget: number;
 } {
   const p = String(provider || 'server_gemini').toLowerCase();
   if (p === 'custom') {
@@ -1219,6 +1323,7 @@ function getContextBudget(provider?: string, deep = true): {
       perFileLimit: 150_000,
       treeFetchLimit: 5000,
       treeShowLimit: 2500,
+      maxTokensBudget: 200_000,
     };
   }
   if (p === 'openai') {
@@ -1228,6 +1333,7 @@ function getContextBudget(provider?: string, deep = true): {
       perFileLimit: 160_000,
       treeFetchLimit: 5000,
       treeShowLimit: 3000,
+      maxTokensBudget: 215_000,
     };
   }
   if (p === 'anthropic') {
@@ -1237,6 +1343,7 @@ function getContextBudget(provider?: string, deep = true): {
       perFileLimit: 180_000,
       treeFetchLimit: 5000,
       treeShowLimit: 3500,
+      maxTokensBudget: 245_000,
     };
   }
   // gemini, server_gemini — leverages large context window so small/medium/full apps load 100% verbatim
@@ -1246,27 +1353,277 @@ function getContextBudget(provider?: string, deep = true): {
     perFileLimit: 220_000,
     treeFetchLimit: 5000,
     treeShowLimit: 4000,
+    maxTokensBudget: 260_000,
   };
 }
 
-function buildTruncatedTailOutline(fullContent: string, cutoffIndex: number): string {
-  const tail = fullContent.slice(cutoffIndex);
-  if (!tail.trim()) return '';
+export interface SmartChunkResult {
+  content: string;
+  chunked: boolean;
+  strategy: 'verbatim' | 'smart_chunk';
+  originalChars: number;
+  keptChars: number;
+  omittedChunks: number;
+  symbolSummary: string[];
+}
+
+function extractSymbolSummary(text: string, lineOffset: number, limit = 35): string[] {
   const symbolRe =
-    /^\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?(?:function|const|class|interface|type)\s+([A-Za-z_][A-Za-z0-9_]*)\b/gm;
+    /^\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?(?:function|const|class|interface|type|enum)\s+([A-Za-z_][A-Za-z0-9_]*)\b/gm;
   const found: string[] = [];
   const seen = new Set<string>();
   let match: RegExpExecArray | null;
-  while ((match = symbolRe.exec(tail)) !== null && found.length < 40) {
+  while ((match = symbolRe.exec(text)) !== null && found.length < limit) {
     const name = match[1];
     if (seen.has(name)) continue;
     seen.add(name);
-    const beforeTail = fullContent.slice(0, cutoffIndex + match.index);
-    const lineNum = beforeTail.split('\n').length;
-    found.push(`L${lineNum}: ${name}`);
+    const localLine = text.slice(0, match.index).split('\n').length;
+    found.push(`L${lineOffset + localLine - 1}: ${name}`);
   }
-  if (found.length === 0) return '';
-  return `\n[... ادامه فایل (${Math.round(tail.length / 1024)} KB) بریده شد — نمادهای موجود در ادامه: ${found.join(', ')} ...]`;
+  return found;
+}
+
+function splitIntoLogicalChunks(
+  lines: string[],
+  startLineNumber: number,
+  targetChunkChars = 2_400
+): Array<{ startLine: number; endLine: number; text: string }> {
+  const chunks: Array<{ startLine: number; endLine: number; text: string }> = [];
+  let buf: string[] = [];
+  let bufChars = 0;
+  let chunkStart = startLineNumber;
+  const boundaryRe =
+    /^\s*(?:export\s+(?:default\s+)?|async\s+function\s+|function\s+|class\s+|interface\s+|type\s+|router\.|app\.(?:get|post|put|patch|delete|use)\()/;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const lineLen = line.length + 1;
+    const isBoundary = bufChars >= targetChunkChars * 0.55 && boundaryRe.test(line);
+
+    if (buf.length > 0 && (bufChars + lineLen > targetChunkChars || isBoundary)) {
+      chunks.push({
+        startLine: chunkStart,
+        endLine: chunkStart + buf.length - 1,
+        text: buf.join('\n'),
+      });
+      buf = [];
+      bufChars = 0;
+      chunkStart = startLineNumber + i;
+    }
+
+    buf.push(line);
+    bufChars += lineLen;
+  }
+
+  if (buf.length > 0) {
+    chunks.push({
+      startLine: chunkStart,
+      endLine: chunkStart + buf.length - 1,
+      text: buf.join('\n'),
+    });
+  }
+
+  return chunks;
+}
+
+function scoreCodeChunk(text: string, queryTokens: string[]): number {
+  const lower = text.toLowerCase();
+  let score = 0;
+
+  for (const tok of queryTokens) {
+    if (lower.includes(tok)) score += 12;
+  }
+
+  const signals: Array<[RegExp, number]> = [
+    [/^\s*export\s+(?:default\s+)?(?:async\s+)?(?:function|class|const|interface|type)/gm, 4],
+    [/\b(?:app|router)\.(?:get|post|put|patch|delete|use)\s*\(/g, 5],
+    [/\b(?:throw\s+new|catch\s*\()/g, 2],
+    [/\b(?:fetch|SELECT|INSERT|UPDATE|DELETE)\b/g, 2],
+    [/\breturn\s*\(/g, 1],
+  ];
+
+  for (const [re, weight] of signals) {
+    const matches = text.match(re);
+    if (matches) {
+      score += Math.min(matches.length, 4) * weight;
+    }
+  }
+
+  return score;
+}
+
+/**
+ * Smart Chunking + structural summarization for oversized source files.
+ * Preserves head (imports/types/setup), highest-signal middle chunks (scored by
+ * query keywords and architectural symbols), tail (exports/entrypoints/returns),
+ * and a compact line-numbered outline of any omitted declarations.
+ */
+export function smartChunkCode(
+  fullContent: string,
+  maxChars: number,
+  opts: { queryText?: string; filePath?: string } = {}
+): SmartChunkResult {
+  const originalChars = fullContent.length;
+  if (originalChars <= maxChars || maxChars <= 0) {
+    return {
+      content: fullContent,
+      chunked: false,
+      strategy: 'verbatim',
+      originalChars,
+      keptChars: originalChars,
+      omittedChunks: 0,
+      symbolSummary: [],
+    };
+  }
+
+  // Reserve space for structural headers and summary note
+  const markerReserve = Math.min(500, Math.floor(maxChars * 0.14));
+  const usableBudget = Math.max(200, maxChars - markerReserve);
+  const lines = fullContent.split('\n');
+
+  if (lines.length < 12) {
+    const headLen = Math.floor(usableBudget * 0.55);
+    const tailLen = Math.max(0, usableBudget - headLen);
+    const head = fullContent.slice(0, headLen);
+    const tail = tailLen > 0 ? fullContent.slice(originalChars - tailLen) : '';
+    const omittedChars = Math.max(0, originalChars - head.length - tail.length);
+    const content = `${head}\n/* [... SMART-CHUNK: ${omittedChars.toLocaleString('en-US')} chars omitted ...] */\n${tail}`;
+    return {
+      content,
+      chunked: true,
+      strategy: 'smart_chunk',
+      originalChars,
+      keptChars: content.length,
+      omittedChunks: 1,
+      symbolSummary: [],
+    };
+  }
+
+  const headBudget = Math.floor(usableBudget * 0.34);
+  const tailBudget = Math.floor(usableBudget * 0.28);
+  const middleBudget = Math.max(0, usableBudget - headBudget - tailBudget);
+
+  // Build line-bounded head
+  let headEndIdx = 0;
+  let headChars = 0;
+  while (headEndIdx < lines.length && headChars + lines[headEndIdx].length + 1 <= headBudget) {
+    headChars += lines[headEndIdx].length + 1;
+    headEndIdx++;
+  }
+  if (headEndIdx === 0) headEndIdx = 1;
+
+  // Build line-bounded tail
+  let tailStartIdx = lines.length;
+  let tailChars = 0;
+  while (
+    tailStartIdx > headEndIdx &&
+    tailChars + lines[tailStartIdx - 1].length + 1 <= tailBudget
+  ) {
+    tailStartIdx--;
+    tailChars += lines[tailStartIdx].length + 1;
+  }
+
+  const headText = lines.slice(0, headEndIdx).join('\n');
+  const tailText = lines.slice(tailStartIdx).join('\n');
+  const middleLines = lines.slice(headEndIdx, tailStartIdx);
+
+  if (middleLines.length === 0) {
+    return {
+      content: fullContent,
+      chunked: false,
+      strategy: 'verbatim',
+      originalChars,
+      keptChars: originalChars,
+      omittedChunks: 0,
+      symbolSummary: [],
+    };
+  }
+
+  const queryTokens = String(opts.queryText || '')
+    .toLowerCase()
+    .split(/[\s,،.:;()\[\]"'`/\\?!؟]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 3);
+
+  const chunks = splitIntoLogicalChunks(
+    middleLines,
+    headEndIdx + 1,
+    Math.max(400, Math.min(2_600, Math.floor(middleBudget / 2) || 400))
+  );
+
+  const scored = chunks.map((chunk, idx) => ({
+    idx,
+    chunk,
+    score: scoreCodeChunk(chunk.text, queryTokens),
+  }));
+  scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
+
+  const selectedIndices = new Set<number>();
+  let usedMiddle = 0;
+  for (const item of scored) {
+    if (usedMiddle + item.chunk.text.length <= middleBudget) {
+      selectedIndices.add(item.idx);
+      usedMiddle += item.chunk.text.length;
+    }
+  }
+
+  const selectedChunks = chunks.filter((_, idx) => selectedIndices.has(idx));
+  const omittedChunks = chunks.filter((_, idx) => !selectedIndices.has(idx));
+  const omittedSymbols: string[] = [];
+  let omittedChars = 0;
+
+  for (const oc of omittedChunks) {
+    omittedChars += oc.text.length;
+    if (omittedSymbols.length < 30) {
+      const syms = extractSymbolSummary(oc.text, oc.startLine, 30 - omittedSymbols.length);
+      omittedSymbols.push(...syms);
+    }
+  }
+
+  const parts: string[] = [headText];
+
+  let prevEndLine = headEndIdx;
+  for (const sc of selectedChunks) {
+    if (sc.startLine > prevEndLine + 1) {
+      parts.push(
+        `\n/* [... SMART-CHUNK: lines L${prevEndLine + 1}-L${sc.startLine - 1} summarized below ...] */\n`
+      );
+    }
+    parts.push(sc.text);
+    prevEndLine = sc.endLine;
+  }
+
+  const summaryText =
+    omittedSymbols.length > 0 ? ` | Symbols: ${omittedSymbols.join(', ')}` : '';
+  let emittedSummary = false;
+
+  if (tailStartIdx + 1 > prevEndLine + 1) {
+    parts.push(
+      `\n/* [... SMART-CHUNK: ${omittedChunks.length} middle section(s) (~${Math.max(1, Math.round(omittedChars / 1024))} KB, lines L${prevEndLine + 1}-L${tailStartIdx}) omitted${summaryText} ...] */\n`
+    );
+    emittedSummary = true;
+  } else if (omittedChunks.length > 0) {
+    parts.push(
+      `\n/* [... SMART-CHUNK SUMMARY: ${omittedChunks.length} middle section(s) (~${Math.max(1, Math.round(omittedChars / 1024))} KB) omitted${summaryText} ...] */\n`
+    );
+    emittedSummary = true;
+  }
+
+  parts.push(tailText);
+
+  let combined = parts.join('\n');
+  if (combined.length > maxChars && !emittedSummary) {
+    combined = combined.slice(0, maxChars);
+  }
+  return {
+    content: combined,
+    chunked: true,
+    strategy: 'smart_chunk',
+    originalChars,
+    keptChars: combined.length,
+    omittedChunks: omittedChunks.length,
+    symbolSummary: omittedSymbols,
+  };
 }
 
 function isUsefulSourceFile(relPath: string): boolean {
@@ -1294,7 +1651,10 @@ export interface RepoContextResult {
   needsReclone?: boolean;
   totalFiles?: number;
   truncatedFiles?: string[];
+  smartChunkedFiles?: string[];
   omittedFiles?: string[];
+  estimatedTokens?: number;
+  cacheHit?: boolean;
   repoIdentity?: {
     repoId: string;
     owner?: string;
@@ -1360,6 +1720,7 @@ export async function buildRepoContext(
     provider?: string;
     githubToken?: string;
     autoSync?: boolean;
+    bypassCache?: boolean;
   } = {}
 ): Promise<RepoContextResult> {
   if (!repoId) {
@@ -1440,18 +1801,7 @@ export async function buildRepoContext(
 
   const deep = opts.deep !== false;
   const budget = getContextBudget(opts.provider, deep);
-  const tree = await getRepoTree(repoId, budget.treeFetchLimit);
-  const files = tree.filter((t) => t.type === 'file').map((t) => t.path);
-
   const useGitHistory = hasGitDir && storedMeta?.mode !== 'github_api';
-
-  const commitsRaw = useGitHistory
-    ? await runReadOnlyGit(['log', '-n', deep ? '25' : '15', '--pretty=format:%h (%cs) %s'], {
-        cwd: repoDir,
-      }).catch(() => '')
-    : (storedMeta?.commits || [])
-        .map((c) => `${c.hash} (${c.date}) ${c.message}`)
-        .join('\n');
 
   const headCommitHash = useGitHistory
     ? await runReadOnlyGit(['rev-parse', '--short', 'HEAD'], { cwd: repoDir }).catch(
@@ -1460,6 +1810,34 @@ export async function buildRepoContext(
     : storedMeta?.headSha
     ? storedMeta.headSha.slice(0, 7)
     : storedMeta?.commits?.[0]?.hash;
+
+  const cacheVersionKey = `${headCommitHash || 'nohead'}::${storedMeta?.lastSyncedAt || ''}::${storedMeta?.lastEditedAt || ''}`;
+  const cacheKey = buildContextCacheKey({
+    mode: 'full',
+    repoId,
+    provider: opts.provider,
+    deep,
+    queryText: opts.queryText,
+    targetFiles: opts.targetFiles,
+  });
+
+  if (!opts.bypassCache && opts.autoSync !== true) {
+    const cached = getCachedRepoContext(cacheKey, cacheVersionKey);
+    if (cached) {
+      return cached;
+    }
+  }
+
+  const tree = await getRepoTree(repoId, budget.treeFetchLimit);
+  const files = tree.filter((t) => t.type === 'file').map((t) => t.path);
+
+  const commitsRaw = useGitHistory
+    ? await runReadOnlyGit(['log', '-n', deep ? '25' : '15', '--pretty=format:%h (%cs) %s'], {
+        cwd: repoDir,
+      }).catch(() => '')
+    : (storedMeta?.commits || [])
+        .map((c) => `${c.hash} (${c.date}) ${c.message}`)
+        .join('\n');
 
   const recentChangedRaw = useGitHistory
     ? await runReadOnlyGit(
@@ -1605,30 +1983,47 @@ export async function buildRepoContext(
 
   const snippets: string[] = [];
   const truncatedFiles: string[] = [];
+  const smartChunkedFiles: string[] = [];
   const omittedFiles: string[] = [];
   let totalChars = 0;
 
   for (const rel of candidateSet) {
     if (!isUsefulSourceFile(rel)) continue;
-    if (totalChars >= budget.maxTotalChars) {
+    const remainingBudget = budget.maxTotalChars - totalChars;
+    if (remainingBudget < 1_000) {
       omittedFiles.push(rel);
       continue;
     }
     try {
-      const f = await readRepoFile(repoId, rel, Math.min(350_000, budget.perFileLimit + 120_000));
-      const allowed = Math.min(budget.perFileLimit, budget.maxTotalChars - totalChars);
-      const piece = f.content.slice(0, allowed);
-      const isCut = f.truncated || f.content.length > allowed;
-      let tailOutline = '';
+      // Read enough bytes (up to 500 KB) so Smart Chunking sees head, middle, and tail of large files
+      const f = await readRepoFile(repoId, rel, Math.min(500_000, budget.perFileLimit + 280_000));
+      const allowed = Math.min(budget.perFileLimit, remainingBudget);
+      const chunkResult = smartChunkCode(f.content, allowed, {
+        queryText: opts.queryText,
+        filePath: rel,
+      });
+      const isCut = f.truncated || chunkResult.chunked;
+      const label = chunkResult.chunked
+        ? ' [SMART-CHUNKED]'
+        : f.truncated
+        ? ' [TRUNCATED]'
+        : ' [FULL]';
+      const diskTruncatedNote = f.truncated
+        ? `\n/* [... File exceeded 500 KB read cap on disk (${Math.round(f.size / 1024)} KB total) ...] */`
+        : '';
+
       if (isCut) {
         truncatedFiles.push(rel);
-        tailOutline = buildTruncatedTailOutline(f.content, allowed);
       }
+      if (chunkResult.chunked) {
+        smartChunkedFiles.push(rel);
+      }
+
       snippets.push(
-        `--- FILE: ${rel}${isCut ? ' [TRUNCATED]' : ' [FULL]'} (${f.size.toLocaleString('en-US')} bytes) ---\n${piece}${tailOutline}`
+        `--- FILE: ${rel}${label} (${f.size.toLocaleString('en-US')} bytes) ---\n${chunkResult.content}${diskTruncatedNote}`
       );
       referencedFiles.push(rel);
-      totalChars += piece.length;
+      totalChars += chunkResult.content.length;
     } catch (err) {
       console.warn(`[gitService] skipped unreadable file ${rel} in buildRepoContext:`, err instanceof Error ? err.message : err);
     }
@@ -1662,8 +2057,10 @@ export async function buildRepoContext(
     headCommitHash ? `HEAD Commit: ${headCommitHash}` : '',
     `Source: ${autoSyncNote}`,
     `Rule: ONLY analyze, critique, and reference files from THIS repository (${identityLabel}). NEVER mix facts or filenames from any other repository.`,
-    `Coverage: ${files.length} files discovered${tree.length >= budget.treeFetchLimit ? ' (tree capped)' : ''} | ${referencedFiles.length} readable source files loaded with code (${totalChars.toLocaleString('en-US')} chars)${omittedFiles.length > 0 ? ` | ${omittedFiles.length} readable files NOT loaded in body` : ' | 100% of readable source files loaded'}`,
-    truncatedFiles.length > 0
+    `Coverage: ${files.length} files discovered${tree.length >= budget.treeFetchLimit ? ' (tree capped)' : ''} | ${referencedFiles.length} readable source files loaded (${totalChars.toLocaleString('en-US')} chars, ~${estimateTokensFromChars(totalChars).toLocaleString('en-US')} code tokens)${omittedFiles.length > 0 ? ` | ${omittedFiles.length} readable files NOT loaded in body` : ' | 100% of readable source files loaded'}`,
+    smartChunkedFiles.length > 0
+      ? `Smart-chunked large files (${smartChunkedFiles.length}): ${smartChunkedFiles.slice(0, 20).join(', ')} (head + relevant middle + tail + symbol outline preserved)`
+      : truncatedFiles.length > 0
       ? `Truncated large files (${truncatedFiles.length}): ${truncatedFiles.slice(0, 20).join(', ')}`
       : 'Truncation: NONE — every loaded file is 100% verbatim.',
     omittedFiles.length > 0
@@ -1677,16 +2074,22 @@ export async function buildRepoContext(
     .filter(Boolean)
     .join('\n\n');
 
-  return {
+  const result: RepoContextResult = {
     text,
     referencedFiles,
     headCommitHash,
     missing: false,
     totalFiles: files.length,
     truncatedFiles,
+    smartChunkedFiles,
     omittedFiles,
+    estimatedTokens: estimateTokens(text),
+    cacheHit: false,
     repoIdentity,
   };
+
+  setCachedRepoContext(cacheKey, repoId, cacheVersionKey, result);
+  return result;
 }
 
 /**
@@ -1770,6 +2173,7 @@ export async function deleteClonedRepo(repoId: string): Promise<{ deleted: boole
       return { deleted: false };
     }
     await fs.rm(repoDir, { recursive: true, force: true });
+    invalidateRepoContextCache(repoId);
     return { deleted: true };
   });
 }
@@ -1836,6 +2240,22 @@ export async function buildCompactRepoContext(
   const maxCharsPerSnippet = opts.maxCharsPerSnippet ?? 3_200;
   const maxTotalChars = opts.maxTotalChars ?? 28_000;
 
+  const headCommitHash = storedMeta?.headSha?.slice(0, 7) || storedMeta?.commits?.[0]?.hash;
+  const cacheVersionKey = `${headCommitHash || 'nohead'}::${storedMeta?.lastSyncedAt || ''}::${storedMeta?.lastEditedAt || ''}`;
+  const cacheKey = buildContextCacheKey({
+    mode: 'compact',
+    repoId,
+    queryText: opts.queryText,
+    maxSnippets,
+    maxCharsPerSnippet,
+    maxTotalChars,
+  });
+
+  const cached = getCachedRepoContext(cacheKey, cacheVersionKey);
+  if (cached) {
+    return cached;
+  }
+
   const tree = await getRepoTree(repoId, 1500);
   const files = tree.filter((t) => t.type === 'file').map((t) => t.path);
   const commits = (storedMeta?.commits || [])
@@ -1886,18 +2306,26 @@ export async function buildCompactRepoContext(
 
   const snippets: string[] = [];
   const referencedFiles: string[] = [];
+  const smartChunkedFiles: string[] = [];
   let usedChars = 0;
 
   for (const rel of picked) {
-    if (usedChars >= maxTotalChars) break;
+    const remaining = maxTotalChars - usedChars;
+    if (remaining < 400) break;
     try {
-      const f = await readRepoFile(repoId, rel, maxCharsPerSnippet + 500);
-      const allowance = Math.min(maxCharsPerSnippet, maxTotalChars - usedChars);
-      const excerpt = f.content.slice(0, allowance);
-      const cutNote = f.content.length > allowance || f.truncated ? '\n[...ادامه فایل خلاصه شد...]' : '';
-      snippets.push(`--- ${rel} ---\n${excerpt}${cutNote}`);
+      const f = await readRepoFile(repoId, rel, Math.min(180_000, maxCharsPerSnippet * 12));
+      const allowance = Math.min(maxCharsPerSnippet, remaining);
+      const chunkResult = smartChunkCode(f.content, allowance, {
+        queryText: opts.queryText,
+        filePath: rel,
+      });
+      if (chunkResult.chunked) {
+        smartChunkedFiles.push(rel);
+      }
+      const tag = chunkResult.chunked ? ' [SMART-CHUNKED]' : '';
+      snippets.push(`--- ${rel}${tag} ---\n${chunkResult.content}`);
       referencedFiles.push(rel);
-      usedChars += excerpt.length;
+      usedChars += chunkResult.content.length;
     } catch (err) {
       console.warn(`[gitService] skipped unreadable file ${rel} in buildCompactRepoContext:`, err instanceof Error ? err.message : err);
     }
@@ -1915,14 +2343,17 @@ export async function buildCompactRepoContext(
     .filter(Boolean)
     .join('\n\n');
 
-  return {
+  const result: RepoContextResult = {
     text,
     referencedFiles,
-    headCommitHash: storedMeta?.headSha?.slice(0, 7) || storedMeta?.commits?.[0]?.hash,
+    headCommitHash,
     missing: false,
     totalFiles: files.length,
-    truncatedFiles: [],
+    truncatedFiles: smartChunkedFiles,
+    smartChunkedFiles,
     omittedFiles: [],
+    estimatedTokens: estimateTokens(text),
+    cacheHit: false,
     repoIdentity: {
       repoId,
       owner: storedMeta?.owner,
@@ -1931,6 +2362,9 @@ export async function buildCompactRepoContext(
       branch: storedMeta?.branch,
     },
   };
+
+  setCachedRepoContext(cacheKey, repoId, cacheVersionKey, result);
+  return result;
 }
 
 function escapeHtmlBasic(str: string): string {

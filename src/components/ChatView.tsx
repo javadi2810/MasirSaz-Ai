@@ -7,6 +7,7 @@ import {
   Image as ImageIcon,
   Loader2,
   RefreshCw,
+  RotateCcw,
   Sparkles,
   Trash2,
   User,
@@ -18,7 +19,12 @@ import type {
   GeneratedChatImage,
   ProjectData,
 } from '@/types';
-import { chatWithProjectApi, generateImageApi } from '@/lib/api';
+import { chatWithProjectApi, generateImageApi, isAbortError } from '@/lib/api';
+import {
+  findLatestImageAttachments,
+  inferAspectRatioFromText,
+  looksLikeImagePromise,
+} from '@/lib/chatImageHelper';
 import { extractFilesFromClipboard, readFilesAsAttachments } from '@/lib/attachments';
 import { makeId } from '@/lib/storage';
 import { SafeMessageText } from '@/components/SafeMessageText';
@@ -51,15 +57,50 @@ export function ChatView({
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [loading, setLoading] = useState(false);
   const [imageLoading, setImageLoading] = useState(false);
+  const [imageLoadingMsgId, setImageLoadingMsgId] = useState<string | null>(null);
+  const [imageLoadingRatio, setImageLoadingRatio] = useState<AspectRatio>('16:9');
+  const [imageElapsedSec, setImageElapsedSec] = useState(0);
   const [imageMode, setImageMode] = useState(false);
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>('16:9');
   const [error, setError] = useState('');
+  const [stoppedNote, setStoppedNote] = useState('');
   const [expandedRefs, setExpandedRefs] = useState<Record<string, boolean>>({});
   const endRef = useRef<HTMLDivElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [project.chatHistory.length, loading, imageLoading]);
+
+  useEffect(() => {
+    if (!imageLoading) {
+      setImageElapsedSec(0);
+      return;
+    }
+    setImageElapsedSec(0);
+    const timer = window.setInterval(() => {
+      setImageElapsedSec((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [imageLoading]);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
+
+  const handleStop = () => {
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+    }
+    setLoading(false);
+    setImageLoading(false);
+    setImageLoadingMsgId(null);
+    setError('');
+    setStoppedNote('ارسال متوقف شد. هر زمان خواستید می‌توانید با یک کلیک دوباره ارسال کنید.');
+  };
 
   const handlePaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const pasted = extractFilesFromClipboard(e.clipboardData);
@@ -73,28 +114,43 @@ export function ChatView({
     if (nextAtts.length > 0) setAttachments((prev) => [...prev, ...nextAtts]);
   };
 
-  const handleGenerateImage = async (promptText: string, ratio: AspectRatio = aspectRatio) => {
-    const prompt = promptText.trim();
-    if (!prompt || loading || imageLoading) return;
-    setError('');
-    setInput('');
-    setImageMode(false);
+  const insertReplyAfter = (
+    baseHistory: ChatMessage[],
+    assistantMsg: ChatMessage,
+    afterIndex?: number
+  ): ChatMessage[] => {
+    if (afterIndex === undefined || afterIndex >= baseHistory.length - 1) {
+      return [...baseHistory, assistantMsg];
+    }
+    return [
+      ...baseHistory.slice(0, afterIndex + 1),
+      assistantMsg,
+      ...baseHistory.slice(afterIndex + 1),
+    ];
+  };
 
-    const userMsg: ChatMessage = {
-      id: makeId('msg'),
-      role: 'user',
-      content: `تولید تصویر (${ratio}): ${prompt}`,
-      createdAt: new Date().toISOString(),
-    };
-    const nextHistory = [...project.chatHistory, userMsg];
-    onUpdateChatHistory(nextHistory);
+  const executeImageGeneration = async (params: {
+    baseHistory: ChatMessage[];
+    afterIndex?: number;
+    prompt: string;
+    ratio: AspectRatio;
+    referenceImages: Array<{ mimeType: string; data: string }>;
+  }) => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setImageLoadingMsgId(null);
+    setImageLoadingRatio(params.ratio);
     setImageLoading(true);
     try {
       const imgRes = await generateImageApi({
         settings,
-        prompt,
-        aspectRatio: ratio,
+        prompt: params.prompt,
+        aspectRatio: params.ratio,
+        signal: controller.signal,
+        ...(params.referenceImages.length > 0 ? { referenceImages: params.referenceImages } : {}),
       });
+      if (controller.signal.aborted) return;
       const generated: GeneratedChatImage = {
         id: makeId('img'),
         prompt: imgRes.prompt,
@@ -108,38 +164,33 @@ export function ChatView({
         content: 'تصویر درخواستی ساخته شد و آماده دانلود است.',
         createdAt: new Date().toISOString(),
         generatedImages: [generated],
-        modelsUsed: ['gemini-3.1-flash-lite-image'],
+        modelsUsed: [imgRes.modelUsed || imgRes.providerUsed || 'image-generation'],
       };
-      onUpdateChatHistory([...nextHistory, assistantMsg]);
+      onUpdateChatHistory(insertReplyAfter(params.baseHistory, assistantMsg, params.afterIndex));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'خطا در تولید تصویر.');
+      if (isAbortError(err) || controller.signal.aborted) {
+        setStoppedNote('تولید تصویر متوقف شد. هر زمان خواستید می‌توانید با یک کلیک دوباره ارسال کنید.');
+      } else {
+        setError(err instanceof Error ? err.message : 'خطا در تولید تصویر.');
+      }
     } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+      }
       setImageLoading(false);
+      setImageLoadingMsgId(null);
     }
   };
 
-  const sendMessage = async (customText?: string) => {
-    const text = (customText ?? input).trim();
-    if (imageMode && !customText) {
-      await handleGenerateImage(text, aspectRatio);
-      return;
-    }
-
-    const currentAttachments = customText ? [] : attachments;
-    if ((!text && currentAttachments.length === 0) || loading || imageLoading) return;
-    setError('');
-    setInput('');
-    if (!customText) setAttachments([]);
-
-    const userMsg: ChatMessage = {
-      id: makeId('msg'),
-      role: 'user',
-      content: text || 'فایل‌های پیوست‌شده را بررسی کن.',
-      createdAt: new Date().toISOString(),
-      attachments: currentAttachments.length > 0 ? currentAttachments : undefined,
-    };
-    const nextHistory = [...project.chatHistory, userMsg];
-    onUpdateChatHistory(nextHistory);
+  const executeChatRequest = async (params: {
+    baseHistory: ChatMessage[];
+    apiHistory: ChatMessage[];
+    afterIndex?: number;
+    currentAttachments: ChatAttachment[];
+  }) => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setLoading(true);
 
     try {
@@ -155,8 +206,10 @@ export function ChatView({
         lastSyncReport: project.lastSyncReport,
         repoId: project.repoId,
         roadmap: project.roadmap,
-        history: nextHistory,
+        history: params.apiHistory,
+        signal: controller.signal,
       });
+      if (controller.signal.aborted) return;
 
       const assistantMsg: ChatMessage = {
         id: makeId('msg'),
@@ -167,23 +220,36 @@ export function ChatView({
         artifacts: res.artifacts && res.artifacts.length > 0 ? res.artifacts : undefined,
         modelsUsed: res.modelsUsed,
       };
-      const updatedWithReply = [...nextHistory, assistantMsg];
+      const updatedWithReply = insertReplyAfter(params.baseHistory, assistantMsg, params.afterIndex);
       onUpdateChatHistory(updatedWithReply);
 
       // If AI requested an image generation block, trigger it automatically
       if (res.imageRequest?.prompt) {
+        const validRatios: AspectRatio[] = ['16:9', '1:1', '4:3', '3:4', '9:16'];
+        const ratio = validRatios.includes(res.imageRequest.aspectRatio as AspectRatio)
+          ? (res.imageRequest.aspectRatio as AspectRatio)
+          : '16:9';
         setLoading(false);
+        setImageLoadingMsgId(assistantMsg.id);
+        setImageLoadingRatio(ratio);
         setImageLoading(true);
         try {
-          const validRatios: AspectRatio[] = ['16:9', '1:1', '4:3', '3:4', '9:16'];
-          const ratio = validRatios.includes(res.imageRequest.aspectRatio as AspectRatio)
-            ? (res.imageRequest.aspectRatio as AspectRatio)
-            : '16:9';
+          const directRefs = params.currentAttachments
+            .filter((a) => a.kind === 'image' && Boolean(a.data))
+            .slice(0, 3)
+            .map((a) => ({ mimeType: a.mimeType, data: a.data as string }));
+          const referenceImages =
+            directRefs.length > 0
+              ? directRefs
+              : findLatestImageAttachments(params.apiHistory, 6);
           const imgRes = await generateImageApi({
             settings,
             prompt: res.imageRequest.prompt,
             aspectRatio: ratio,
+            signal: controller.signal,
+            ...(referenceImages.length > 0 ? { referenceImages } : {}),
           });
+          if (controller.signal.aborted) return;
           const generated: GeneratedChatImage = {
             id: makeId('img'),
             prompt: imgRes.prompt,
@@ -191,28 +257,286 @@ export function ChatView({
             mimeType: imgRes.mimeType,
             aspectRatio: imgRes.aspectRatio,
           };
+          const imgModelLabel = imgRes.modelUsed || imgRes.providerUsed;
           const patched = updatedWithReply.map((m) =>
             m.id === assistantMsg.id
-              ? { ...m, generatedImages: [...(m.generatedImages || []), generated] }
+              ? {
+                  ...m,
+                  generatedImages: [...(m.generatedImages || []), generated],
+                  ...(imgModelLabel
+                    ? { modelsUsed: [...(m.modelsUsed || []), imgModelLabel] }
+                    : {}),
+                }
               : m
           );
           onUpdateChatHistory(patched);
         } catch (imgErr) {
-          setError(
-            imgErr instanceof Error
-              ? `پاسخ متنی آماده شد، اما تولید تصویر خطا داد: ${imgErr.message}`
-              : 'تولید تصویر با خطا مواجه شد.'
-          );
+          if (isAbortError(imgErr) || controller.signal.aborted) {
+            setStoppedNote('پاسخ متنی آماده شد، اما تولید تصویر متوقف شد.');
+          } else {
+            setError(
+              imgErr instanceof Error
+                ? `پاسخ متنی آماده شد، اما تولید تصویر خطا داد: ${imgErr.message}`
+                : 'تولید تصویر با خطا مواجه شد.'
+            );
+          }
         } finally {
           setImageLoading(false);
+          setImageLoadingMsgId(null);
         }
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'خطا در دریافت پاسخ از هوش مصنوعی.');
+      if (isAbortError(err) || controller.signal.aborted) {
+        setStoppedNote('ارسال متوقف شد. هر زمان خواستید می‌توانید با یک کلیک دوباره ارسال کنید.');
+      } else {
+        setError(err instanceof Error ? err.message : 'خطا در دریافت پاسخ از هوش مصنوعی.');
+      }
     } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+      }
       setLoading(false);
     }
   };
+
+  const handleTriggerImageFromAssistant = async (msgIndex: number) => {
+    if (loading || imageLoading) return;
+    const target = project.chatHistory[msgIndex];
+    if (!target || target.role !== 'assistant') return;
+    setError('');
+    setStoppedNote('');
+
+    const historySlice = project.chatHistory.slice(0, msgIndex);
+    const referenceImages = findLatestImageAttachments(historySlice, 8);
+    const recentUserText = historySlice
+      .filter((m) => m.role === 'user')
+      .slice(-2)
+      .map((m) => m.content.trim())
+      .filter(Boolean)
+      .join(' | ')
+      .slice(0, 320);
+    const ratio = inferAspectRatioFromText(
+      `${recentUserText}\n${target.content}`,
+      referenceImages.length > 0
+    );
+    const prompt =
+      referenceImages.length > 0
+        ? `Professionally edit and transform the attached photo into a polished, high-resolution, print-ready portrait. Strictly preserve the exact face, identity, expression, glasses/hair, outfit, and natural pose of the subject. Apply refined studio-grade editorial lighting, balanced natural skin tones, crisp detail, and tasteful color grading with no artificial distortion.${
+            recentUserText ? ` Context: ${recentUserText}` : ''
+          }`
+        : `Create a high-resolution, polished image matching this request: ${
+            recentUserText || target.content.slice(0, 300)
+          }`;
+
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setImageLoadingMsgId(target.id);
+    setImageLoadingRatio(ratio);
+    setImageLoading(true);
+    try {
+      const imgRes = await generateImageApi({
+        settings,
+        prompt,
+        aspectRatio: ratio,
+        signal: controller.signal,
+        ...(referenceImages.length > 0 ? { referenceImages } : {}),
+      });
+      if (controller.signal.aborted) return;
+      const generated: GeneratedChatImage = {
+        id: makeId('img'),
+        prompt: imgRes.prompt,
+        dataUrl: imgRes.dataUrl,
+        mimeType: imgRes.mimeType,
+        aspectRatio: imgRes.aspectRatio,
+      };
+      const imgModelLabel = imgRes.modelUsed || imgRes.providerUsed;
+      const patched = project.chatHistory.map((m) =>
+        m.id === target.id
+          ? {
+              ...m,
+              generatedImages: [...(m.generatedImages || []), generated],
+              ...(imgModelLabel
+                ? { modelsUsed: [...(m.modelsUsed || []), imgModelLabel] }
+                : {}),
+            }
+          : m
+      );
+      onUpdateChatHistory(patched);
+    } catch (imgErr) {
+      if (isAbortError(imgErr) || controller.signal.aborted) {
+        setStoppedNote('تولید تصویر متوقف شد.');
+      } else {
+        setError(
+          imgErr instanceof Error ? imgErr.message : 'خطا در تولید/ویرایش تصویر.'
+        );
+      }
+    } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+      }
+      setImageLoading(false);
+      setImageLoadingMsgId(null);
+    }
+  };
+
+  const renderImageLoadingCard = (ratio: AspectRatio = imageLoadingRatio) => {
+    const aspectClass =
+      ratio === '3:4' || ratio === '9:16'
+        ? 'aspect-[3/4] max-w-[260px]'
+        : ratio === '1:1'
+        ? 'aspect-square max-w-[260px]'
+        : 'aspect-[16/9] max-w-[360px]';
+    return (
+      <div className="mt-3 rounded-2xl border border-emerald-500/35 bg-emerald-500/[0.06] dark:bg-[#0f1714] p-3.5 space-y-2.5 w-full min-w-[230px]">
+        <div
+          className={`relative w-full ${aspectClass} rounded-xl overflow-hidden border border-emerald-500/25 bg-gradient-to-br from-emerald-500/10 via-zinc-200/40 to-emerald-500/5 dark:from-emerald-500/15 dark:via-white/[0.04] dark:to-emerald-950/30 flex flex-col items-center justify-center gap-2.5 animate-pulse`}
+        >
+          <div className="relative flex items-center justify-center">
+            <div className="w-11 h-11 rounded-2xl bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center">
+              <ImageIcon className="w-5 h-5 text-emerald-600 dark:text-[#00d294]" />
+            </div>
+            <Loader2 className="w-14 h-14 text-emerald-600/60 dark:text-[#00d294]/70 animate-spin absolute" />
+          </div>
+          <div className="text-center px-3 space-y-0.5">
+            <p className="text-xs font-bold text-emerald-800 dark:text-[#00d294]">
+              در حال تولید / ویرایش تصویر...
+            </p>
+            <p className="text-[10.5px] text-zinc-600 dark:text-zinc-300 tabular-nums">
+              {imageElapsedSec > 0
+                ? `${imageElapsedSec.toLocaleString('fa-IR')} ثانیه گذشته · لطفاً صبر کنید`
+                : 'اتصال به کلید تصویرساز...'}
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center justify-between gap-2 text-[10.5px] text-zinc-500 dark:text-zinc-400">
+          <span>معمولاً ۱۰ تا ۴۵ ثانیه طول می‌کشد</span>
+          <button
+            type="button"
+            onClick={handleStop}
+            className="rounded-lg border border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/20 px-2.5 py-0.5 text-[10.5px] font-medium text-rose-600 dark:text-rose-300 cursor-pointer shrink-0"
+          >
+            توقف
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const handleGenerateImage = async (promptText: string, ratio: AspectRatio = aspectRatio) => {
+    const prompt = promptText.trim();
+    const currentAttachments = attachments;
+    const referenceImages = currentAttachments
+      .filter((a) => a.kind === 'image' && Boolean(a.data))
+      .slice(0, 3)
+      .map((a) => ({ mimeType: a.mimeType, data: a.data as string }));
+    if ((!prompt && referenceImages.length === 0) || loading || imageLoading) return;
+    const effectivePrompt =
+      prompt ||
+      'Professionally enhance, retouch, and elevate this photo with crisp editorial lighting, natural skin tones, refined contrast, and print-ready high resolution while strictly preserving the subject identity and pose.';
+    setError('');
+    setStoppedNote('');
+    setInput('');
+    setAttachments([]);
+    setImageMode(false);
+
+    const userMsg: ChatMessage = {
+      id: makeId('msg'),
+      role: 'user',
+      content:
+        referenceImages.length > 0
+          ? `ویرایش/تولید تصویر (${ratio}): ${effectivePrompt}`
+          : `تولید تصویر (${ratio}): ${effectivePrompt}`,
+      createdAt: new Date().toISOString(),
+      attachments: currentAttachments.length > 0 ? currentAttachments : undefined,
+    };
+    const nextHistory = [...project.chatHistory, userMsg];
+    onUpdateChatHistory(nextHistory);
+    await executeImageGeneration({
+      baseHistory: nextHistory,
+      prompt: effectivePrompt,
+      ratio,
+      referenceImages,
+    });
+  };
+
+  const sendMessage = async (customText?: string) => {
+    const text = (customText ?? input).trim();
+    if (imageMode && !customText) {
+      await handleGenerateImage(text, aspectRatio);
+      return;
+    }
+
+    const currentAttachments = customText ? [] : attachments;
+    if ((!text && currentAttachments.length === 0) || loading || imageLoading) return;
+    setError('');
+    setStoppedNote('');
+    setInput('');
+    if (!customText) setAttachments([]);
+
+    const userMsg: ChatMessage = {
+      id: makeId('msg'),
+      role: 'user',
+      content: text || 'فایل‌های پیوست‌شده را بررسی کن.',
+      createdAt: new Date().toISOString(),
+      attachments: currentAttachments.length > 0 ? currentAttachments : undefined,
+    };
+    const nextHistory = [...project.chatHistory, userMsg];
+    onUpdateChatHistory(nextHistory);
+    await executeChatRequest({
+      baseHistory: nextHistory,
+      apiHistory: nextHistory,
+      currentAttachments,
+    });
+  };
+
+  const handleRetryMessage = async (msgIndex: number) => {
+    if (loading || imageLoading) return;
+    const targetMsg = project.chatHistory[msgIndex];
+    if (!targetMsg || targetMsg.role !== 'user') return;
+    setError('');
+    setStoppedNote('');
+
+    const targetAttachments = targetMsg.attachments || [];
+    const imageMatch = targetMsg.content.match(
+      /^(?:ویرایش\/)?تولید تصویر \((16:9|1:1|4:3|3:4|9:16)\):\s*([\s\S]+)$/
+    );
+    if (imageMatch) {
+      const ratio = imageMatch[1] as AspectRatio;
+      const prompt = imageMatch[2].trim();
+      const referenceImages = targetAttachments
+        .filter((a) => a.kind === 'image' && Boolean(a.data))
+        .slice(0, 3)
+        .map((a) => ({ mimeType: a.mimeType, data: a.data as string }));
+      await executeImageGeneration({
+        baseHistory: project.chatHistory,
+        afterIndex: msgIndex,
+        prompt,
+        ratio,
+        referenceImages,
+      });
+      return;
+    }
+
+    const apiHistory = project.chatHistory.slice(0, msgIndex + 1);
+    await executeChatRequest({
+      baseHistory: project.chatHistory,
+      apiHistory,
+      afterIndex: msgIndex,
+      currentAttachments: targetAttachments,
+    });
+  };
+
+  const lastUnansweredUserIndex = (() => {
+    for (let i = project.chatHistory.length - 1; i >= 0; i -= 1) {
+      const m = project.chatHistory[i];
+      if (m.role === 'user' && (i === project.chatHistory.length - 1 || project.chatHistory[i + 1]?.role === 'user')) {
+        return i;
+      }
+      if (m.role === 'assistant') break;
+    }
+    return -1;
+  })();
 
   const quickPrompts = [
     {
@@ -326,9 +650,15 @@ export function ChatView({
           </div>
         )}
 
-        {project.chatHistory.map((msg) => {
+        {project.chatHistory.map((msg, idx) => {
           const isUser = msg.role === 'user';
           const refsOpen = Boolean(expandedRefs[msg.id]);
+          const isUnanswered =
+            isUser &&
+            !loading &&
+            !imageLoading &&
+            (idx === project.chatHistory.length - 1 ||
+              project.chatHistory[idx + 1]?.role === 'user');
           return (
             <div
               key={msg.id}
@@ -372,6 +702,25 @@ export function ChatView({
                       {msg.generatedImages && msg.generatedImages.map((img) => (
                         <ChatImageCard key={img.id} image={img} />
                       ))}
+                      {imageLoading && imageLoadingMsgId === msg.id && renderImageLoadingCard(imageLoadingRatio)}
+                      {(!msg.generatedImages || msg.generatedImages.length === 0) &&
+                        !(imageLoading && imageLoadingMsgId === msg.id) &&
+                        looksLikeImagePromise(msg.content) && (
+                          <div className="mt-3 rounded-xl border border-amber-400/50 dark:border-amber-500/35 bg-amber-50 dark:bg-amber-950/30 px-3 py-2.5 text-[11.5px] text-amber-900 dark:text-amber-100 space-y-2">
+                            <p className="leading-5">
+                              این پاسخ فقط توضیح متنی بود و هنوز <strong>تولید یا ویرایش واقعی تصویر شروع نشده</strong> است.
+                            </p>
+                            <button
+                              type="button"
+                              disabled={loading || imageLoading}
+                              onClick={() => void handleTriggerImageFromAssistant(idx)}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 dark:bg-[#00d294] hover:opacity-90 disabled:opacity-50 px-3 py-1.5 text-[11px] font-bold text-white dark:text-[#09090b] transition-opacity cursor-pointer"
+                            >
+                              <ImageIcon className="w-3.5 h-3.5 shrink-0" />
+                              <span>شروع تولید / ویرایش تصویر</span>
+                            </button>
+                          </div>
+                        )}
                     </>
                   )}
                 </div>
@@ -388,8 +737,20 @@ export function ChatView({
                       minute: '2-digit',
                     })}
                   </span>
-                  {!isUser && (
-                    <CopyButton text={msg.content} label="کپی" className="py-0.5 px-2 text-[10px]" />
+                  <CopyButton
+                    text={msg.content}
+                    label="کپی"
+                    className="py-0.5 px-2 text-[10px] min-h-[26px]"
+                  />
+                  {isUnanswered && (
+                    <button
+                      type="button"
+                      onClick={() => void handleRetryMessage(idx)}
+                      className="inline-flex items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 px-2 py-0.5 min-h-[26px] text-[10px] font-medium text-emerald-700 dark:text-[#00d294] transition-colors cursor-pointer"
+                    >
+                      <RotateCcw className="w-3 h-3 shrink-0" />
+                      <span>ارسال مجدد</span>
+                    </button>
                   )}
                   {!isUser && msg.modelsUsed && msg.modelsUsed.length > 0 && (
                     <span
@@ -424,20 +785,62 @@ export function ChatView({
           );
         })}
 
-        {(loading || imageLoading) && (
-          <div className="flex items-center gap-2.5 px-2 text-xs text-zinc-500 dark:text-[#a1a1aa]">
-            <Loader2 className="w-4 h-4 animate-spin text-emerald-600 dark:text-[#00d294]" />
-            <span>
-              {imageLoading
-                ? 'در حال تولید تصویر با هوش مصنوعی...'
-                : 'در حال بررسی کد، هدف، نقشه راه و ساخت پاسخ...'}
-            </span>
+        {imageLoading && !imageLoadingMsgId && (
+          <div className="flex items-start gap-2.5 flex-row-reverse">
+            <div className="w-8 h-8 rounded-xl bg-white dark:bg-[#18181b] border border-zinc-200 dark:border-white/[0.1] text-emerald-600 dark:text-[#00d294] flex items-center justify-center shrink-0 mt-0.5">
+              <Bot className="w-4 h-4" />
+            </div>
+            <div className="min-w-0 max-w-[calc(100%-2.75rem)] sm:max-w-[82%]">
+              {renderImageLoadingCard(imageLoadingRatio)}
+            </div>
+          </div>
+        )}
+
+        {loading && !imageLoading && (
+          <div className="flex items-center justify-between gap-2.5 px-2 text-xs text-zinc-500 dark:text-[#a1a1aa]">
+            <div className="flex items-center gap-2.5">
+              <Loader2 className="w-4 h-4 animate-spin text-emerald-600 dark:text-[#00d294]" />
+              <span>در حال بررسی کد، هدف، نقشه راه و ساخت پاسخ...</span>
+            </div>
+            <button
+              type="button"
+              onClick={handleStop}
+              className="rounded-lg border border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/20 px-2.5 py-1 text-[11px] font-medium text-rose-600 dark:text-rose-300 cursor-pointer shrink-0"
+            >
+              توقف
+            </button>
+          </div>
+        )}
+
+        {stoppedNote && !loading && !imageLoading && (
+          <div className="rounded-xl border border-amber-300/70 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-950/25 px-4 py-2.5 text-xs text-amber-800 dark:text-amber-200 flex items-center justify-between gap-3 flex-wrap">
+            <span>{stoppedNote}</span>
+            {lastUnansweredUserIndex !== -1 && (
+              <button
+                type="button"
+                onClick={() => void handleRetryMessage(lastUnansweredUserIndex)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600/15 hover:bg-amber-600/25 border border-amber-500/40 px-2.5 py-1 text-[11px] font-semibold text-amber-800 dark:text-amber-100 cursor-pointer shrink-0"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>ارسال مجدد</span>
+              </button>
+            )}
           </div>
         )}
 
         {error && (
-          <div className="rounded-xl border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/30 px-4 py-3 text-xs text-red-700 dark:text-red-300">
-            {error}
+          <div className="rounded-xl border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/30 px-4 py-3 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-3 flex-wrap">
+            <span>{error}</span>
+            {!loading && !imageLoading && lastUnansweredUserIndex !== -1 && (
+              <button
+                type="button"
+                onClick={() => void handleRetryMessage(lastUnansweredUserIndex)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-red-600/15 hover:bg-red-600/25 border border-red-500/40 px-2.5 py-1 text-[11px] font-semibold text-red-700 dark:text-red-200 cursor-pointer shrink-0"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>ارسال مجدد</span>
+              </button>
+            )}
           </div>
         )}
         <div ref={endRef} />
@@ -449,17 +852,19 @@ export function ChatView({
           value={input}
           onChange={setInput}
           onSubmit={() => void sendMessage()}
+          onStop={handleStop}
+          stopLabel="توقف ارسال"
           onPaste={(e) => void handlePaste(e)}
           loading={loading || imageLoading}
           allowEmptySubmit={attachments.length > 0}
           submitLabel={imageMode ? 'ساخت تصویر' : 'ارسال پیام'}
           placeholder={
             imageMode
-              ? 'تصویر موردنظر را توصیف کن...'
+              ? 'توضیح بده چه تصویری بسازم یا چه ادیتی روی عکس پیوست‌شده انجام بدم...'
               : 'تغییری بده، فایل/تصویر بخواه یا هر چیزی بپرس...'
           }
           attachmentCount={attachments.length}
-          onAddAttachments={imageMode ? undefined : (next) => setAttachments((prev) => [...prev, ...next])}
+          onAddAttachments={(next) => setAttachments((prev) => [...prev, ...next])}
           onAttachmentError={(msg) => setError(msg)}
           topSlot={
             (imageMode || attachments.length > 0) ? (

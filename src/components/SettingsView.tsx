@@ -206,7 +206,8 @@ export function SettingsView({
   const activeCardId =
     rawActiveCardId === 'vercel' ||
     rawActiveCardId === 'cerebras' ||
-    rawActiveCardId === 'sambanova'
+    rawActiveCardId === 'sambanova' ||
+    rawActiveCardId === 'freemodel'
       ? 'custom'
       : rawActiveCardId;
   const selectedProviderMeta =

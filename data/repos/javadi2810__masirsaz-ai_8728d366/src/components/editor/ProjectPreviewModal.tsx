@@ -348,7 +348,7 @@ export function ProjectPreviewModal({
                 key={iframeKey}
                 title={`پیش‌نمایش ${projectName}`}
                 src={`${snapshot.previewUrl}${snapshot.previewUrl.includes('?') ? '&' : '?'}t=${iframeKey}`}
-                sandbox="allow-scripts allow-forms allow-modals allow-popups"
+                sandbox="allow-scripts allow-forms allow-same-origin allow-modals allow-popups"
                 className="w-full h-full border-0 bg-white"
               />
             </div>

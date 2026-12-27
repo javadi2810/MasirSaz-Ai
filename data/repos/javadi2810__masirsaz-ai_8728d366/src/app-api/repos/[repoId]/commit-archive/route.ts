@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from '@/lib/server/nextServerShim';
 import { createCommitZipArchive } from '@/lib/server/repoEditorService';
-import { jsonError } from '@/lib/server/http';
+import { jsonError, readGitHubToken } from '@/lib/server/http';
 
 export const runtime = 'nodejs';
 
@@ -15,7 +15,9 @@ export async function GET(
     if (!hash) {
       return NextResponse.json({ error: 'شناسه کامیت مشخص نشده است.' }, { status: 400 });
     }
-    const { buffer, filename } = await createCommitZipArchive(String(params.repoId), hash);
+    const { buffer, filename } = await createCommitZipArchive(String(params.repoId), hash, {
+      githubToken: readGitHubToken(req.headers),
+    });
     const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, '_');
     return new NextResponse(new Uint8Array(buffer), {
       status: 200,

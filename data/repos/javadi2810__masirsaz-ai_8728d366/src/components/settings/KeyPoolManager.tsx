@@ -179,7 +179,7 @@ export function KeyPoolManager({
   const [newUseForSimple, setNewUseForSimple] = useState(true);
   const [newUseForCoding, setNewUseForCoding] = useState(true);
   const [showNewKey, setShowNewKey] = useState(false);
-  const [showGuide, setShowGuide] = useState(pool.length === 0);
+  const [showGuide, setShowGuide] = useState(false);
   const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
   const [filterText, setFilterText] = useState('');
   const [testingId, setTestingId] = useState<string | null>(null);
@@ -411,6 +411,7 @@ export function KeyPoolManager({
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-center shrink-0">
           <button
             type="button"
+            aria-expanded={showGuide}
             onClick={() => setShowGuide((v) => !v)}
             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-zinc-200 dark:border-white/[0.1] bg-zinc-50 dark:bg-[#09090b] hover:border-[#00d294]/40 text-[11px] font-medium text-zinc-700 dark:text-zinc-200 cursor-pointer whitespace-nowrap"
           >

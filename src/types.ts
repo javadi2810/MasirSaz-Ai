@@ -20,11 +20,18 @@ export type CustomPresetSlot =
   | 'vercel'
   | 'cerebras'
   | 'sambanova'
+  | 'freemodel'
   | 'custom';
 
 export type MultiModelMode = 'failover' | 'synthesize';
 
-export type AITaskProfile = 'simple' | 'coding';
+export type AITaskProfile =
+  | 'simple'
+  | 'coding'
+  | 'review'
+  | 'chat'
+  | 'roadmap'
+  | 'image';
 
 export interface AIKeyEntry {
   id: string;
@@ -36,8 +43,16 @@ export interface AIKeyEntry {
   enabled: boolean;
   /** Whether this key participates in simple/lightweight chat requests */
   useForSimple?: boolean;
-  /** Whether this key is checked for coding & high-stakes tasks */
+  /** Whether this key is checked for the code editor & coding tasks */
   useForCoding?: boolean;
+  /** Whether this key is assigned to code/project review & audits */
+  useForReview?: boolean;
+  /** Whether this key is assigned to AI chat & advisors */
+  useForChat?: boolean;
+  /** Whether this key is assigned to roadmap, ideas & launch-guide generation */
+  useForRoadmap?: boolean;
+  /** Whether this key is designated for image generation (can be combined with image-only) */
+  useForImage?: boolean;
 }
 
 export interface AISettings {
@@ -674,7 +689,8 @@ export type LaunchGuideSectionId =
   | 'github'
   | 'deploy'
   | 'goLive'
-  | 'backend';
+  | 'backend'
+  | 'media';
 
 export interface LaunchGuideStep {
   title: string;

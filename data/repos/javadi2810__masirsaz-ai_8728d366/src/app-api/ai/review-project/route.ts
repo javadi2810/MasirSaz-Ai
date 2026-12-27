@@ -9,7 +9,9 @@ import {
 } from '@/lib/server/aiService';
 import { headersToRecord, jsonError } from '@/lib/server/http';
 import {
+  formatBackendAnalysisContext,
   formatDesignReviewsContext,
+  formatFullGoalsContext,
   formatFullIdeasContext,
   formatFullRoadmapContext,
   formatMonetizationContext,
@@ -26,9 +28,11 @@ export async function POST(req: NextRequest) {
     const projectName = String(body?.projectName || 'پروژه').slice(0, 120);
     const mainGoal = String(body?.mainGoal || '').slice(0, 4000);
     const ideas = String(body?.ideas || '').slice(0, 10000);
+    const goals = Array.isArray(body?.goals) ? body.goals.slice(0, 40) : [];
     const ideaItems = Array.isArray(body?.ideaItems) ? body.ideaItems.slice(0, 100) : [];
     const roadmap = body?.roadmap || null;
     const monetization = body?.monetization || null;
+    const backendAnalysis = body?.backendAnalysis || null;
     const designReviews = body?.designReviews || null;
     const lastSyncReport = body?.lastSyncReport || null;
     const repoId = typeof body?.repoId === 'string' && body.repoId.trim() ? body.repoId.trim() : undefined;
@@ -36,9 +40,11 @@ export async function POST(req: NextRequest) {
       ? body.existingIssues.slice(0, 50)
       : [];
 
+    const fullGoals = formatFullGoalsContext(goals);
     const fullIdeas = formatFullIdeasContext(ideaItems);
     const fullRoadmap = formatFullRoadmapContext(roadmap);
     const fullMonetization = formatMonetizationContext(monetization);
+    const fullBackendAnalysis = backendAnalysis ? formatBackendAnalysisContext(backendAnalysis) : '';
     const fullDesignReviews = formatDesignReviewsContext(designReviews);
     const syncSummary = formatSyncReportContext(lastSyncReport);
 
@@ -173,12 +179,14 @@ export async function POST(req: NextRequest) {
         ? `حالت نقد: نقد ترکیبی (کد + هدف + ایده‌ها + نقشه راه) — هویت: ${identityLabel}`
         : 'حالت نقد: نقد طرح از صفر (هدف + ایده‌ها + نقشه راه — بدون نیاز به گیت‌هاب)',
       mainGoal.trim() ? `هدف اصلی پروژه:\n${mainGoal}` : 'هدف اصلی هنوز وارد نشده است.',
+      `اهداف کلیدی پروژه:\n${fullGoals}`,
       localEditsSummary,
       codeAuditReport,
       ideas.trim() ? `یادداشت و استراتژی کلی کاربر:\n${ideas}` : '',
       `لیست کامل ایده‌های ساختاریافته:\n${fullIdeas}`,
       `نقشه راه فعلی پروژه:\n${fullRoadmap}`,
       `وضعیت تحلیل درآمدزایی و پول‌سازی:\n${fullMonetization}`,
+      fullBackendAnalysis ? `وضعیت اتصالات بک‌اند و API:\n${fullBackendAnalysis}` : '',
       `نقدها و پیش‌نویس‌های بخش طراحی و استایل:\n${fullDesignReviews}`,
       syncSummary,
       existingIssues.length > 0

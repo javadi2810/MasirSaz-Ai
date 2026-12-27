@@ -76,6 +76,7 @@ export interface RepoSummary {
   repo: string;
   branch: string;
   lastSyncedAt: string;
+  lastEditedAt?: string;
   fileCount: number;
   lastCommit: string;
   commits: RepoCommit[];
@@ -164,6 +165,10 @@ export interface StageItem {
   done: boolean;
   autoChecked?: boolean;
   autoNote?: string;
+  aiTask?: string;
+  userTask?: string;
+  stackTags?: string[];
+  skillsUsed?: string[];
   relatedIdeaIds?: string[];
   relatedIdeaNumbers?: number[];
   relatedGoalIds?: string[];
@@ -177,10 +182,18 @@ export interface RoadmapPhase {
   stages: StageItem[];
 }
 
+export interface RoadmapGoalRequirement {
+  requirement: string;
+  stageIds: string[];
+}
+
 export interface ProjectRoadmap {
   summary: string;
   visionNotes: string;
   phases: RoadmapPhase[];
+  targetStack?: string[];
+  activeSkills?: string[];
+  goalRequirements?: RoadmapGoalRequirement[];
   updatedAt: string;
 }
 
@@ -449,9 +462,17 @@ export interface BackendSectionMapping {
   missingBackend: string;
   priority: PriorityLevel;
   steps: BackendGuideStep[];
+  aiTask?: string;
+  userTask?: string;
   prompt: string;
   commitMessage: string;
   done: boolean;
+}
+
+export interface BackendBeginnerSummary {
+  doneWell: string[];
+  missingOrNeedsWork: string[];
+  whatToDoRightNow: string[];
 }
 
 export interface BackendAnalysis {
@@ -463,6 +484,7 @@ export interface BackendAnalysis {
   backendParts: BackendDetectedPart[];
   sections: BackendSectionMapping[];
   recommendedNextSteps: string[];
+  beginnerSummary?: BackendBeginnerSummary;
   analyzedAt: string;
   commitHash?: string;
   referencedFiles?: string[];
@@ -534,16 +556,52 @@ export interface BrowserTestReport {
   analyzedAt: string;
 }
 
+export type DesignAuditCategory =
+  | 'anti_slop'
+  | 'responsive'
+  | 'typography_color'
+  | 'motion'
+  | 'discoverability';
+
+export interface DesignAuditIssue {
+  id: string;
+  title: string;
+  category: DesignAuditCategory;
+  severity: PriorityLevel;
+  whyProblem: string;
+  fixSummary: string;
+  targetFiles: string[];
+  prompt: string;
+  done?: boolean;
+}
+
+export interface DesignResponsiveAudit {
+  overallScore: number;
+  visualScore: number;
+  responsiveScore: number;
+  motionScore: number;
+  summary: string;
+  strengths: string[];
+  activeSkillsUsed?: string[];
+  detectedStack?: string[];
+  issues: DesignAuditIssue[];
+  analyzedAt: string;
+  commitHash?: string;
+  referencedFiles?: string[];
+}
+
 export interface ProjectReview {
   critique: ProjectCritique | null;
   issues: IssueItem[];
   audit?: ProjectAudit | null;
   monetization?: MonetizationAnalysis | null;
   backendAnalysis?: BackendAnalysis | null;
+  designAudit?: DesignResponsiveAudit | null;
   browserTest?: BrowserTestReport | null;
   liveUrl?: string;
   chatHistory?: ChatMessage[];
   monetizationChatHistory?: ChatMessage[];
+  backendChatHistory?: ChatMessage[];
   lastCheckedCommit?: string;
   lastReviewedCommit?: string;
   lastReviewedRepoId?: string;
@@ -611,6 +669,47 @@ export interface EditorSkillItem {
   syncedFiles?: string[];
 }
 
+export type LaunchGuideSectionId =
+  | 'localRun'
+  | 'github'
+  | 'deploy'
+  | 'goLive'
+  | 'backend';
+
+export interface LaunchGuideStep {
+  title: string;
+  detail: string;
+  command?: string;
+}
+
+export interface LaunchGuideEnvVar {
+  name: string;
+  description: string;
+  required: boolean;
+}
+
+export interface LaunchGuideSection {
+  id: LaunchGuideSectionId;
+  title: string;
+  summary: string;
+  needed: boolean;
+  statusLabel: string;
+  steps: LaunchGuideStep[];
+  tips?: string[];
+}
+
+export interface ProjectLaunchGuide {
+  readyLabel: string;
+  summary: string;
+  stack: string[];
+  hasBackend: boolean;
+  envVars: LaunchGuideEnvVar[];
+  sections: LaunchGuideSection[];
+  codeReadyPercent: number;
+  referencedFiles: string[];
+  generatedAt: string;
+}
+
 export interface ProjectData {
   id: string;
   name: string;
@@ -628,6 +727,7 @@ export interface ProjectData {
   review?: ProjectReview;
   designReviews?: Record<string, ComponentDesignReview>;
   editorSkills?: EditorSkillItem[];
+  launchGuide?: ProjectLaunchGuide;
   lastSyncReport?: SyncReport | null;
   chatHistory: ChatMessage[];
   createdAt: string;

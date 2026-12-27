@@ -12,6 +12,7 @@ export type SettingsCardId =
   | 'vercel'
   | 'cerebras'
   | 'sambanova'
+  | 'freemodel'
   | 'custom';
 
 export const PERSONAL_PROVIDERS: PersonalAIProvider[] = [
@@ -22,7 +23,7 @@ export const PERSONAL_PROVIDERS: PersonalAIProvider[] = [
 ];
 
 export interface CustomProviderPreset {
-  id: 'openrouter' | 'deepseek' | 'groq' | 'vercel' | 'cerebras' | 'sambanova';
+  id: 'openrouter' | 'deepseek' | 'groq' | 'vercel' | 'cerebras' | 'sambanova' | 'freemodel';
   label: string;
   baseUrl: string;
   defaultModel: string;
@@ -70,6 +71,13 @@ export const CUSTOM_PROVIDER_PRESETS: CustomProviderPreset[] = [
     label: 'SambaNova',
     baseUrl: 'https://api.sambanova.ai/v1',
     defaultModel: 'gpt-oss-120b',
+    keyPrefix: '',
+  },
+  {
+    id: 'freemodel',
+    label: 'FreeModel',
+    baseUrl: 'https://freemodel.in/v1',
+    defaultModel: 'gpt-6-luna',
     keyPrefix: '',
   },
 ];
@@ -292,7 +300,8 @@ export function detectCustomSlot(baseUrl?: string): CustomPresetSlot {
   if (base.includes('api.groq.com')) return 'groq';
   if (base.includes('ai-gateway.vercel.sh')) return 'vercel';
   if (base.includes('api.cerebras.ai')) return 'cerebras';
-  if (base.includes('api.sambanova.ai')) return 'sambanova';
+  if (base.includes('api.sambanova.ai') || base.includes('cloud.sambanova.ai')) return 'sambanova';
+  if (base.includes('freemodel.in')) return 'freemodel';
   return 'custom';
 }
 
@@ -410,6 +419,10 @@ export function normalizeAISettings(raw: Partial<AISettings> | null | undefined)
           enabled: e.enabled !== false,
           useForSimple: e.useForSimple !== false,
           useForCoding: e.useForCoding !== false,
+          ...(e.useForReview !== undefined ? { useForReview: Boolean(e.useForReview) } : {}),
+          ...(e.useForChat !== undefined ? { useForChat: Boolean(e.useForChat) } : {}),
+          ...(e.useForRoadmap !== undefined ? { useForRoadmap: Boolean(e.useForRoadmap) } : {}),
+          ...(e.useForImage !== undefined ? { useForImage: Boolean(e.useForImage) } : {}),
         }))
     : [];
 
@@ -422,7 +435,12 @@ export function normalizeAISettings(raw: Partial<AISettings> | null | undefined)
       ? 'failover'
       : multiModelMode;
   const activeTaskProfile: AITaskProfile | undefined =
-    raw?.activeTaskProfile === 'simple' || raw?.activeTaskProfile === 'coding'
+    raw?.activeTaskProfile === 'simple' ||
+    raw?.activeTaskProfile === 'coding' ||
+    raw?.activeTaskProfile === 'review' ||
+    raw?.activeTaskProfile === 'chat' ||
+    raw?.activeTaskProfile === 'roadmap' ||
+    raw?.activeTaskProfile === 'image'
       ? raw.activeTaskProfile
       : undefined;
 
@@ -455,10 +473,78 @@ export function normalizeAISettings(raw: Partial<AISettings> | null | undefined)
   };
 }
 
+export function isKeyEnabledForProfile(
+  entry: Pick<
+    AIKeyEntry,
+    'useForSimple' | 'useForCoding' | 'useForReview' | 'useForChat' | 'useForRoadmap' | 'useForImage'
+  >,
+  profile: AITaskProfile
+): boolean {
+  if (profile === 'image') return entry.useForImage === true;
+  if (profile === 'coding') return entry.useForCoding !== false;
+  if (profile === 'review') {
+    return entry.useForReview !== undefined ? entry.useForReview : entry.useForCoding !== false;
+  }
+  if (profile === 'roadmap') {
+    return entry.useForRoadmap !== undefined ? entry.useForRoadmap : entry.useForCoding !== false;
+  }
+  if (profile === 'chat') {
+    return entry.useForChat !== undefined ? entry.useForChat : entry.useForSimple !== false;
+  }
+  return entry.useForSimple !== false;
+}
+
+export function isKeyImageOnly(
+  entry: Pick<
+    AIKeyEntry,
+    'useForSimple' | 'useForCoding' | 'useForReview' | 'useForChat' | 'useForRoadmap' | 'useForImage'
+  >
+): boolean {
+  if (entry.useForImage !== true) return false;
+  return (
+    !isKeyEnabledForProfile(entry, 'coding') &&
+    !isKeyEnabledForProfile(entry, 'review') &&
+    !isKeyEnabledForProfile(entry, 'chat') &&
+    !isKeyEnabledForProfile(entry, 'roadmap')
+  );
+}
+
+export function hasExplicitImageKeysInPool(settings: AISettings): boolean {
+  return (settings.keyPool || []).some(
+    (entry) => entry.enabled !== false && sanitizeApiKey(entry.apiKey) && entry.useForImage === true
+  );
+}
+
+/**
+ * Returns true when the active single-slot API key matches an enabled image-only key
+ * in the pool, so text/chat/coding/review/roadmap requests never consume its quota.
+ */
+export function isActiveKeyImageOnly(settings: AISettings): boolean {
+  if (settings.provider === 'server_gemini') return false;
+  const cleanedActive = sanitizeApiKey(settings.apiKey);
+  if (!cleanedActive) return false;
+  return (settings.keyPool || []).some(
+    (entry) =>
+      entry.enabled !== false &&
+      isKeyImageOnly(entry) &&
+      sanitizeApiKey(entry.apiKey) === cleanedActive
+  );
+}
+
+export function getImagePoolEntries(settings: AISettings): AIKeyEntry[] {
+  const enabled = (settings.keyPool || []).filter(
+    (entry) => entry.enabled !== false && sanitizeApiKey(entry.apiKey)
+  );
+  const explicit = enabled.filter((entry) => entry.useForImage === true);
+  return explicit.length > 0 ? explicit : enabled;
+}
+
 /**
  * Returns enabled pool keys ordered for the requested task profile.
- * - For 'simple': puts simple-checked keys first, followed by remaining enabled keys as failover backups.
- * - For 'coding': returns all coding-checked keys in exact user priority order (falls back to all enabled if none explicitly checked).
+ * - Image-only keys are strictly excluded from text/code/review/roadmap/chat profiles.
+ * - For 'image': returns only keys marked for image generation when any are explicitly marked.
+ * - For text profiles: puts keys assigned to that role first in user priority order,
+ *   followed by remaining non-image-only keys as failover backups so coding never hits a limit.
  */
 export function getPoolEntriesForProfile(
   settings: AISettings,
@@ -469,22 +555,24 @@ export function getPoolEntriesForProfile(
   );
   if (enabled.length === 0) return [];
 
-  if (profile === 'coding') {
-    const checked = enabled.filter((e) => e.useForCoding !== false);
-    const backups = enabled.filter((e) => e.useForCoding === false);
-    return [...checked, ...backups];
+  if (profile === 'image') {
+    const explicit = enabled.filter((e) => e.useForImage === true);
+    return explicit.length > 0 ? explicit : enabled;
   }
 
-  const simpleChecked = enabled.filter((e) => e.useForSimple !== false);
-  const backups = enabled.filter((e) => e.useForSimple === false);
-  return [...simpleChecked, ...backups];
+  const textEligible = enabled.filter((e) => !isKeyImageOnly(e));
+  if (textEligible.length === 0) return [];
+
+  const matched = textEligible.filter((e) => isKeyEnabledForProfile(e, profile));
+  const backups = textEligible.filter((e) => !isKeyEnabledForProfile(e, profile));
+  return [...matched, ...backups];
 }
 
 export function resolveEffectiveMultiMode(
   settings: AISettings,
   profile: AITaskProfile
 ): MultiModelMode {
-  if (profile === 'simple') {
+  if (profile === 'simple' || profile === 'chat') {
     return settings.simpleMultiMode === 'synthesize' ? 'synthesize' : 'failover';
   }
   if (settings.codingMultiMode === 'synthesize') return 'synthesize';
@@ -634,6 +722,7 @@ export function switchToSettingsCard(
     targetCard === 'vercel' ||
     targetCard === 'cerebras' ||
     targetCard === 'sambanova' ||
+    targetCard === 'freemodel' ||
     targetCard === 'custom'
   ) {
     const saved = customConfigs[targetCard] || emptyProviderConfig();
@@ -721,6 +810,7 @@ export function hasSavedKeyForCard(
     cardId === 'vercel' ||
     cardId === 'cerebras' ||
     cardId === 'sambanova' ||
+    cardId === 'freemodel' ||
     cardId === 'custom'
   ) {
     const saved = settings.customPresetConfigs?.[cardId]?.apiKey || '';

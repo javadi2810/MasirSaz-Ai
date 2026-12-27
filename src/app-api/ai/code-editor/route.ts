@@ -31,6 +31,11 @@ import {
   type AllowedImageAspectRatio,
 } from '@/lib/server/imageGenService';
 import { saveRepoBinaryFile } from '@/lib/server/repoEditorService';
+import {
+  detectReferencedIconSpecs,
+  generateIconBuffer,
+  isIconOrFaviconPath,
+} from '@/lib/server/pwaIconService';
 import { isSensitiveRepoFile } from '@/lib/server/fileTypes';
 import type { EditorSkillItem } from '@/types';
 
@@ -503,6 +508,7 @@ async function ensureReferencedImagesQueued(params: {
       .trim();
     if (!clean || clean.includes('..') || clean.includes('\0') || clean.includes('?')) return;
     if (!/\.(png|jpe?g|webp)$/i.test(clean)) return;
+    if (isIconOrFaviconPath(clean)) return;
     const key = clean.toLowerCase();
     if (queued.has(key)) return;
     queued.add(key);
@@ -546,6 +552,7 @@ async function ensureReferencedImagesQueued(params: {
       const altM = tag.match(/\balt=["']([^"']*)["']/i);
       const normalized = rawSrc.replace(/^(?:\.\/)+/, '').replace(/^\/+/, '');
       if (!/\.(png|jpe?g|webp)$/i.test(normalized)) continue;
+      if (isIconOrFaviconPath(normalized)) continue;
       const diskPath =
         rawSrc.startsWith('/') && hasPublicDir && !normalized.startsWith('public/')
           ? `public/${normalized}`
@@ -560,6 +567,7 @@ async function ensureReferencedImagesQueued(params: {
       if (/^(?:https?:|data:|blob:|\/\/|#)/i.test(rawSrc)) continue;
       const normalized = rawSrc.replace(/^(?:\.\/)+/, '').replace(/^\/+/, '');
       if (!/\.(png|jpe?g|webp)$/i.test(normalized)) continue;
+      if (isIconOrFaviconPath(normalized)) continue;
       const diskPath =
         rawSrc.startsWith('/') && hasPublicDir && !normalized.startsWith('public/')
           ? `public/${normalized}`
@@ -584,6 +592,104 @@ async function ensureReferencedImagesQueued(params: {
   }
 
   return result;
+}
+
+const PWA_SCAN_DISK_CANDIDATES = [
+  'manifest.json',
+  'public/manifest.json',
+  'manifest.webmanifest',
+  'public/manifest.webmanifest',
+  'app/manifest.ts',
+  'src/app/manifest.ts',
+  'index.html',
+  'public/index.html',
+  'app/layout.tsx',
+  'src/app/layout.tsx',
+  'vite.config.ts',
+  'vite.config.js',
+];
+
+async function ensurePwaIconsAndFavicons(params: {
+  repoId: string;
+  edits: CodeEditorEdit[];
+  projectName: string;
+  alreadyGeneratedPaths: Set<string>;
+}): Promise<CodeEditorGeneratedImage[]> {
+  const editedPaths = new Set(params.edits.map((e) => e.path.replace(/^\/+/, '').toLowerCase()));
+  const filesToScan: Array<{ path: string; content: string }> = params.edits.map((e) => ({
+    path: e.path,
+    content: e.content,
+  }));
+
+  for (const rel of PWA_SCAN_DISK_CANDIDATES) {
+    if (editedPaths.has(rel.toLowerCase())) continue;
+    try {
+      const safe = resolveSafeFileInRepo(params.repoId, rel);
+      const st = await fs.stat(safe.filePath);
+      if (!st.isFile() || st.size === 0 || st.size > 250_000) continue;
+      const content = await fs.readFile(safe.filePath, 'utf-8');
+      filesToScan.push({ path: rel, content });
+    } catch {
+      // File not present on disk
+    }
+  }
+
+  let hasPublicDir = params.edits.some((e) => e.path.replace(/^\/+/, '').startsWith('public/'));
+  if (!hasPublicDir) {
+    try {
+      const safePublic = resolveSafeFileInRepo(params.repoId, 'public');
+      const st = await fs.stat(safePublic.filePath);
+      hasPublicDir = st.isDirectory();
+    } catch {
+      hasPublicDir = false;
+    }
+  }
+
+  const plan = detectReferencedIconSpecs({
+    files: filesToScan,
+    hasPublicDir,
+    projectName: params.projectName,
+  });
+
+  if (plan.specs.length === 0) return [];
+
+  const created: CodeEditorGeneratedImage[] = [];
+  for (const spec of plan.specs) {
+    const key = spec.path.replace(/^\/+/, '').toLowerCase();
+    if (params.alreadyGeneratedPaths.has(key)) continue;
+
+    let exists = false;
+    try {
+      const safe = resolveSafeFileInRepo(params.repoId, spec.path);
+      const st = await fs.stat(safe.filePath);
+      exists = st.isFile() && st.size > 0;
+    } catch {
+      exists = false;
+    }
+    if (exists) continue;
+
+    try {
+      const generated = generateIconBuffer(spec, {
+        themeColor: plan.themeColor,
+        backgroundColor: plan.backgroundColor,
+      });
+      const saved = await saveRepoBinaryFile(params.repoId, spec.path, generated.buffer);
+      params.alreadyGeneratedPaths.add(saved.path.replace(/^\/+/, '').toLowerCase());
+      created.push({
+        path: saved.path,
+        prompt: `Auto-generated exact-size ${spec.format.toUpperCase()} icon (${spec.size}×${spec.size}${spec.maskable ? ', maskable safe zone' : ''}) matching theme ${plan.themeColor}`,
+        aspectRatio: '1:1',
+        alt: `${spec.label} (${spec.size}×${spec.size})`,
+        mimeType: generated.mimeType,
+        size: saved.size,
+        rawUrl: `/api/repos/${encodeURIComponent(params.repoId)}/raw?path=${encodeURIComponent(saved.path)}&t=${Date.now()}`,
+      });
+    } catch {
+      // Never break code editor response if an individual icon write fails
+    }
+  }
+
+  return created;
 }
 
 function buildSelfReviewPrompt(params: {
@@ -825,10 +931,11 @@ export async function POST(req: NextRequest) {
    - **دقت کامل در \`package.json\` و PostCSS**: هنگام ساخت یا ویرایش \`package.json\` هرگز نسخه ساختگی یا آینده‌ای برای پکیج‌ها ننویس (مثلاً \`lucide-react\` در سری \`0.x\` است مثل \`"^0.475.0"\` یا \`"^0.546.0"\`؛ \`react\`/\`react-dom\` برابر \`"^19.0.0"\` یا \`"^18.3.1"\`، \`next\` برابر \`"^15.1.0"\`، \`tailwindcss\` برابر \`"^3.4.17"\` یا \`"^4.0.0"\`، \`framer-motion\` برابر \`"^11.15.0"\`، \`clsx\` برابر \`"^2.1.1"\`، \`tailwind-merge\` برابر \`"^2.6.0"\`). اگر \`package.json\` از قبل وجود دارد، نسخه‌های فعلی آن را دست‌نخورده حفظ کن. در پروژه‌های Next.js با Tailwind CSS **حتماً** فایل \`postcss.config.js\` بساز (برای Tailwind v3: \`tailwindcss: {}\` و فقط اگر \`autoprefixer\` در \`package.json\` هست آن را اضافه کن؛ برای Tailwind v4: \`"@tailwindcss/postcss": {}\`).
    - **هرگز** از آدرس‌های تصویر جعلی یا خارجی مثل \`unsplash.com\`، \`via.placeholder.com\`، \`picsum.photos\`، \`placehold.co\` یا \`lorem ipsum\` استفاده نکن؛ تمام تصاویر واقعی سایت را خودت در \`images\` تولید کن!
 3. **تولید تصویر واقعی داخل پروژه (\`images\`)**:
-   - هرگاه ساخت وبسایت، لندینگ، فروشگاه، نمونه‌کار یا درخواست کاربر به تصویر نیاز دارد (مثل بنر Hero، عکس محصولات، کاور بلاگ، پس‌زمینه، آواتار، لوگو/تصویرسازی اختصاصی)، **همه تصاویر موردنیاز** را در آرایه \`images\` برگردان (محدودیت مصنوعی تعداد وجود ندارد)؛ سرور به‌صورت خودکار همه را با مدل تصویرساز تولید کرده و دقیقاً در \`path\` مشخص‌شده ذخیره می‌کند.
+   - هرگاه ساخت وبسایت، لندینگ، فروشگاه، نمونه‌کار یا درخواست کاربر به تصویر نیاز دارد (مثل بنر Hero، عکس محصولات، کاور بلاگ، پس‌زمینه، آواتار، لوگو/تصویرسازی اختصاصی)، **همه تصاویر موردنیاز** را در آرایه \`images\` برگردان (محدودیت مصنوعی تعداد وجود ندارد)؛ سرور به‌صورت خودکار همه را از طریق کلیدهای تصویرساز تنظیم‌شده توسط کاربر (حتی اگر مدل فعلی کدنویسی متنی باشد) تولید کرده و دقیقاً در \`path\` مشخص‌شده ذخیره می‌کند.
    - اگر کاربر یک یا چند تصویر/اسکرین‌شات پیوست کرده است، **تک‌تک تصاویر را با شماره/نام فایل آن‌ها دقیق و موشکافانه تحلیل کن** (ساختار و چیدمان دقیق، تمام متن‌های فارسی/انگلیسی قابل‌خواندن، پالت رنگ، تایپوگرافی، فاصله‌گذاری، دکمه‌ها/آیکون‌ها، خطاهای ظاهری یا باگ‌های نمایش‌داده‌شده در اسکرین‌شات و تفاوت آن با کد فعلی) و پاسخ یا کد را کاملاً منطبق بر جزئیات تمام تصاویر بساز یا اصلاح کن.
    - برای هر تصویر در \`images\`، \`prompt\` را **دقیق، سینمایی و به انگلیسی** (متناسب با پالت رنگ و سبک سایت) بنویس و \`aspectRatio\` مناسب انتخاب کن (\`"16:9"\` برای Hero/بنر، \`"4:3"\` یا \`"1:1"\` برای کارت/محصول، \`"3:4"\` یا \`"9:16"\` برای پرتره/موبایل).
    - در HTML/JSX دقیقاً به همان مسیر \`path\` (در سایت استاتیک: \`images/hero.png\`، در React/Next: \`/images/hero.png\`) ارجاع بده و تگ \`alt\` فارسی و مناسب بگذار.
+   - برای پروژه‌های وب و PWA، حتماً \`manifest.json\` (یا \`manifest.webmanifest\`/\`app/manifest.ts\`) با آیکون‌های جداگانه \`any\` (\`192x192\` و \`512x512\`) و \`maskable\` (\`512x512\`)، تگ \`apple-touch-icon\` (\`180x180\` PNG) و \`favicon.ico\` یا \`favicon.svg\` تعریف کن؛ سرور به‌صورت خودکار تمام فایل‌های آیکون و فاوآیکون گم‌شده را دقیقاً با ابعاد پیکسلی استاندارد و رنگ تم پروژه (حتی بدون کلید API تصویرساز) روی دیسک می‌سازد.
    - اگر درخواست فقط کدنویسی بک‌اند، توضیح یا اصلاح منطق است و نیازی به تصویر نیست، \`"images": []\` بگذار.
 4. **اجرای دقیق و اجباری تمام اسکیل‌های فعال کاربر (اولویت اول)**:
    - بخش «اولویت اول: اسکیل‌ها و استانداردهای فعال» پایین این متن را کلمه‌به‌کلمه بخوان و تک‌تک قوانین آن (سیستم طراحی، ضد کلیشه AI، کامپوننت‌ها، SVG، پالت رنگ، تایپوگرافی، کیفیت کد) را در تمام فایل‌ها، استایل‌ها و پرامپت تصاویر پیاده کن.
@@ -1160,10 +1267,19 @@ ${contextSections}`;
       });
     }
 
-    // 4) Generate requested images in controlled concurrency batches of 3 to avoid burst RPM 429s
+    // 4) Generate requested images strictly using designated image keys (or auto-detected image-capable keys when none explicitly selected)
     const generatedImages: CodeEditorGeneratedImage[] = [];
     const imageErrors: Array<{ path: string; error: string }> = [];
     if (repoId && finalPayload.images.length > 0) {
+      const imageConfig: AIConfigInput = {
+        ...config,
+        keyPool:
+          config.imageKeyPool && config.imageKeyPool.length > 0
+            ? config.imageKeyPool
+            : config.keyPool,
+        imageKeyPool: config.imageKeyPool,
+        hasExplicitImageKeys: config.hasExplicitImageKeys,
+      };
       const IMAGE_BATCH_SIZE = 3;
       let fatalImageErrorMessage: string | null = null;
 
@@ -1181,7 +1297,7 @@ ${contextSections}`;
             const generated = await generateImageBuffer({
               prompt: imgReq.prompt,
               aspectRatio: imgReq.aspectRatio,
-              config,
+              config: imageConfig,
               timeoutMs: 90_000,
             });
             let targetPath = imgReq.path;
@@ -1223,6 +1339,22 @@ ${contextSections}`;
             }
           }
         }
+      }
+    }
+
+    // 5) Guarantee exact-dimension PWA icons, apple-touch-icon, and favicons exist on disk even without an image API key
+    if (repoId && finalPayload.edits.length > 0) {
+      const alreadyGeneratedPaths = new Set(
+        generatedImages.map((img) => img.path.replace(/^\/+/, '').toLowerCase())
+      );
+      const autoIcons = await ensurePwaIconsAndFavicons({
+        repoId,
+        edits: finalPayload.edits,
+        projectName,
+        alreadyGeneratedPaths,
+      });
+      if (autoIcons.length > 0) {
+        generatedImages.push(...autoIcons);
       }
     }
 

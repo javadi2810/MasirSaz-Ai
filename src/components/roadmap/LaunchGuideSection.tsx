@@ -5,6 +5,7 @@ import {
   Check,
   Copy,
   Database,
+  Film,
   Globe,
   GitBranch,
   KeyRound,
@@ -41,6 +42,7 @@ const TAB_META: Record<
   deploy: { label: 'دپلوی (Vercel و...)', icon: Rocket },
   goLive: { label: 'جهانی‌سازی و دامنه', icon: Globe },
   backend: { label: 'اتصال به بک‌اند', icon: Database },
+  media: { label: 'ذخیره عکس و فیلم', icon: Film },
 };
 
 function CommandBlock({ command }: { command: string }) {
@@ -135,7 +137,7 @@ export function LaunchGuideSection({
           <div className="flex flex-wrap items-center gap-2">
             <Rocket className="w-4 h-4 text-emerald-600 dark:text-[#00d294] shrink-0" />
             <h2 className="text-sm sm:text-base font-bold text-zinc-950 dark:text-[#f4f4f5]">
-              راهنمای نهایی: اجرا روی کامپیوتر، گیت‌هاب، دپلوی و بک‌اند
+              راهنمای نهایی: اجرا، گیت‌هاب، دپلوی، بک‌اند و ذخیره عکس و فیلم
             </h2>
             {guide && (
               <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-[#00d294] text-[11px] font-semibold">
@@ -148,7 +150,7 @@ export function LaunchGuideSection({
               ? 'تبریک! همه مراحل کدنویسی تمام شده؛ دکمه زیر کل کدهای پروژه را بررسی می‌کند و راهنمای قدم‌به‌قدم را می‌سازد.'
               : totalCount > 0
               ? `پیشرفت فعلی نقشه راه: ${doneCount}/${totalCount} (${percent}%). هر زمان کدهایت آماده شد (یا همین الان برای دیدن وضعیت فعلی)، راهنما را بساز.`
-              : 'با زدن دکمه زیر، کل کدهای فعلی پروژه بررسی می‌شود و مراحل اجرا، اتصال به گیت‌هاب، دپلوی، دامنه و بک‌اند دقیقاً برای همین پروژه تولید می‌شود.'}
+              : 'با زدن دکمه زیر، کل کدهای فعلی پروژه بررسی می‌شود و مراحل اجرا، اتصال به گیت‌هاب، دپلوی، دامنه، بک‌اند و ذخیره عکس و فیلم دقیقاً برای همین پروژه تولید می‌شود.'}
           </p>
         </div>
 
@@ -241,7 +243,7 @@ export function LaunchGuideSection({
             </div>
           )}
 
-          {/* 5 Section Tabs */}
+          {/* 6 Section Tabs */}
           <div className="flex flex-wrap gap-1.5 border-b border-zinc-200 dark:border-white/[0.08] pb-2">
             {guide.sections.map((sec) => {
               const meta = TAB_META[sec.id] || TAB_META.localRun;

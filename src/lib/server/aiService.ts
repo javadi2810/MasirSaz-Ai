@@ -1,13 +1,23 @@
 import crypto from 'node:crypto';
 import { GoogleGenAI } from '@google/genai';
-import { sanitizeApiKey } from '@/lib/aiKeyConfig';
+import {
+  isKeyEnabledForProfile,
+  isKeyImageOnly,
+  sanitizeApiKey,
+} from '@/lib/aiKeyConfig';
 import { validateSafePublicUrl } from './browserProbe';
 
 export type AIProvider = 'server_gemini' | 'gemini' | 'openai' | 'anthropic' | 'custom';
 
 export type MultiModelMode = 'failover' | 'synthesize';
 
-export type AITaskProfile = 'simple' | 'coding';
+export type AITaskProfile =
+  | 'simple'
+  | 'coding'
+  | 'review'
+  | 'chat'
+  | 'roadmap'
+  | 'image';
 
 export interface AIKeyPoolItem {
   id?: string;
@@ -18,6 +28,10 @@ export interface AIKeyPoolItem {
   baseUrl?: string;
   useForSimple?: boolean;
   useForCoding?: boolean;
+  useForReview?: boolean;
+  useForChat?: boolean;
+  useForRoadmap?: boolean;
+  useForImage?: boolean;
 }
 
 export interface AIConfigInput {
@@ -26,6 +40,8 @@ export interface AIConfigInput {
   baseUrl?: string;
   apiKey?: string;
   keyPool?: AIKeyPoolItem[];
+  imageKeyPool?: AIKeyPoolItem[];
+  hasExplicitImageKeys?: boolean;
   multiModelMode?: MultiModelMode;
   taskProfile?: AITaskProfile;
 }
@@ -162,7 +178,20 @@ export function normalizeCustomBaseUrl(rawUrl: string): string {
   const isFullEndpoint = pathname.endsWith('/chat/completions');
 
   if (!isFullEndpoint) {
-    if (host === 'api.groq.com' && (!pathname || pathname === '/')) {
+    if (host === 'cloud.sambanova.ai') {
+      parsed.hostname = 'api.sambanova.ai';
+      parsed.search = '';
+      parsed.hash = '';
+      pathname = '/v1';
+    } else if (
+      (host === 'freemodel.in' || host === 'www.freemodel.in') &&
+      (!pathname || pathname === '/' || pathname.startsWith('/dashboard'))
+    ) {
+      parsed.hostname = 'freemodel.in';
+      parsed.search = '';
+      parsed.hash = '';
+      pathname = '/v1';
+    } else if (host === 'api.groq.com' && (!pathname || pathname === '/')) {
       pathname = '/openai/v1';
     } else if (host === 'api.groq.com' && pathname === '/openai') {
       pathname = '/openai/v1';
@@ -219,6 +248,10 @@ function sanitizeKeyPoolArray(rawPool: unknown, maxItems = 500): AIKeyPoolItem[]
       baseUrl: typeof obj.baseUrl === 'string' ? obj.baseUrl.trim().slice(0, 240) : undefined,
       useForSimple: obj.useForSimple !== false,
       useForCoding: obj.useForCoding !== false,
+      ...(obj.useForReview !== undefined ? { useForReview: Boolean(obj.useForReview) } : {}),
+      ...(obj.useForChat !== undefined ? { useForChat: Boolean(obj.useForChat) } : {}),
+      ...(obj.useForRoadmap !== undefined ? { useForRoadmap: Boolean(obj.useForRoadmap) } : {}),
+      ...(obj.useForImage !== undefined ? { useForImage: Boolean(obj.useForImage) } : {}),
     });
   }
   return out;
@@ -273,6 +306,12 @@ export function extractAIConfigFromRequest(
   const bodyPool = sanitizeKeyPoolArray(bodyConfig?.keyPool, 500);
   const keyPool = bodyPool.length > 0 ? bodyPool : decodeKeyPoolHeader(headers['x-ai-key-pool']);
 
+  const imageKeyPool = sanitizeKeyPoolArray(bodyConfig?.imageKeyPool, 500);
+  const hasExplicitImageKeys =
+    bodyConfig?.hasExplicitImageKeys === true ||
+    keyPool.some((item) => item.useForImage === true) ||
+    imageKeyPool.some((item) => item.useForImage === true);
+
   const modeHeader = Array.isArray(headers['x-ai-multi-mode'])
     ? headers['x-ai-multi-mode'][0]
     : headers['x-ai-multi-mode'];
@@ -281,9 +320,26 @@ export function extractAIConfigFromRequest(
 
   const rawProfile = String(bodyConfig?.taskProfile || headers['x-ai-task-profile'] || '').trim();
   const taskProfile: AITaskProfile | undefined =
-    rawProfile === 'simple' || rawProfile === 'coding' ? rawProfile : undefined;
+    rawProfile === 'simple' ||
+    rawProfile === 'coding' ||
+    rawProfile === 'review' ||
+    rawProfile === 'chat' ||
+    rawProfile === 'roadmap' ||
+    rawProfile === 'image'
+      ? rawProfile
+      : undefined;
 
-  return { provider, model, baseUrl, apiKey, keyPool, multiModelMode, taskProfile };
+  return {
+    provider,
+    model,
+    baseUrl,
+    apiKey,
+    keyPool,
+    ...(imageKeyPool.length > 0 ? { imageKeyPool } : {}),
+    hasExplicitImageKeys,
+    multiModelMode,
+    taskProfile,
+  };
 }
 
 const SERVER_GEMINI_PRIMARY = 'gemini-3.5-flash-lite';
@@ -566,6 +622,16 @@ export function formatProviderError(
   }
 
   if (
+    combinedLower.includes('add a credit card') ||
+    combinedLower.includes('free ai gateway credit') ||
+    combinedLower.includes('ai-gateway?modal=add-credit-card')
+  ) {
+    return new Error(
+      `اتصال به Vercel برقرار شد و کلید شما شناسایی شد، اما Vercel برای فعال‌سازی اعتبار رایگان AI Gateway ثبت کارت بانکی (Credit Card) در داشبورد خودش را الزامی کرده است. اگر کارت ندارید، می‌توانید از سرویس‌های رایگان بدون کارت مثل Gemini، Groq، OpenRouter (مدل‌های رایگان) یا Cerebras استفاده کنید. (${shortDetail})`
+    );
+  }
+
+  if (
     combinedLower.includes('api_key_service_blocked') ||
     combinedLower.includes('api_key_ip_address_blocked') ||
     combinedLower.includes('api_key_http_referrer_blocked') ||
@@ -574,8 +640,12 @@ export function formatProviderError(
     combinedLower.includes('permission_denied') ||
     statusCode === 403
   ) {
+    const googleHint =
+      provider === 'gemini' || provider === 'server_gemini'
+        ? ' اگر از Google AI Studio استفاده می‌کنید، یک کلید جدید بدون محدودیت بسازید و مطمئن شوید Generative Language API فعال است.'
+        : '';
     return new Error(
-      `کلید API شما به دلیل محدودیت‌های دسترسی (IP، دامنه، غیرفعال بودن API یا محدودیت سطح حساب) اجازه استفاده ندارد. اگر از Google AI Studio استفاده می‌کنید، یک کلید جدید بدون محدودیت بسازید و مطمئن شوید Generative Language API فعال است. (${shortDetail})`
+      `کلید API شما به دلیل محدودیت‌های دسترسی (IP، دامنه، غیرفعال بودن API یا محدودیت سطح حساب) اجازه استفاده ندارد.${googleHint} (${shortDetail})`
     );
   }
 
@@ -629,7 +699,7 @@ export function formatProviderError(
     return new Error(
       provider === 'server_gemini'
         ? 'کلید GEMINI_API_KEY روی سرور نامعتبر است. می‌توانید در بخش تنظیمات کلید شخصی Gemini خود را وارد کنید.'
-        : 'کلید API توسط سرویس رد شد (نامعتبر یا منقضی است). مطمئن شوید سرویس درستی انتخاب شده، کلید را کامل و بدون فاصله/گیومه کپی کرده‌اید، و اگر کلید را همین الان ساخته‌اید حدود ۱ دقیقه صبر کنید و دوباره تست بگیرید.'
+        : `کلید API توسط سرویس رد شد (نامعتبر یا منقضی است). مطمئن شوید سرویس درستی انتخاب شده، کلید را کامل و بدون فاصله/گیومه کپی کرده‌اید، و اگر کلید را همین الان ساخته‌اید حدود ۱ دقیقه صبر کنید و دوباره تست بگیرید. (${shortDetail})`
     );
   }
 
@@ -1124,6 +1194,8 @@ export async function runSingleAIText(params: {
       ? 'gpt-oss-120b'
       : base.includes('api.sambanova.ai')
       ? 'gpt-oss-120b'
+      : base.includes('freemodel.in')
+      ? 'gpt-6-luna'
       : OPENAI_DEFAULT_MODEL
   );
 
@@ -1188,6 +1260,13 @@ export async function runSingleAIText(params: {
       add('GLM-5.3');
       return out;
     }
+    if (base.includes('freemodel.in')) {
+      add(model);
+      add('gpt-6-luna');
+      add('deepseek-v4-flash');
+      add('glm-5.3-flash');
+      return out;
+    }
     if (base.includes('api.openai.com')) {
       add(model);
       add('gpt-6-luna');
@@ -1227,7 +1306,30 @@ export async function runSingleAIText(params: {
     };
   });
 
-  const callOpenAICompatible = async (candidateModel: string, useJsonFormat: boolean) => {
+  const openAITextOnlyMessages = normalizedMessages.map((m) => {
+    const imgNotes = m.attachments
+      .filter((a) => a.kind === 'image')
+      .map((a) => `[تصویر پیوست‌شده توسط کاربر: ${a.name}]`)
+      .join('\n');
+    const pdfNotes = m.attachments
+      .filter((a) => a.kind === 'pdf')
+      .map((a) => `[فایل PDF پیوست‌شده: ${a.name}]`)
+      .join('\n');
+    const text = [buildTextWithTextAttachments(m.content, m.attachments), imgNotes, pdfNotes]
+      .filter(Boolean)
+      .join('\n');
+    return { role: m.role, content: text };
+  });
+
+  const hasAnyImageBlock = normalizedMessages.some(
+    (m) => m.role === 'user' && m.attachments.some((a) => a.kind === 'image' && a.data)
+  );
+
+  const callOpenAICompatible = async (
+    candidateModel: string,
+    useJsonFormat: boolean,
+    forceTextOnly = false
+  ) => {
     const res = await fetch(endpoint, {
       method: 'POST',
       redirect: 'manual',
@@ -1240,7 +1342,7 @@ export async function runSingleAIText(params: {
         model: candidateModel,
         messages: [
           { role: 'system', content: systemInstruction },
-          ...openAIMessages,
+          ...(forceTextOnly ? openAITextOnlyMessages : openAIMessages),
         ],
         ...(useJsonFormat ? { response_format: { type: 'json_object' } } : {}),
       }),
@@ -1256,7 +1358,23 @@ export async function runSingleAIText(params: {
   for (let i = 0; i < modelCandidates.length; i++) {
     const candidateModel = modelCandidates[i];
     for (let attempt = 0; attempt < 3; attempt++) {
-      let { res, data } = await callOpenAICompatible(candidateModel, Boolean(jsonMode));
+      let useTextOnlyFallback = false;
+      let { res, data } = await callOpenAICompatible(candidateModel, Boolean(jsonMode), false);
+      if (!res.ok && hasAnyImageBlock && (res.status === 400 || res.status === 422)) {
+        const msg = extractErrorMessageFromJson(data, '').toLowerCase();
+        if (
+          msg.includes('image') ||
+          msg.includes('vision') ||
+          msg.includes('multimodal') ||
+          msg.includes('content must be a string') ||
+          msg.includes('must be string') ||
+          msg.includes('image_url') ||
+          msg.includes('array')
+        ) {
+          useTextOnlyFallback = true;
+          ({ res, data } = await callOpenAICompatible(candidateModel, Boolean(jsonMode), true));
+        }
+      }
       if (!res.ok && jsonMode && (res.status === 400 || res.status === 422)) {
         const msg = extractErrorMessageFromJson(data, '').toLowerCase();
         if (
@@ -1266,7 +1384,7 @@ export async function runSingleAIText(params: {
           msg.includes('structured') ||
           msg.includes('not supported')
         ) {
-          ({ res, data } = await callOpenAICompatible(candidateModel, false));
+          ({ res, data } = await callOpenAICompatible(candidateModel, false, useTextOnlyFallback));
         }
       }
 
@@ -1328,21 +1446,37 @@ export function buildProviderCandidates(config: AIConfigInput): Array<{ label: s
   };
 
   const pool = config.keyPool || [];
-  const profile = config.taskProfile;
+  const profile: AITaskProfile = config.taskProfile || 'simple';
 
-  // When a profile pool is provided, honor the user's explicit priority order first.
-  const orderedPool =
-    profile === 'coding'
-      ? [
-          ...pool.filter((k) => k.useForCoding !== false),
-          ...pool.filter((k) => k.useForCoding === false),
-        ]
-      : profile === 'simple'
-      ? [
-          ...pool.filter((k) => k.useForSimple !== false),
-          ...pool.filter((k) => k.useForSimple === false),
-        ]
-      : pool;
+  // Detect image-only keys so text/code/review/roadmap/chat calls never burn their quota.
+  const imageOnlyKeySigs = new Set<string>();
+  const imageOnlyRawKeys = new Set<string>();
+  const allKnownPool = [...pool, ...(config.imageKeyPool || [])];
+  for (const item of allKnownPool) {
+    const trimmedItemKey = item.apiKey?.trim() || '';
+    if (trimmedItemKey && isKeyImageOnly(item)) {
+      imageOnlyKeySigs.add(`${item.provider}::${trimmedItemKey}`);
+      if (trimmedItemKey.length >= 12) {
+        imageOnlyRawKeys.add(trimmedItemKey);
+      }
+    }
+  }
+  const trimmedActiveKey = config.apiKey?.trim() || '';
+  const activeIsImageOnly =
+    config.provider !== 'server_gemini' &&
+    Boolean(trimmedActiveKey) &&
+    (imageOnlyKeySigs.has(`${config.provider}::${trimmedActiveKey}`) ||
+      imageOnlyRawKeys.has(trimmedActiveKey));
+
+  const textPool = pool.filter((k) => {
+    const tk = k.apiKey?.trim() || '';
+    if (!tk) return false;
+    if (isKeyImageOnly(k)) return false;
+    if (imageOnlyKeySigs.has(`${k.provider}::${tk}`) || imageOnlyRawKeys.has(tk)) return false;
+    return true;
+  });
+  const matchedPool = textPool.filter((k) => isKeyEnabledForProfile(k, profile));
+  const fallbackPool = textPool.filter((k) => !isKeyEnabledForProfile(k, profile));
 
   const pushPoolItem = (item: AIKeyPoolItem) => {
     if (!item.apiKey) return;
@@ -1357,28 +1491,36 @@ export function buildProviderCandidates(config: AIConfigInput): Array<{ label: s
     );
   };
 
-  // For coding profile with checked pool keys, prioritize checked keys in exact order before generic fallback.
-  if (profile === 'coding' && orderedPool.some((k) => k.useForCoding !== false && k.apiKey)) {
-    for (const item of orderedPool.filter((k) => k.useForCoding !== false)) {
-      pushPoolItem(item);
-    }
+  const pushActiveIfAllowed = () => {
+    if (activeIsImageOnly) return;
+    if (config.provider !== 'server_gemini' && !trimmedActiveKey) return;
     pushUnique(
       config.provider === 'server_gemini'
         ? 'Gemini (پیش‌فرض)'
         : `${config.provider}${config.model ? ` / ${config.model}` : ''}`,
       config
     );
-    for (const item of orderedPool.filter((k) => k.useForCoding === false)) {
+  };
+
+  // For specialized profiles with assigned keys, honor exact user priority order first,
+  // then active key, then remaining non-image-only pool keys as automatic failover backups.
+  const isSpecializedProfile =
+    profile === 'coding' || profile === 'review' || profile === 'roadmap' || profile === 'chat';
+
+  if (isSpecializedProfile && matchedPool.length > 0) {
+    for (const item of matchedPool) {
+      pushPoolItem(item);
+    }
+    pushActiveIfAllowed();
+    for (const item of fallbackPool) {
       pushPoolItem(item);
     }
   } else {
-    pushUnique(
-      config.provider === 'server_gemini'
-        ? 'Gemini (پیش‌فرض)'
-        : `${config.provider}${config.model ? ` / ${config.model}` : ''}`,
-      config
-    );
-    for (const item of orderedPool) {
+    pushActiveIfAllowed();
+    for (const item of matchedPool) {
+      pushPoolItem(item);
+    }
+    for (const item of fallbackPool) {
       pushPoolItem(item);
     }
   }
@@ -1429,6 +1571,17 @@ export async function runAITextWithMeta(params: {
   }
 
   const candidates = buildProviderCandidates(params.config);
+  if (candidates.length === 0) {
+    const hasOnlyImageKeys =
+      (params.config.imageKeyPool || []).some((k) => k.apiKey?.trim() && isKeyImageOnly(k)) ||
+      (params.config.keyPool || []).some((k) => k.apiKey?.trim() && isKeyImageOnly(k));
+    if (hasOnlyImageKeys) {
+      throw new Error(
+        'کلید(های) فعلی فقط برای تولید تصویر تنظیم شده‌اند و در چت و کارهای متنی استفاده نمی‌شوند. یک کلید متنی دیگر برای چت/کدنویسی در استخر کلیدها اضافه یا فعال کنید.'
+      );
+    }
+    throw new Error('هیچ کلید هوش مصنوعی فعالی برای پاسخ متنی تنظیم نشده است.');
+  }
   const attempts: AIAttemptTrace[] = [];
   const useCouncil =
     params.allowCouncil === true &&

@@ -586,6 +586,31 @@ export interface ComponentDesignReview {
   updatedAt: string;
 }
 
+export type EditorSkillSourceType = 'preset' | 'github' | 'manual';
+
+export type EditorSkillCategory =
+  | 'design_system'
+  | 'anti_slop'
+  | 'components'
+  | 'illustration'
+  | 'code_quality'
+  | 'custom';
+
+export interface EditorSkillItem {
+  id: string;
+  name: string;
+  repoUrl?: string;
+  repoSlug?: string;
+  category: EditorSkillCategory;
+  sourceType: EditorSkillSourceType;
+  description: string;
+  instructions: string;
+  enabled: boolean;
+  installedAt: string;
+  syncedAt?: string;
+  syncedFiles?: string[];
+}
+
 export interface ProjectData {
   id: string;
   name: string;
@@ -602,6 +627,7 @@ export interface ProjectData {
   roadmap: ProjectRoadmap;
   review?: ProjectReview;
   designReviews?: Record<string, ComponentDesignReview>;
+  editorSkills?: EditorSkillItem[];
   lastSyncReport?: SyncReport | null;
   chatHistory: ChatMessage[];
   createdAt: string;

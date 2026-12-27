@@ -10,6 +10,7 @@ import {
   ChevronDown,
   Eye,
   EyeOff,
+  Image as ImageIcon,
   Layers,
   Loader2,
   Plus,
@@ -20,7 +21,13 @@ import {
 } from 'lucide-react';
 import type { AIKeyEntry, AISettings, MultiModelMode } from '@/types';
 import { testAIConnectionApi } from '@/lib/api';
-import { maskApiKey, sanitizeApiKey, validateHeaderSafeToken } from '@/lib/aiKeyConfig';
+import {
+  isKeyEnabledForProfile,
+  isKeyImageOnly,
+  maskApiKey,
+  sanitizeApiKey,
+  validateHeaderSafeToken,
+} from '@/lib/aiKeyConfig';
 import { makeId } from '@/lib/storage';
 import { MultiKeyGuideCard } from '@/components/settings/MultiKeyGuideCard';
 
@@ -37,6 +44,7 @@ type PoolOptionId =
   | 'vercel'
   | 'cerebras'
   | 'sambanova'
+  | 'freemodel'
   | 'deepseek'
   | 'openai'
   | 'anthropic'
@@ -102,6 +110,14 @@ const POOL_PROVIDERS: PoolProviderOption[] = [
     placeholder: 'SambaNova API key...',
   },
   {
+    id: 'freemodel',
+    provider: 'custom',
+    label: 'FreeModel (OpenAI-Compatible)',
+    defaultModel: 'gpt-6-luna',
+    defaultBaseUrl: 'https://freemodel.in/v1',
+    placeholder: 'FreeModel API key...',
+  },
+  {
     id: 'deepseek',
     provider: 'custom',
     label: 'DeepSeek',
@@ -152,6 +168,7 @@ function getPoolBadgeLabel(entry: AIKeyEntry): string {
   if (b.includes('ai-gateway.vercel.sh')) return 'vercel';
   if (b.includes('api.cerebras.ai')) return 'cerebras';
   if (b.includes('api.sambanova.ai')) return 'sambanova';
+  if (b.includes('freemodel.in')) return 'freemodel';
   if (b.includes('deepseek.com')) return 'deepseek';
   return entry.provider;
 }
@@ -176,8 +193,11 @@ export function KeyPoolManager({
   const [apiKey, setApiKey] = useState('');
   const [model, setModel] = useState('');
   const [baseUrl, setBaseUrl] = useState('');
-  const [newUseForSimple, setNewUseForSimple] = useState(true);
   const [newUseForCoding, setNewUseForCoding] = useState(true);
+  const [newUseForReview, setNewUseForReview] = useState(true);
+  const [newUseForChat, setNewUseForChat] = useState(true);
+  const [newUseForRoadmap, setNewUseForRoadmap] = useState(true);
+  const [newUseForImage, setNewUseForImage] = useState(false);
   const [showNewKey, setShowNewKey] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
@@ -256,8 +276,12 @@ export function KeyPoolManager({
       model: model.trim() || effectiveMeta.defaultModel,
       baseUrl: cleanedBase,
       enabled: true,
-      useForSimple: newUseForSimple,
+      useForSimple: newUseForChat,
       useForCoding: newUseForCoding,
+      useForReview: newUseForReview,
+      useForChat: newUseForChat,
+      useForRoadmap: newUseForRoadmap,
+      useForImage: newUseForImage,
     };
 
     onChangeSettings({
@@ -268,6 +292,11 @@ export function KeyPoolManager({
     setApiKey('');
     setModel('');
     setBaseUrl('');
+    setNewUseForCoding(true);
+    setNewUseForReview(true);
+    setNewUseForChat(true);
+    setNewUseForRoadmap(true);
+    setNewUseForImage(false);
   };
 
   const handleTestPoolKey = async (entry: AIKeyEntry) => {
@@ -345,13 +374,94 @@ export function KeyPoolManager({
     }
   };
 
-  const handleToggleField = (id: string, field: 'enabled' | 'useForSimple' | 'useForCoding') => {
+  type RoleField =
+    | 'useForCoding'
+    | 'useForReview'
+    | 'useForChat'
+    | 'useForRoadmap'
+    | 'useForImage';
+
+  const handleToggleField = (
+    id: string,
+    field: 'enabled' | 'useForSimple' | RoleField
+  ) => {
     onChangeSettings({
       ...settings,
       keyPool: pool.map((k) => {
         if (k.id !== id) return k;
-        const curr = field === 'enabled' ? k.enabled !== false : k[field] !== false;
+        if (field === 'enabled') {
+          return { ...k, enabled: !(k.enabled !== false) };
+        }
+        if (field === 'useForImage') {
+          const nextUseImage = k.useForImage !== true;
+          if (nextUseImage) {
+            return {
+              ...k,
+              useForCoding: false,
+              useForReview: false,
+              useForChat: false,
+              useForRoadmap: false,
+              useForSimple: false,
+              useForImage: true,
+            };
+          }
+          const wasImageOnly = isKeyImageOnly(k);
+          return {
+            ...k,
+            useForImage: false,
+            ...(wasImageOnly
+              ? {
+                  useForCoding: true,
+                  useForReview: true,
+                  useForChat: true,
+                  useForRoadmap: true,
+                  useForSimple: true,
+                }
+              : {}),
+          };
+        }
+        if (field === 'useForReview') {
+          return { ...k, useForReview: !isKeyEnabledForProfile(k, 'review') };
+        }
+        if (field === 'useForRoadmap') {
+          return { ...k, useForRoadmap: !isKeyEnabledForProfile(k, 'roadmap') };
+        }
+        if (field === 'useForChat') {
+          const nextChat = !isKeyEnabledForProfile(k, 'chat');
+          return { ...k, useForChat: nextChat, useForSimple: nextChat };
+        }
+        const curr = k[field] !== false;
         return { ...k, [field]: !curr };
+      }),
+    });
+  };
+
+  const handleSetImageOnly = (id: string) => {
+    onChangeSettings({
+      ...settings,
+      keyPool: pool.map((k) => {
+        if (k.id !== id) return k;
+        const alreadyImageOnly = isKeyImageOnly(k);
+        if (alreadyImageOnly) {
+          return {
+            ...k,
+            useForCoding: true,
+            useForReview: true,
+            useForChat: true,
+            useForRoadmap: true,
+            useForSimple: true,
+            useForImage: true,
+          };
+        }
+        return {
+          ...k,
+          useForCoding: false,
+          useForReview: false,
+          useForChat: false,
+          useForRoadmap: false,
+          useForSimple: false,
+          useForImage: true,
+        };
       }),
     });
   };
@@ -375,11 +485,15 @@ export function KeyPoolManager({
 
   const counts = useMemo(() => {
     const active = pool.filter((k) => k.enabled !== false && sanitizeApiKey(k.apiKey));
+    const textActive = active.filter((k) => !isKeyImageOnly(k));
     return {
       total: pool.length,
       active: active.length,
-      simple: active.filter((k) => k.useForSimple !== false).length,
-      coding: active.filter((k) => k.useForCoding !== false).length,
+      coding: textActive.filter((k) => isKeyEnabledForProfile(k, 'coding')).length,
+      review: textActive.filter((k) => isKeyEnabledForProfile(k, 'review')).length,
+      chat: textActive.filter((k) => isKeyEnabledForProfile(k, 'chat')).length,
+      roadmap: textActive.filter((k) => isKeyEnabledForProfile(k, 'roadmap')).length,
+      image: active.filter((k) => k.useForImage === true).length,
     };
   }, [pool]);
 
@@ -440,27 +554,54 @@ export function KeyPoolManager({
       </div>
 
       {/* Summary counters (tabular-nums, flat divider layout) */}
-      <div className="grid grid-cols-3 divide-x divide-x-reverse divide-slate-200 dark:divide-white/[0.08] rounded-xl border border-slate-200 dark:border-white/[0.08] bg-slate-50/50 dark:bg-[#09090b]/45 text-center">
-        <div className="py-2 px-2">
-          <div className="text-[10.5px] text-slate-500 dark:text-slate-400">کل کلیدهای فعال</div>
+      <div className="grid grid-cols-3 sm:grid-cols-6 divide-x divide-x-reverse divide-slate-200 dark:divide-white/[0.08] rounded-xl border border-slate-200 dark:border-white/[0.08] bg-slate-50/50 dark:bg-[#09090b]/45 text-center">
+        <div className="py-2 px-1.5">
+          <div className="text-[10px] text-slate-500 dark:text-slate-400">کل فعال</div>
           <div className="text-sm font-bold font-mono tabular-nums text-slate-900 dark:text-zinc-100">
             {counts.active}
-            <span className="text-[11px] font-normal text-slate-400"> / {counts.total}</span>
+            <span className="text-[10.5px] font-normal text-slate-400">/{counts.total}</span>
           </div>
         </div>
-        <div className="py-2 px-2">
-          <div className="text-[10.5px] text-slate-500 dark:text-slate-400">انتخاب‌شده برای ساده</div>
-          <div className="text-sm font-bold font-mono tabular-nums text-sky-600 dark:text-sky-400">
-            {counts.simple}
-          </div>
-        </div>
-        <div className="py-2 px-2">
-          <div className="text-[10.5px] text-slate-500 dark:text-slate-400">تیک‌خورده کدنویسی/حساس</div>
+        <div className="py-2 px-1.5">
+          <div className="text-[10px] text-slate-500 dark:text-slate-400">کد ادیتور</div>
           <div className="text-sm font-bold font-mono tabular-nums text-emerald-700 dark:text-[#00d294]">
             {counts.coding}
           </div>
         </div>
+        <div className="py-2 px-1.5">
+          <div className="text-[10px] text-slate-500 dark:text-slate-400">نقد و بررسی</div>
+          <div className="text-sm font-bold font-mono tabular-nums text-amber-600 dark:text-amber-400">
+            {counts.review}
+          </div>
+        </div>
+        <div className="py-2 px-1.5 border-t sm:border-t-0 border-slate-200 dark:border-white/[0.08]">
+          <div className="text-[10px] text-slate-500 dark:text-slate-400">چت AI</div>
+          <div className="text-sm font-bold font-mono tabular-nums text-sky-600 dark:text-sky-400">
+            {counts.chat}
+          </div>
+        </div>
+        <div className="py-2 px-1.5 border-t sm:border-t-0 border-slate-200 dark:border-white/[0.08]">
+          <div className="text-[10px] text-slate-500 dark:text-slate-400">نقشه‌سازی</div>
+          <div className="text-sm font-bold font-mono tabular-nums text-indigo-600 dark:text-indigo-400">
+            {counts.roadmap}
+          </div>
+        </div>
+        <div className="py-2 px-1.5 border-t sm:border-t-0 border-slate-200 dark:border-white/[0.08]">
+          <div className="text-[10px] text-slate-500 dark:text-slate-400">تولید عکس</div>
+          <div className="text-sm font-bold font-mono tabular-nums text-pink-600 dark:text-pink-400">
+            {counts.image}
+          </div>
+        </div>
       </div>
+
+      {counts.image > 0 && (
+        <p className="text-[11px] text-slate-600 dark:text-zinc-300 flex items-center gap-1.5 px-1">
+          <ImageIcon className="w-3.5 h-3.5 text-pink-600 dark:text-pink-400 shrink-0" />
+          <span>
+            {counts.image} کلید «تولید عکس» در چت و کارهای متنی مصرف نمی‌شوند و در کد ادیتور، چت AI و ابزار تصویرسازی همیشه گوش‌به‌زنگ و آماده تولید تصویر هستند.
+          </span>
+        </p>
+      )}
 
       {showGuide && <MultiKeyGuideCard onOpenProviderGuide={onOpenProviderGuide} />}
 
@@ -533,8 +674,12 @@ export function KeyPoolManager({
             const revealed = Boolean(revealedIds[entry.id]);
             const status = testStatuses[entry.id];
             const isTesting = testingId === entry.id;
-            const useSimple = entry.useForSimple !== false;
-            const useCoding = entry.useForCoding !== false;
+            const useCoding = isKeyEnabledForProfile(entry, 'coding');
+            const useReview = isKeyEnabledForProfile(entry, 'review');
+            const useChat = isKeyEnabledForProfile(entry, 'chat');
+            const useRoadmap = isKeyEnabledForProfile(entry, 'roadmap');
+            const useImage = entry.useForImage === true;
+            const imageOnly = isKeyImageOnly(entry);
 
             return (
               <div
@@ -571,7 +716,7 @@ export function KeyPoolManager({
                     </button>
                   </div>
 
-                  <div className="min-w-0 flex-1 space-y-1">
+                  <div className="min-w-0 flex-1 space-y-1.5">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                       <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
                         {entry.label}
@@ -584,33 +729,74 @@ export function KeyPoolManager({
                           {entry.model}
                         </span>
                       )}
+                      {imageOnly && (
+                        <span className="text-[10px] font-semibold text-pink-600 dark:text-pink-400">
+                          · فقط عکس
+                        </span>
+                      )}
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                      <div dir="ltr" className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400 truncate">
-                        {revealed ? entry.apiKey : maskApiKey(entry.apiKey)}
-                      </div>
+                    <div dir="ltr" className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                      {revealed ? entry.apiKey : maskApiKey(entry.apiKey)}
+                    </div>
 
-                      <div className="flex items-center gap-3 text-[11px]">
-                        <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-slate-600 dark:text-zinc-300">
-                          <input
-                            type="checkbox"
-                            checked={useSimple}
-                            onChange={() => handleToggleField(entry.id, 'useForSimple')}
-                            className="w-3.5 h-3.5 accent-sky-500 rounded cursor-pointer"
-                          />
-                          <span>گفتگوی ساده</span>
-                        </label>
-                        <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-slate-600 dark:text-zinc-300">
-                          <input
-                            type="checkbox"
-                            checked={useCoding}
-                            onChange={() => handleToggleField(entry.id, 'useForCoding')}
-                            className="w-3.5 h-3.5 accent-[#00d294] rounded cursor-pointer"
-                          />
-                          <span>کدنویسی / حساس</span>
-                        </label>
-                      </div>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[10.5px]">
+                      <label className="inline-flex items-center gap-1 cursor-pointer select-none text-slate-700 dark:text-zinc-300">
+                        <input
+                          type="checkbox"
+                          checked={useCoding}
+                          onChange={() => handleToggleField(entry.id, 'useForCoding')}
+                          className="w-3.5 h-3.5 accent-[#00d294] rounded cursor-pointer"
+                        />
+                        <span>کد ادیتور</span>
+                      </label>
+                      <label className="inline-flex items-center gap-1 cursor-pointer select-none text-slate-700 dark:text-zinc-300">
+                        <input
+                          type="checkbox"
+                          checked={useReview}
+                          onChange={() => handleToggleField(entry.id, 'useForReview')}
+                          className="w-3.5 h-3.5 accent-amber-500 rounded cursor-pointer"
+                        />
+                        <span>نقد و بررسی</span>
+                      </label>
+                      <label className="inline-flex items-center gap-1 cursor-pointer select-none text-slate-700 dark:text-zinc-300">
+                        <input
+                          type="checkbox"
+                          checked={useChat}
+                          onChange={() => handleToggleField(entry.id, 'useForChat')}
+                          className="w-3.5 h-3.5 accent-sky-500 rounded cursor-pointer"
+                        />
+                        <span>چت AI</span>
+                      </label>
+                      <label className="inline-flex items-center gap-1 cursor-pointer select-none text-slate-700 dark:text-zinc-300">
+                        <input
+                          type="checkbox"
+                          checked={useRoadmap}
+                          onChange={() => handleToggleField(entry.id, 'useForRoadmap')}
+                          className="w-3.5 h-3.5 accent-indigo-500 rounded cursor-pointer"
+                        />
+                        <span>نقشه‌سازی</span>
+                      </label>
+                      <label className="inline-flex items-center gap-1 cursor-pointer select-none text-pink-700 dark:text-pink-300 font-medium">
+                        <input
+                          type="checkbox"
+                          checked={useImage}
+                          onChange={() => handleToggleField(entry.id, 'useForImage')}
+                          className="w-3.5 h-3.5 accent-pink-500 rounded cursor-pointer"
+                        />
+                        <span>تولید عکس</span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => handleSetImageOnly(entry.id)}
+                        className={`px-1.5 py-0.5 rounded border text-[10px] font-medium cursor-pointer transition-colors ${
+                          imageOnly
+                            ? 'border-pink-500/50 bg-pink-500/10 text-pink-700 dark:text-pink-300'
+                            : 'border-slate-200 dark:border-white/[0.1] text-slate-500 dark:text-zinc-400 hover:border-pink-400/50 hover:text-pink-600 dark:hover:text-pink-300'
+                        }`}
+                      >
+                        {imageOnly ? 'بازگرداندن به همه‌کاره' : 'فقط تولید عکس'}
+                      </button>
                     </div>
                   </div>
 
@@ -752,16 +938,7 @@ export function KeyPoolManager({
           />
         )}
 
-        <div className="flex flex-wrap items-center gap-4 text-[11px] pt-0.5">
-          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-slate-700 dark:text-zinc-300">
-            <input
-              type="checkbox"
-              checked={newUseForSimple}
-              onChange={(e) => setNewUseForSimple(e.target.checked)}
-              className="w-3.5 h-3.5 accent-sky-500 rounded cursor-pointer"
-            />
-            <span>مناسب گفتگوی ساده</span>
-          </label>
+        <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-[11px] pt-0.5">
           <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-slate-700 dark:text-zinc-300">
             <input
               type="checkbox"
@@ -769,8 +946,99 @@ export function KeyPoolManager({
               onChange={(e) => setNewUseForCoding(e.target.checked)}
               className="w-3.5 h-3.5 accent-[#00d294] rounded cursor-pointer"
             />
-            <span>تیک‌خورده برای کدنویسی و کارهای حساس</span>
+            <span>کد ادیتور</span>
           </label>
+          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-slate-700 dark:text-zinc-300">
+            <input
+              type="checkbox"
+              checked={newUseForReview}
+              onChange={(e) => setNewUseForReview(e.target.checked)}
+              className="w-3.5 h-3.5 accent-amber-500 rounded cursor-pointer"
+            />
+            <span>نقد و بررسی</span>
+          </label>
+          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-slate-700 dark:text-zinc-300">
+            <input
+              type="checkbox"
+              checked={newUseForChat}
+              onChange={(e) => {
+                setNewUseForChat(e.target.checked);
+              }}
+              className="w-3.5 h-3.5 accent-sky-500 rounded cursor-pointer"
+            />
+            <span>چت AI</span>
+          </label>
+          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-slate-700 dark:text-zinc-300">
+            <input
+              type="checkbox"
+              checked={newUseForRoadmap}
+              onChange={(e) => setNewUseForRoadmap(e.target.checked)}
+              className="w-3.5 h-3.5 accent-indigo-500 rounded cursor-pointer"
+            />
+            <span>نقشه‌سازی</span>
+          </label>
+          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-pink-700 dark:text-pink-300 font-medium">
+            <input
+              type="checkbox"
+              checked={newUseForImage}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                setNewUseForImage(checked);
+                if (checked) {
+                  setNewUseForCoding(false);
+                  setNewUseForReview(false);
+                  setNewUseForChat(false);
+                  setNewUseForRoadmap(false);
+                } else if (
+                  !newUseForCoding &&
+                  !newUseForReview &&
+                  !newUseForChat &&
+                  !newUseForRoadmap
+                ) {
+                  setNewUseForCoding(true);
+                  setNewUseForReview(true);
+                  setNewUseForChat(true);
+                  setNewUseForRoadmap(true);
+                }
+              }}
+              className="w-3.5 h-3.5 accent-pink-500 rounded cursor-pointer"
+            />
+            <span>تولید عکس</span>
+          </label>
+          <button
+            type="button"
+            onClick={() => {
+              const nextImageOnly =
+                newUseForImage &&
+                !newUseForCoding &&
+                !newUseForReview &&
+                !newUseForChat &&
+                !newUseForRoadmap;
+              if (nextImageOnly) {
+                setNewUseForCoding(true);
+                setNewUseForReview(true);
+                setNewUseForChat(true);
+                setNewUseForRoadmap(true);
+              } else {
+                setNewUseForCoding(false);
+                setNewUseForReview(false);
+                setNewUseForChat(false);
+                setNewUseForRoadmap(false);
+                setNewUseForImage(true);
+              }
+            }}
+            className={`px-2 py-0.5 rounded border text-[10.5px] font-medium cursor-pointer transition-colors ${
+              newUseForImage &&
+              !newUseForCoding &&
+              !newUseForReview &&
+              !newUseForChat &&
+              !newUseForRoadmap
+                ? 'border-pink-500/50 bg-pink-500/10 text-pink-700 dark:text-pink-300'
+                : 'border-slate-200 dark:border-white/[0.1] text-slate-600 dark:text-zinc-400 hover:border-pink-400/50'
+            }`}
+          >
+            فقط تولید عکس
+          </button>
         </div>
 
         {error && <p className="text-[11px] text-red-600 dark:text-red-400">{error}</p>}

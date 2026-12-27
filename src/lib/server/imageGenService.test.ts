@@ -4,6 +4,7 @@ import {
   mapAspectRatioToSize,
   parseImageDataUrl,
   resolveImageCandidates,
+  sanitizeReferenceImages,
 } from './imageGenService';
 
 test('mapAspectRatioToSize maps aspect ratios correctly for gpt-image and dall-e-3', () => {
@@ -74,3 +75,71 @@ test('resolveImageCandidates includes Gemini, OpenAI, OpenRouter, and custom gat
     }
   }
 });
+
+test('resolveImageCandidates strictly restricts to designated image keys when explicitly configured', () => {
+  const prevServerKey = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = 'AIza-server-backup';
+  try {
+    const candidates = resolveImageCandidates({
+      provider: 'custom',
+      apiKey: 'gsk-coding-key',
+      baseUrl: 'https://api.groq.com/openai/v1',
+      hasExplicitImageKeys: true,
+      keyPool: [
+        {
+          provider: 'gemini',
+          apiKey: 'AIza-text-only-gemini',
+          label: 'Text Gemini',
+          useForCoding: true,
+          useForImage: false,
+        },
+      ],
+      imageKeyPool: [
+        {
+          provider: 'gemini',
+          apiKey: 'AIza-dedicated-image',
+          label: 'Image Only Gemini',
+          useForCoding: false,
+          useForImage: true,
+        },
+        {
+          provider: 'openai',
+          apiKey: 'sk-dedicated-image',
+          label: 'Image Only OpenAI',
+          useForCoding: false,
+          useForImage: true,
+        },
+      ],
+    });
+
+    assert.deepEqual(
+      candidates.map((c) => c.label),
+      ['Image Only Gemini', 'Image Only OpenAI']
+    );
+  } finally {
+    if (prevServerKey !== undefined) {
+      process.env.GEMINI_API_KEY = prevServerKey;
+    } else {
+      delete process.env.GEMINI_API_KEY;
+    }
+  }
+});
+
+test('sanitizeReferenceImages validates mime types, strips data URL prefixes, and caps at 3', () => {
+  const validB64 = Buffer.from('0123456789abcdef0123456789abcdef').toString('base64');
+  const out = sanitizeReferenceImages([
+    { mimeType: 'image/png', data: `data:image/png;base64,${validB64}` },
+    { mimeType: 'application/pdf', data: validB64 },
+    { mimeType: 'image/webp', data: 'short' },
+    { mime_type: 'image/jpeg', data: validB64 },
+    { mimeType: 'image/gif', data: validB64 },
+    { mimeType: 'image/png', data: validB64 },
+  ]);
+
+  assert.equal(out.length, 3);
+  assert.equal(out[0].mimeType, 'image/png');
+  assert.equal(out[0].data, validB64);
+  assert.equal(out[1].mimeType, 'image/jpeg');
+  assert.equal(out[2].mimeType, 'image/jpeg');
+});
+
