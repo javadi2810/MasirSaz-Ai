@@ -165,9 +165,9 @@ export function makeCustomSkillId(name: string): string {
   return `skill_${slug || 'custom'}_${Date.now().toString(36)}`;
 }
 
-const MAX_SKILLS_IN_PROMPT = 10;
-const MAX_SKILL_CHARS_EACH = 1_800;
-const MAX_TOTAL_SKILLS_CHARS = 12_000;
+const MAX_SKILLS_IN_PROMPT = 60;
+const MAX_SKILL_CHARS_EACH = 16_000;
+const MAX_TOTAL_SKILLS_CHARS = 80_000;
 
 export function getEnabledEditorSkills(skills?: EditorSkillItem[]): EditorSkillItem[] {
   if (!Array.isArray(skills)) return [];

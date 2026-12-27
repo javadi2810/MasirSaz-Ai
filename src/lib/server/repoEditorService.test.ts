@@ -172,16 +172,43 @@ test('extractEditorPayload unwraps double-wrapped JSON and pickStrongestEditorDr
   assert.equal(parsed.edits[0].path, 'index.html');
 
   const chosen = pickStrongestEditorDraft([
-    { label: 'Model A', cfg: { provider: 'server_gemini' }, reply: 'توضیح', edits: [], rawText: '' },
+    { label: 'Model A', cfg: { provider: 'server_gemini' }, reply: 'توضیح', edits: [], images: [], rawText: '' },
     {
       label: 'Model B',
       cfg: { provider: 'server_gemini' },
       reply: 'کد آماده',
       edits: parsed.edits,
+      images: [],
       rawText: '',
     },
   ]);
   assert.equal(chosen.label, 'Model B');
 });
+
+test('extractEditorPayload salvages edits from fragmented and partially escaped JSON output', () => {
+  const broken = `"path": "index.html",
+      "summary": "افزودن JSZip",
+      "content": "<!DOCTYPE html>\\n<html><body><script src=\\"app.js\\"></script></body></html>"
+    },
+    {
+      "path": "app.js",
+      "summary": "منطق ZIP",
+      "content": "console.log('ok');"
+    }
+  ],
+  \\"images\\": [],
+  \\"deletes\\": [{\\"path\\": \\"old.js\\", \\"reason\\": \\"قدیمی\\"}]
+}`;
+  const parsed = extractEditorPayload(broken);
+  assert.equal(parsed.edits.length, 2);
+  assert.equal(parsed.edits[0].path, 'index.html');
+  assert.equal(parsed.edits[0].content.includes('<script src="app.js"></script>'), true);
+  assert.equal(parsed.edits[1].path, 'app.js');
+  assert.equal(parsed.edits[1].content, "console.log('ok');");
+  assert.equal(parsed.deletes.length, 1);
+  assert.equal(parsed.deletes[0].path, 'old.js');
+  assert.equal(parsed.reply.includes('"path"'), false);
+});
+
 
 

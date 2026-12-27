@@ -315,7 +315,7 @@ export function UnifiedAIComposer({
               }`}
             >
               <Paperclip className="w-3.5 h-3.5 text-[#00d294] shrink-0" />
-              <span>پیوست تصویر، PDF یا فایل کد</span>
+              <span>پیوست تصویر، اسکرین‌شات، PDF یا فایل کد</span>
             </button>
           )}
           {plusMenuContent(() => setPlusOpen(false))}
@@ -407,7 +407,7 @@ export function UnifiedAIComposer({
                 disabled={disabled}
                 onClick={handlePlusClick}
                 aria-label="افزودن پیوست یا گزینه"
-                title={plusMenuContent ? 'پیوست، فایل/پوشه و اقدامات سریع' : 'پیوست تصویر یا فایل'}
+                title={plusMenuContent ? 'پیوست تصویر/فایل و گزینه‌های سریع' : 'پیوست تصویر یا فایل'}
                 className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 disabled:opacity-40 ${
                   plusOpen
                     ? darkSurface

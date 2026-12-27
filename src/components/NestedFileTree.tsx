@@ -1,17 +1,28 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
+  ClipboardPaste,
+  Copy,
+  Download,
   FileCode2,
+  FileImage,
   FileJson,
+  FilePlus2,
   FileText,
   Folder,
   FolderOpen,
+  FolderPlus,
   Palette,
+  Pencil,
+  Scissors,
+  Sparkles,
+  Trash2,
+  X,
 } from 'lucide-react';
 
 import type { CommitFileChangeStatus } from '@/types';
@@ -22,6 +33,12 @@ export interface NestedFileItem {
   reviewed?: boolean;
   hasDraft?: boolean;
   changeStatus?: CommitFileChangeStatus;
+}
+
+export interface ExplorerClipboardItem {
+  mode: 'copy' | 'cut';
+  path: string;
+  type: 'file' | 'dir';
 }
 
 interface TreeFolderNode {
@@ -44,6 +61,20 @@ interface TreeFileNode {
 
 type TreeNode = TreeFolderNode | TreeFileNode;
 
+interface ContextMenuState {
+  x: number;
+  y: number;
+  targetPath: string;
+  targetType: 'file' | 'dir' | 'root';
+}
+
+interface InlineDraftState {
+  mode: 'new-file' | 'new-folder' | 'rename';
+  parentDir: string;
+  targetPath?: string;
+  value: string;
+}
+
 interface NestedFileTreeProps {
   files: NestedFileItem[];
   emptyDirs?: string[];
@@ -52,12 +83,26 @@ interface NestedFileTreeProps {
   onSelectFile: (path: string) => void;
   onSelectFolder?: (folderPath: string) => void;
   forceExpandAll?: boolean;
+  defaultExpandTopLevel?: boolean;
   maxHeightClass?: string;
   darkSurface?: boolean;
   showBadges?: boolean;
   emptyLabel?: string;
-  /** Optional subtle hint shown above tree actions, e.g. root folder count */
   showToolbar?: boolean;
+  /** Enables VS Code-style file/folder CRUD, copy/cut/paste, rename, delete, and context menu. */
+  enableExplorerActions?: boolean;
+  clipboard?: ExplorerClipboardItem | null;
+  onClipboardChange?: (item: ExplorerClipboardItem | null) => void;
+  onCreateFile?: (relPath: string) => Promise<void> | void;
+  onCreateFolder?: (relPath: string) => Promise<void> | void;
+  onRenameEntry?: (fromPath: string, toPath: string) => Promise<void> | void;
+  onRequestDelete?: (path: string, type: 'file' | 'dir') => void;
+  onPasteEntry?: (targetDir: string) => Promise<void> | void;
+  onDuplicateEntry?: (path: string, type: 'file' | 'dir') => Promise<void> | void;
+  onCopyPath?: (path: string) => void;
+  onDownloadFile?: (path: string) => void;
+  onSendToAI?: (path: string, type: 'file' | 'dir') => void;
+  externalInlineCreate?: { mode: 'new-file' | 'new-folder'; parentDir: string; nonce: number } | null;
 }
 
 function buildTree(files: NestedFileItem[], emptyDirs: string[] = []): {
@@ -178,17 +223,35 @@ function getAncestorFolders(filePath?: string): string[] {
   return out;
 }
 
+function getParentDir(relPath: string): string {
+  const clean = relPath.replace(/^\/+|\/+$/g, '');
+  const idx = clean.lastIndexOf('/');
+  return idx === -1 ? '' : clean.slice(0, idx);
+}
+
+function getBaseName(relPath: string): string {
+  const clean = relPath.replace(/^\/+|\/+$/g, '');
+  const idx = clean.lastIndexOf('/');
+  return idx === -1 ? clean : clean.slice(idx + 1);
+}
+
 function FileIcon({ name, active }: { name: string; active: boolean }) {
   const lower = name.toLowerCase();
   const baseClass = active
-    ? 'w-3.5 h-3.5 shrink-0 text-white'
-    : 'w-3.5 h-3.5 shrink-0 opacity-80';
+    ? 'w-3.5 h-3.5 shrink-0 text-white dark:text-[#09090b]'
+    : 'w-3.5 h-3.5 shrink-0 opacity-85';
 
+  if (/\.(png|jpe?g|webp|gif|svg|ico|avif|bmp)$/.test(lower)) {
+    return <FileImage className={`${baseClass} ${active ? '' : 'text-emerald-400'}`} />;
+  }
   if (lower.endsWith('.json') || lower.endsWith('.toml') || lower.endsWith('.yml') || lower.endsWith('.yaml')) {
     return <FileJson className={`${baseClass} ${active ? '' : 'text-amber-500'}`} />;
   }
   if (lower.endsWith('.css') || lower.endsWith('.scss') || lower.endsWith('.sass') || lower.endsWith('.less')) {
     return <Palette className={`${baseClass} ${active ? '' : 'text-pink-500'}`} />;
+  }
+  if (lower.endsWith('.html') || lower.endsWith('.htm')) {
+    return <FileCode2 className={`${baseClass} ${active ? '' : 'text-orange-400'}`} />;
   }
   if (lower.endsWith('.md') || lower.endsWith('.mdx') || lower.endsWith('.txt')) {
     return <FileText className={`${baseClass} ${active ? '' : 'text-slate-400'}`} />;
@@ -200,7 +263,7 @@ function FileIcon({ name, active }: { name: string; active: boolean }) {
           ? ''
           : lower.endsWith('.tsx') || lower.endsWith('.jsx')
           ? 'text-sky-500'
-          : lower.endsWith('.ts') || lower.endsWith('.js')
+          : lower.endsWith('.ts') || lower.endsWith('.js') || lower.endsWith('.mjs')
           ? 'text-amber-500'
           : 'text-slate-400'
       }`}
@@ -216,19 +279,37 @@ export function NestedFileTree({
   onSelectFile,
   onSelectFolder,
   forceExpandAll = false,
+  defaultExpandTopLevel = false,
   maxHeightClass = 'max-h-[560px]',
   showBadges = false,
   emptyLabel = 'فایلی یافت نشد.',
   showToolbar = true,
+  enableExplorerActions = false,
+  clipboard = null,
+  onClipboardChange,
+  onCreateFile,
+  onCreateFolder,
+  onRenameEntry,
+  onRequestDelete,
+  onPasteEntry,
+  onDuplicateEntry,
+  onCopyPath,
+  onDownloadFile,
+  onSendToAI,
+  externalInlineCreate = null,
 }: NestedFileTreeProps) {
   const { roots, allFolderPaths } = useMemo(
     () => buildTree(files, emptyDirs),
     [files, emptyDirs]
   );
 
-  // Start with top-level folders expanded so the user immediately sees what is inside each folder
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [initializedFor, setInitializedFor] = useState<string>('');
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [inlineDraft, setInlineDraft] = useState<InlineDraftState | null>(null);
+  const [submittingDraft, setSubmittingDraft] = useState(false);
+  const inlineInputRef = useRef<HTMLInputElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
 
   const topSignature = useMemo(
     () =>
@@ -242,20 +323,20 @@ export function NestedFileTree({
   useEffect(() => {
     if (!topSignature || initializedFor === topSignature) return;
     const next: Record<string, boolean> = {};
-    for (const n of roots) {
-      if (n.kind === 'folder') {
-        next[n.path] = true;
+    if (defaultExpandTopLevel) {
+      for (const n of roots) {
+        if (n.kind === 'folder') {
+          next[n.path] = true;
+        }
       }
     }
-    // Also expand ancestors of selectedPath
     for (const anc of getAncestorFolders(selectedPath)) {
       next[anc] = true;
     }
     setExpanded((prev) => ({ ...next, ...prev }));
     setInitializedFor(topSignature);
-  }, [topSignature, initializedFor, roots, selectedPath]);
+  }, [topSignature, initializedFor, roots, selectedPath, defaultExpandTopLevel]);
 
-  // Keep ancestors of the active file expanded whenever selection changes
   useEffect(() => {
     const ancestors = getAncestorFolders(selectedPath);
     if (ancestors.length === 0) return;
@@ -272,6 +353,58 @@ export function NestedFileTree({
     });
   }, [selectedPath]);
 
+  // Handle external inline create requests from sidebar header buttons
+  useEffect(() => {
+    if (!externalInlineCreate || !enableExplorerActions) return;
+    const parent = externalInlineCreate.parentDir.replace(/^\/+|\/+$/g, '');
+    if (parent) {
+      setExpanded((prev) => ({ ...prev, [parent]: true }));
+    }
+    setInlineDraft({
+      mode: externalInlineCreate.mode,
+      parentDir: parent,
+      value: '',
+    });
+  }, [externalInlineCreate, enableExplorerActions]);
+
+  // Focus and smart-select input when inline rename/create opens
+  useEffect(() => {
+    if (!inlineDraft) return;
+    const timer = window.setTimeout(() => {
+      const el = inlineInputRef.current;
+      if (!el) return;
+      el.focus();
+      if (inlineDraft.mode === 'rename') {
+        const dotIdx = inlineDraft.value.lastIndexOf('.');
+        if (dotIdx > 0) {
+          el.setSelectionRange(0, dotIdx);
+        } else {
+          el.select();
+        }
+      }
+    }, 10);
+    return () => window.clearTimeout(timer);
+  }, [inlineDraft?.mode, inlineDraft?.targetPath, inlineDraft?.parentDir]);
+
+  // Close context menu on outside click / Escape
+  useEffect(() => {
+    if (!contextMenu) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setContextMenu(null);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setContextMenu(null);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [contextMenu]);
+
   const toggleFolder = (folderPath: string) => {
     setExpanded((prev) => ({ ...prev, [folderPath]: !prev[folderPath] }));
   };
@@ -286,58 +419,287 @@ export function NestedFileTree({
     setExpanded({});
   };
 
+  const openContextMenu = (
+    e: React.MouseEvent,
+    targetPath: string,
+    targetType: 'file' | 'dir' | 'root'
+  ) => {
+    if (!enableExplorerActions) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const menuWidth = 196;
+    const menuHeight = 290;
+    const x = Math.min(e.clientX, Math.max(8, window.innerWidth - menuWidth - 8));
+    const y = Math.min(e.clientY, Math.max(8, window.innerHeight - menuHeight - 8));
+    setContextMenu({ x, y, targetPath, targetType });
+  };
+
+  const startRename = (targetPath: string) => {
+    setContextMenu(null);
+    setInlineDraft({
+      mode: 'rename',
+      parentDir: getParentDir(targetPath),
+      targetPath,
+      value: getBaseName(targetPath),
+    });
+  };
+
+  const startCreate = (mode: 'new-file' | 'new-folder', parentDir: string) => {
+    setContextMenu(null);
+    if (parentDir) {
+      setExpanded((prev) => ({ ...prev, [parentDir]: true }));
+    }
+    setInlineDraft({ mode, parentDir, value: '' });
+  };
+
+  const commitInlineDraft = async () => {
+    if (!inlineDraft || submittingDraft) return;
+    const trimmed = inlineDraft.value.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    if (!trimmed) {
+      setInlineDraft(null);
+      return;
+    }
+    const target = inlineDraft.parentDir ? `${inlineDraft.parentDir}/${trimmed}` : trimmed;
+    setSubmittingDraft(true);
+    try {
+      if (inlineDraft.mode === 'new-file') {
+        await onCreateFile?.(target);
+      } else if (inlineDraft.mode === 'new-folder') {
+        await onCreateFolder?.(target);
+      } else if (inlineDraft.mode === 'rename' && inlineDraft.targetPath) {
+        if (target !== inlineDraft.targetPath) {
+          await onRenameEntry?.(inlineDraft.targetPath, target);
+        }
+      }
+      setInlineDraft(null);
+    } finally {
+      setSubmittingDraft(false);
+    }
+  };
+
+  const activeTarget = selectedPath
+    ? { path: selectedPath, type: 'file' as const }
+    : selectedFolderPath
+    ? { path: selectedFolderPath, type: 'dir' as const }
+    : null;
+
+  const handleTreeKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!enableExplorerActions || inlineDraft) return;
+    const tag = (e.target as HTMLElement)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+    if (e.key === 'F2' && activeTarget) {
+      e.preventDefault();
+      startRename(activeTarget.path);
+    } else if (e.key === 'Delete' && activeTarget) {
+      e.preventDefault();
+      onRequestDelete?.(activeTarget.path, activeTarget.type);
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && activeTarget) {
+      e.preventDefault();
+      onClipboardChange?.({ mode: 'copy', path: activeTarget.path, type: activeTarget.type });
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'x' && activeTarget) {
+      e.preventDefault();
+      onClipboardChange?.({ mode: 'cut', path: activeTarget.path, type: activeTarget.type });
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v' && clipboard) {
+      e.preventDefault();
+      const targetDir = selectedFolderPath || (selectedPath ? getParentDir(selectedPath) : '');
+      void onPasteEntry?.(targetDir);
+    }
+  };
+
+  const renderInlineCreateInput = (parentDir: string, depth: number) => {
+    if (
+      !inlineDraft ||
+      inlineDraft.mode === 'rename' ||
+      inlineDraft.parentDir !== parentDir
+    ) {
+      return null;
+    }
+    return (
+      <div
+        style={{ paddingLeft: `${depth * 14 + 10}px` }}
+        className="flex items-center gap-1.5 pr-2 py-1"
+      >
+        {inlineDraft.mode === 'new-folder' ? (
+          <FolderPlus className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+        ) : (
+          <FilePlus2 className="w-3.5 h-3.5 text-[#00d294] shrink-0" />
+        )}
+        <input
+          ref={inlineInputRef}
+          dir="ltr"
+          disabled={submittingDraft}
+          value={inlineDraft.value}
+          onChange={(e) => setInlineDraft((d) => (d ? { ...d, value: e.target.value } : null))}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              void commitInlineDraft();
+            } else if (e.key === 'Escape') {
+              e.preventDefault();
+              setInlineDraft(null);
+            }
+          }}
+          onBlur={() => {
+            if (!submittingDraft) setInlineDraft(null);
+          }}
+          placeholder={inlineDraft.mode === 'new-folder' ? 'folder-name' : 'file.html'}
+          className="flex-1 min-w-[120px] rounded border border-[#00d294] bg-[#09090b] px-1.5 py-0.5 text-[11px] font-mono text-zinc-100 focus:outline-none"
+        />
+      </div>
+    );
+  };
+
   const renderNode = (node: TreeNode, depth: number): React.ReactNode => {
+    const isCut = clipboard?.mode === 'cut' && clipboard.path === node.path;
+    const isRenaming =
+      inlineDraft?.mode === 'rename' && inlineDraft.targetPath === node.path;
+
     if (node.kind === 'folder') {
       const isOpen = forceExpandAll || Boolean(expanded[node.path]);
       const isFolderSelected = selectedFolderPath === node.path;
       return (
         <div key={`dir:${node.path}`}>
-          <button
-            type="button"
-            onClick={() => {
-              toggleFolder(node.path);
-              onSelectFolder?.(node.path);
-            }}
-            style={{ paddingLeft: `${depth * 14 + 6}px` }}
-            title={
-              onSelectFolder
-                ? `${node.path} — کلیک برای باز/بسته کردن و گفتگو درباره این پوشه`
-                : node.path
-            }
-            className={`w-full min-w-max flex items-center gap-1.5 pr-2 py-1.5 rounded-md text-left text-[11px] font-mono transition-colors cursor-pointer group ${
-              isFolderSelected
-                ? 'bg-[#00d294]/14 text-slate-900 dark:text-zinc-100 ring-1 ring-inset ring-[#00d294]/40'
-                : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]/80'
-            }`}
-          >
-            <span className="text-slate-400 shrink-0">
-              {isOpen ? (
-                <ChevronDown className="w-3.5 h-3.5" />
-              ) : (
-                <ChevronRight className="w-3.5 h-3.5" />
-              )}
-            </span>
-            {isOpen ? (
+          {isRenaming ? (
+            <div
+              style={{ paddingLeft: `${depth * 14 + 6}px` }}
+              className="flex items-center gap-1.5 pr-2 py-1"
+            >
               <FolderOpen className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-            ) : (
-              <Folder className="w-3.5 h-3.5 text-amber-500/85 shrink-0" />
-            )}
-            <span className="font-semibold truncate">{node.name}</span>
-            {node.changedCount > 0 && (
-              <span
-                title={`${node.changedCount} فایل تغییریافته در آخرین کامیت`}
-                className="inline-flex items-center gap-1 rounded px-1 py-px text-[9px] font-bold bg-amber-500/15 text-emerald-700 dark:text-[#00d294] tabular-nums shrink-0"
-              >
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                {node.changedCount}
+              <input
+                ref={inlineInputRef}
+                dir="ltr"
+                disabled={submittingDraft}
+                value={inlineDraft.value}
+                onChange={(e) =>
+                  setInlineDraft((d) => (d ? { ...d, value: e.target.value } : null))
+                }
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void commitInlineDraft();
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setInlineDraft(null);
+                  }
+                }}
+                onBlur={() => {
+                  if (!submittingDraft) setInlineDraft(null);
+                }}
+                className="flex-1 min-w-[110px] rounded border border-[#00d294] bg-[#09090b] px-1.5 py-0.5 text-[11px] font-mono text-zinc-100 focus:outline-none"
+              />
+            </div>
+          ) : (
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={() => {
+                toggleFolder(node.path);
+                onSelectFolder?.(node.path);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  toggleFolder(node.path);
+                  onSelectFolder?.(node.path);
+                }
+              }}
+              onContextMenu={(e) => openContextMenu(e, node.path, 'dir')}
+              style={{ paddingLeft: `${depth * 14 + 6}px` }}
+              title={
+                enableExplorerActions
+                  ? `${node.path} — کلیک راست برای مدیریت پوشه`
+                  : node.path
+              }
+              className={`w-full min-w-full flex items-center gap-1.5 pr-1.5 py-1.5 rounded-md text-left text-[11px] font-mono transition-colors cursor-pointer group ${
+                isCut ? 'opacity-45' : ''
+              } ${
+                isFolderSelected
+                  ? 'bg-[#00d294]/14 text-slate-900 dark:text-zinc-100 ring-1 ring-inset ring-[#00d294]/40'
+                  : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]/80'
+              }`}
+            >
+              <span className="text-slate-400 shrink-0">
+                {isOpen ? (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronRight className="w-3.5 h-3.5" />
+                )}
               </span>
-            )}
-            <span className="ml-auto text-[10px] text-slate-400 dark:text-slate-500 tabular-nums shrink-0 pl-1">
-              {node.fileCount}
-            </span>
-          </button>
+              {isOpen ? (
+                <FolderOpen className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+              ) : (
+                <Folder className="w-3.5 h-3.5 text-amber-500/85 shrink-0" />
+              )}
+              <span className="font-semibold truncate flex-1">{node.name}</span>
 
-          {isOpen && node.children.length > 0 && (
+              {enableExplorerActions && (
+                <span className={`${isFolderSelected ? 'flex' : 'hidden group-hover:flex'} items-center gap-0.5 shrink-0 bg-[#14151b]/95 rounded px-0.5`}>
+                  <button
+                    type="button"
+                    title="فایل جدید داخل پوشه"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      startCreate('new-file', node.path);
+                    }}
+                    className="p-0.5 rounded hover:bg-white/[0.12] text-zinc-400 hover:text-[#00d294] cursor-pointer"
+                  >
+                    <FilePlus2 className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    title="پوشه جدید"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      startCreate('new-folder', node.path);
+                    }}
+                    className="p-0.5 rounded hover:bg-white/[0.12] text-zinc-400 hover:text-amber-400 cursor-pointer"
+                  >
+                    <FolderPlus className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    title="تغییر نام (F2)"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      startRename(node.path);
+                    }}
+                    className="p-0.5 rounded hover:bg-white/[0.12] text-zinc-400 hover:text-white cursor-pointer"
+                  >
+                    <Pencil className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    title="حذف پوشه (Delete)"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onRequestDelete?.(node.path, 'dir');
+                    }}
+                    className="p-0.5 rounded hover:bg-rose-500/20 text-zinc-400 hover:text-rose-400 cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </span>
+              )}
+
+              {node.changedCount > 0 && (
+                <span
+                  title={`${node.changedCount} فایل تغییریافته در آخرین کامیت`}
+                  className={`inline-flex items-center gap-1 rounded px-1 py-px text-[9px] font-bold bg-amber-500/15 text-emerald-700 dark:text-[#00d294] tabular-nums shrink-0 ${
+                    enableExplorerActions ? (isFolderSelected ? 'hidden' : 'group-hover:hidden') : ''
+                  }`}
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                  {node.changedCount}
+                </span>
+              )}
+              <span className={`ml-auto text-[10px] text-slate-400 dark:text-slate-500 tabular-nums shrink-0 pl-1 ${enableExplorerActions ? (isFolderSelected ? 'hidden' : 'group-hover:hidden') : ''}`}>
+                {node.fileCount}
+              </span>
+            </div>
+          )}
+
+          {isOpen && (
             <div className="relative">
               <span
                 aria-hidden="true"
@@ -345,6 +707,7 @@ export function NestedFileTree({
                 className="pointer-events-none absolute top-0 bottom-1 w-px bg-slate-200 dark:bg-white/[0.06]"
               />
               <div className="space-y-0.5">
+                {renderInlineCreateInput(node.path, depth + 1)}
                 {node.children.map((child) => renderNode(child, depth + 1))}
               </div>
             </div>
@@ -374,30 +737,121 @@ export function NestedFileTree({
         ? { label: 'R', title: 'تغییر نام‌یافته در آخرین کامیت', cls: isSelected ? 'bg-sky-400/25 text-sky-100' : 'bg-sky-500/20 text-sky-700 dark:text-sky-300' }
         : null;
 
+    if (isRenaming) {
+      return (
+        <div
+          key={`file:${node.path}`}
+          style={{ paddingLeft: `${depth * 14 + 22}px` }}
+          className="flex items-center gap-1.5 pr-2 py-1"
+        >
+          <FileIcon name={node.name} active={false} />
+          <input
+            ref={inlineInputRef}
+            dir="ltr"
+            disabled={submittingDraft}
+            value={inlineDraft.value}
+            onChange={(e) =>
+              setInlineDraft((d) => (d ? { ...d, value: e.target.value } : null))
+            }
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                void commitInlineDraft();
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                setInlineDraft(null);
+              }
+            }}
+            onBlur={() => {
+              if (!submittingDraft) setInlineDraft(null);
+            }}
+            className="flex-1 min-w-[110px] rounded border border-[#00d294] bg-[#09090b] px-1.5 py-0.5 text-[11px] font-mono text-zinc-100 focus:outline-none"
+          />
+        </div>
+      );
+    }
+
     return (
-      <button
+      <div
         key={`file:${node.path}`}
-        type="button"
+        role="button"
+        tabIndex={0}
         onClick={() => onSelectFile(node.path)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onSelectFile(node.path);
+          }
+        }}
+        onContextMenu={(e) => openContextMenu(e, node.path, 'file')}
         style={{ paddingLeft: `${depth * 14 + 22}px` }}
-        title={statusBadge ? `${node.path} — ${statusBadge.title}` : node.path}
-        className={`w-full min-w-max flex items-center gap-1.5 pr-2 py-1.5 rounded-md text-left text-[11px] font-mono transition-colors cursor-pointer ${
-          isSelected ? 'bg-emerald-600 dark:bg-[#00d294] text-white dark:text-[#09090b] font-semibold shadow-xs' : statusRowClass
+        title={enableExplorerActions ? `${node.path} — کلیک راست برای مدیریت فایل` : node.path}
+        className={`w-full min-w-full flex items-center gap-1.5 pr-1.5 py-1.5 rounded-md text-left text-[11px] font-mono transition-colors cursor-pointer group ${
+          isCut ? 'opacity-45' : ''
+        } ${
+          isSelected
+            ? 'bg-emerald-600 dark:bg-[#00d294] text-white dark:text-[#09090b] font-semibold shadow-xs'
+            : statusRowClass
         }`}
       >
         <FileIcon name={node.name} active={isSelected} />
         <span className="truncate flex-1">{node.name}</span>
+
+        {enableExplorerActions && (
+          <span
+            className={`${isSelected ? 'flex' : 'hidden group-hover:flex'} items-center gap-0.5 shrink-0 rounded px-0.5 ${
+              isSelected ? 'bg-[#09090b]/20 text-[#09090b]' : 'bg-[#14151b]/95 text-zinc-400'
+            }`}
+          >
+            <button
+              type="button"
+              title="کپی فایل (Ctrl+C)"
+              onClick={(e) => {
+                e.stopPropagation();
+                onClipboardChange?.({ mode: 'copy', path: node.path, type: 'file' });
+              }}
+              className="p-0.5 rounded hover:bg-black/15 cursor-pointer"
+            >
+              <Copy className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              title="تغییر نام (F2)"
+              onClick={(e) => {
+                e.stopPropagation();
+                startRename(node.path);
+              }}
+              className="p-0.5 rounded hover:bg-black/15 cursor-pointer"
+            >
+              <Pencil className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              title="حذف فایل (Delete)"
+              onClick={(e) => {
+                e.stopPropagation();
+                onRequestDelete?.(node.path, 'file');
+              }}
+              className={`p-0.5 rounded cursor-pointer ${
+                isSelected ? 'hover:bg-rose-600/30 hover:text-rose-950' : 'hover:bg-rose-500/20 hover:text-rose-400'
+              }`}
+            >
+              <Trash2 className="w-3 h-3" />
+            </button>
+          </span>
+        )}
+
         {statusBadge && (
           <span
             title={statusBadge.title}
-            className={`inline-flex items-center justify-center rounded px-1 py-px text-[9px] font-bold leading-none shrink-0 ${statusBadge.cls}`}
+            className={`inline-flex items-center justify-center rounded px-1 py-px text-[9px] font-bold leading-none shrink-0 ${statusBadge.cls} ${enableExplorerActions ? (isSelected ? 'hidden' : 'group-hover:hidden') : ''}`}
           >
             {statusBadge.label}
           </span>
         )}
         {showBadges && node.hasDraft && (
           <span
-            title="دارای پیش‌نویس ویرایش‌شده آماده دانلود"
+            title="دارای پیش‌نویس ویرایش‌شده"
             className={`w-1.5 h-1.5 rounded-full shrink-0 ${
               isSelected ? 'bg-amber-300' : 'bg-amber-500'
             }`}
@@ -411,24 +865,18 @@ export function NestedFileTree({
             }`}
           />
         )}
-      </button>
-    );
-  };
-
-  if (roots.length === 0) {
-    return (
-      <div className="py-10 px-4 text-center text-xs text-slate-500 dark:text-slate-400">
-        {emptyLabel}
       </div>
     );
-  }
+  };
 
   const fillParent = maxHeightClass === 'h-full';
 
   return (
     <div
-      className={`flex flex-col min-h-0 ${fillParent ? 'h-full' : ''}`}
+      className={`flex flex-col min-h-0 outline-none ${fillParent ? 'h-full' : ''}`}
       dir="ltr"
+      tabIndex={enableExplorerActions ? 0 : undefined}
+      onKeyDown={handleTreeKeyDown}
     >
       {showToolbar && allFolderPaths.length > 0 && (
         <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 border-b border-slate-100 dark:border-white/[0.08] text-[10px] font-mono text-slate-500 dark:text-slate-400 shrink-0">
@@ -458,15 +906,243 @@ export function NestedFileTree({
         </div>
       )}
 
+      {/* Active clipboard bar for copy/cut/paste */}
+      {enableExplorerActions && clipboard && (
+        <div
+          dir="rtl"
+          className="mx-1.5 mt-1.5 px-2 py-1.5 rounded-lg bg-[#00d294]/10 border border-[#00d294]/30 flex items-center justify-between gap-1.5 text-[10.5px] shrink-0"
+        >
+          <span className="truncate text-zinc-200 flex items-center gap-1 min-w-0">
+            {clipboard.mode === 'cut' ? (
+              <Scissors className="w-3 h-3 text-amber-400 shrink-0" />
+            ) : (
+              <Copy className="w-3 h-3 text-[#00d294] shrink-0" />
+            )}
+            <span className="truncate font-mono" dir="ltr">
+              {getBaseName(clipboard.path)}
+            </span>
+          </span>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                const targetDir = selectedFolderPath || (selectedPath ? getParentDir(selectedPath) : '');
+                void onPasteEntry?.(targetDir);
+              }}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#00d294] text-[#09090b] font-bold cursor-pointer"
+            >
+              <ClipboardPaste className="w-3 h-3" />
+              <span>Paste</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onClipboardChange?.(null)}
+              title="لغو"
+              className="p-0.5 rounded text-zinc-400 hover:text-white cursor-pointer"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+      )}
+
       <div
-        className={`flex-1 min-h-0 overflow-y-auto overflow-x-auto overscroll-contain p-1.5 pb-6 space-y-0.5 ${
+        onContextMenu={(e) => {
+          if (e.target === e.currentTarget) {
+            openContextMenu(e, '', 'root');
+          }
+        }}
+        className={`flex-1 min-h-0 overflow-y-auto overflow-x-auto overscroll-contain p-1.5 pb-10 space-y-0.5 ${
           fillParent ? '' : maxHeightClass
         }`}
       >
-        <div className="min-w-full w-max space-y-0.5">
-          {roots.map((node) => renderNode(node, 0))}
-        </div>
+        {renderInlineCreateInput('', 0)}
+        {roots.length === 0 && !inlineDraft ? (
+          <div className="py-10 px-4 text-center text-xs text-slate-500 dark:text-slate-400" dir="rtl">
+            {emptyLabel}
+          </div>
+        ) : (
+          <div className="min-w-full space-y-0.5">
+            {roots.map((node) => renderNode(node, 0))}
+          </div>
+        )}
       </div>
+
+      {/* Right-click Context Menu */}
+      {contextMenu && enableExplorerActions && (
+        <div
+          ref={menuRef}
+          dir="rtl"
+          style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
+          className="fixed z-[80] w-[196px] rounded-xl border border-white/[0.12] bg-[#16181f] shadow-2xl p-1 text-[11.5px] text-zinc-200 select-none"
+        >
+          {(contextMenu.targetType === 'dir' || contextMenu.targetType === 'root') && (
+            <>
+              <button
+                type="button"
+                onClick={() => startCreate('new-file', contextMenu.targetPath)}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/[0.08] cursor-pointer text-right"
+              >
+                <FilePlus2 className="w-3.5 h-3.5 text-[#00d294]" />
+                <span>فایل جدید</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => startCreate('new-folder', contextMenu.targetPath)}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/[0.08] cursor-pointer text-right"
+              >
+                <FolderPlus className="w-3.5 h-3.5 text-amber-400" />
+                <span>پوشه جدید</span>
+              </button>
+              {clipboard && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const dest = contextMenu.targetPath;
+                    setContextMenu(null);
+                    void onPasteEntry?.(dest);
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[#00d294]/15 text-[#00d294] cursor-pointer text-right font-semibold"
+                >
+                  <ClipboardPaste className="w-3.5 h-3.5" />
+                  <span>چسباندن اینجا (Paste)</span>
+                </button>
+              )}
+              {contextMenu.targetType === 'dir' && <div className="my-1 border-t border-white/[0.08]" />}
+            </>
+          )}
+
+          {contextMenu.targetType !== 'root' && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  const { targetPath, targetType } = contextMenu;
+                  setContextMenu(null);
+                  onClipboardChange?.({
+                    mode: 'copy',
+                    path: targetPath,
+                    type: targetType === 'dir' ? 'dir' : 'file',
+                  });
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/[0.08] cursor-pointer text-right"
+              >
+                <Copy className="w-3.5 h-3.5 text-zinc-400" />
+                <span className="flex-1">کپی</span>
+                <kbd className="text-[9.5px] font-mono text-zinc-500">Ctrl+C</kbd>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const { targetPath, targetType } = contextMenu;
+                  setContextMenu(null);
+                  onClipboardChange?.({
+                    mode: 'cut',
+                    path: targetPath,
+                    type: targetType === 'dir' ? 'dir' : 'file',
+                  });
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/[0.08] cursor-pointer text-right"
+              >
+                <Scissors className="w-3.5 h-3.5 text-amber-400" />
+                <span className="flex-1">برش / جابه‌جایی</span>
+                <kbd className="text-[9.5px] font-mono text-zinc-500">Ctrl+X</kbd>
+              </button>
+              {contextMenu.targetType === 'file' && clipboard && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const dest = getParentDir(contextMenu.targetPath);
+                    setContextMenu(null);
+                    void onPasteEntry?.(dest);
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[#00d294]/15 text-[#00d294] cursor-pointer text-right"
+                >
+                  <ClipboardPaste className="w-3.5 h-3.5" />
+                  <span className="flex-1">چسباندن در همین پوشه</span>
+                  <kbd className="text-[9.5px] font-mono opacity-75">Ctrl+V</kbd>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const { targetPath, targetType } = contextMenu;
+                  setContextMenu(null);
+                  void onDuplicateEntry?.(targetPath, targetType === 'dir' ? 'dir' : 'file');
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/[0.08] cursor-pointer text-right"
+              >
+                <Copy className="w-3.5 h-3.5 text-sky-400" />
+                <span>تکثیر (Duplicate)</span>
+              </button>
+              <div className="my-1 border-t border-white/[0.08]" />
+              <button
+                type="button"
+                onClick={() => startRename(contextMenu.targetPath)}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/[0.08] cursor-pointer text-right"
+              >
+                <Pencil className="w-3.5 h-3.5 text-zinc-300" />
+                <span className="flex-1">تغییر نام</span>
+                <kbd className="text-[9.5px] font-mono text-zinc-500">F2</kbd>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const p = contextMenu.targetPath;
+                  setContextMenu(null);
+                  onCopyPath?.(p);
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/[0.08] cursor-pointer text-right"
+              >
+                <Copy className="w-3.5 h-3.5 text-zinc-400" />
+                <span>کپی مسیر فایل</span>
+              </button>
+              {contextMenu.targetType === 'file' && onDownloadFile && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const p = contextMenu.targetPath;
+                    setContextMenu(null);
+                    onDownloadFile(p);
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/[0.08] cursor-pointer text-right"
+                >
+                  <Download className="w-3.5 h-3.5 text-[#00d294]" />
+                  <span>دانلود فایل</span>
+                </button>
+              )}
+              {onSendToAI && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const { targetPath, targetType } = contextMenu;
+                    setContextMenu(null);
+                    onSendToAI(targetPath, targetType === 'dir' ? 'dir' : 'file');
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[#00d294]/15 text-[#00d294] cursor-pointer text-right"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>ارسال به دستیار AI</span>
+                </button>
+              )}
+              <div className="my-1 border-t border-white/[0.08]" />
+              <button
+                type="button"
+                onClick={() => {
+                  const { targetPath, targetType } = contextMenu;
+                  setContextMenu(null);
+                  onRequestDelete?.(targetPath, targetType === 'dir' ? 'dir' : 'file');
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-rose-500/20 text-rose-300 cursor-pointer text-right"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span className="flex-1">حذف</span>
+                <kbd className="text-[9.5px] font-mono text-rose-400/80">Del</kbd>
+              </button>
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }

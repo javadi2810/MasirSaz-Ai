@@ -71,6 +71,9 @@ export function captureAndSaveRepoSnapshot(repoId: string): Promise<boolean> {
       };
       if (!data.meta || !Array.isArray(data.files)) return false;
 
+      // Remove stale records first so deleted files are never restored later
+      await deleteRepoFiles(repoId);
+
       const filePaths: string[] = [];
       for (const file of data.files) {
         if (!file || typeof file.path !== 'string' || typeof file.content !== 'string') continue;

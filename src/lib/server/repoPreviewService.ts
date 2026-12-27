@@ -235,10 +235,18 @@ export async function detectRepoPreviewConfig(repoId: string): Promise<PreviewDe
   }
 
   let staticRoot: string | null = null;
-  for (const candidate of ['dist', 'out', 'build', 'public', '.']) {
+  let staticHtmlRequiresBuild = false;
+  for (const candidate of ['dist', 'out', 'build', '.', 'public']) {
     const dir = candidate === '.' ? repoDir : path.join(repoDir, candidate);
-    if (await exists(path.join(dir, 'index.html'))) {
+    const indexHtmlPath = path.join(dir, 'index.html');
+    if (await exists(indexHtmlPath)) {
       staticRoot = candidate;
+      if (candidate === '.' || candidate === 'public') {
+        const html = await fs.readFile(indexHtmlPath, 'utf-8').catch(() => '');
+        if (/<script[^>]+src=["'][^"']*\.(?:tsx?|jsx)["']/i.test(html)) {
+          staticHtmlRequiresBuild = true;
+        }
+      }
       break;
     }
   }
@@ -276,7 +284,7 @@ export async function detectRepoPreviewConfig(repoId: string): Promise<PreviewDe
   const canRunBuild = Boolean(hasPackageJson && scripts.build);
 
   let recommendedMode: PreviewMode = 'none';
-  if (staticRoot && (framework === 'static-html' || staticRoot !== '.')) {
+  if (staticRoot && !staticHtmlRequiresBuild && (framework === 'static-html' || (staticRoot !== '.' && staticRoot !== 'public'))) {
     recommendedMode = 'static';
   } else if (canRunDevServer) {
     recommendedMode = 'dev_server';

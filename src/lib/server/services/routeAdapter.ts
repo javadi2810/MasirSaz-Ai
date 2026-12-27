@@ -111,13 +111,44 @@ export function adaptRoute<T extends Record<string, string> = Record<string, str
       }
 
       const response = await handler(nextReq, { params: Promise.resolve(params as T) });
-      const arrayBuf = await response.arrayBuffer();
       res.status(response.status);
       response.headers.forEach((value, key) => {
         if (!SKIPPED_RESPONSE_HEADERS.has(key.toLowerCase())) {
           res.setHeader(key, value);
         }
       });
+
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
+      const isStreamResponse =
+        Boolean(response.body) &&
+        (contentType.includes('application/x-ndjson') ||
+          contentType.includes('text/event-stream'));
+
+      if (isStreamResponse && response.body) {
+        res.flushHeaders();
+        const reader = response.body.getReader();
+        const onClientClose = () => {
+          void reader.cancel().catch(() => {});
+        };
+        req.on('close', onClientClose);
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value && value.byteLength > 0 && !res.writableEnded) {
+              res.write(Buffer.from(value));
+            }
+          }
+        } finally {
+          req.off('close', onClientClose);
+          if (!res.writableEnded) {
+            res.end();
+          }
+        }
+        return;
+      }
+
+      const arrayBuf = await response.arrayBuffer();
       res.send(Buffer.from(arrayBuf));
     } catch (err) {
       const message =

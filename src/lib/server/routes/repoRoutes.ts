@@ -22,6 +22,8 @@ import { POST as repoRestoreSnapshot } from '@/app-api/repos/[repoId]/restore-sn
 import { POST as repoRevert } from '@/app-api/repos/[repoId]/revert/route';
 import { GET as repoSnapshot } from '@/app-api/repos/[repoId]/snapshot/route';
 import { GET as repoTree } from '@/app-api/repos/[repoId]/tree/route';
+import { POST as repoFsPost } from '@/app-api/repos/[repoId]/fs/route';
+import { GET as repoSearchGet } from '@/app-api/repos/[repoId]/search/route';
 import { adaptRoute } from '@/lib/server/services/routeAdapter';
 
 type RepoParams = { repoId: string };
@@ -41,6 +43,8 @@ export function registerRepoRoutes(app: Express): void {
   app.get('/api/repos/:repoId/download', adaptRoute<RepoParams>((req, ctx) => repoDownload(req, ctx)));
   app.get('/api/repos/:repoId/file', adaptRoute<RepoParams>((req, ctx) => repoFile(req, ctx)));
   app.put('/api/repos/:repoId/file', adaptRoute<RepoParams>((req, ctx) => repoFilePut(req, ctx)));
+  app.post('/api/repos/:repoId/fs', adaptRoute<RepoParams>((req, ctx) => repoFsPost(req, ctx)));
+  app.get('/api/repos/:repoId/search', adaptRoute<RepoParams>((req, ctx) => repoSearchGet(req, ctx)));
   app.get('/api/repos/:repoId/raw', adaptRoute<RepoParams>((req, ctx) => repoRaw(req, ctx)));
   app.get('/api/repos/:repoId/preview', adaptRoute<RepoParams>((req, ctx) => repoPreviewGet(req, ctx)));
   app.post('/api/repos/:repoId/preview', adaptRoute<RepoParams>((req, ctx) => repoPreviewPost(req, ctx)));

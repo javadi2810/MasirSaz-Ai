@@ -18,7 +18,7 @@ interface NewProjectModalProps {
 
 export function NewProjectModal({ open, onClose, onCreate }: NewProjectModalProps) {
   const [mode, setMode] = useState<'blank' | 'github'>('blank');
-  const [scratchTemplate, setScratchTemplate] = useState<'blank' | 'static-html'>('static-html');
+  const [scratchTemplate, setScratchTemplate] = useState<'blank' | 'static-html'>('blank');
   const [name, setName] = useState('');
   const [repoUrl, setRepoUrl] = useState('');
   const [mainGoal, setMainGoal] = useState('');
@@ -42,7 +42,7 @@ export function NewProjectModal({ open, onClose, onCreate }: NewProjectModalProp
     setMainGoal('');
     setIdeas('');
     setMode('blank');
-    setScratchTemplate('static-html');
+    setScratchTemplate('blank');
     onClose();
   };
 
@@ -107,34 +107,8 @@ export function NewProjectModal({ open, onClose, onCreate }: NewProjectModalProp
           </div>
 
           {mode === 'blank' && (
-            <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                فایل‌های اولیه فضای کاری محلی
-              </label>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setScratchTemplate('static-html')}
-                  className={`rounded-lg border px-3 py-2 text-right text-[11px] cursor-pointer transition-colors ${
-                    scratchTemplate === 'static-html'
-                      ? 'border-emerald-500 dark:border-[#00d294] bg-emerald-50 dark:bg-[#00d294]/10 text-emerald-800 dark:text-[#00d294] font-semibold'
-                      : 'border-slate-200 dark:border-white/[0.1] text-slate-600 dark:text-zinc-400'
-                  }`}
-                >
-                  قالب آماده وب (HTML/CSS/JS)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setScratchTemplate('blank')}
-                  className={`rounded-lg border px-3 py-2 text-right text-[11px] cursor-pointer transition-colors ${
-                    scratchTemplate === 'blank'
-                      ? 'border-emerald-500 dark:border-[#00d294] bg-emerald-50 dark:bg-[#00d294]/10 text-emerald-800 dark:text-[#00d294] font-semibold'
-                      : 'border-slate-200 dark:border-white/[0.1] text-slate-600 dark:text-zinc-400'
-                  }`}
-                >
-                  فایل کاملاً خالی از صفر
-                </button>
-              </div>
+            <div className="rounded-xl border border-emerald-500/25 dark:border-[#00d294]/25 bg-emerald-50/70 dark:bg-[#00d294]/[0.06] px-3.5 py-2.5 text-[11px] leading-5 text-emerald-900 dark:text-zinc-300">
+              محیط کد ادیتور کاملاً خالی (بدون هیچ فایل اولیه) ساخته می‌شود تا فقط فایل‌های خودتان یا فایل‌هایی که از هوش مصنوعی می‌خواهید ایجاد شوند.
             </div>
           )}
 

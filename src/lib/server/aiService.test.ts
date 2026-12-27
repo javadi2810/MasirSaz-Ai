@@ -94,6 +94,16 @@ test('formatProviderError reports billing/credit errors distinctly', () => {
   assert.match(formatted.message, /اعتبار\/Billing/);
 });
 
+test('formatProviderError reports Free Tier zero-quota on image models accurately', () => {
+  const err = new Error(
+    '429 Rate limit exceeded for model gemini-3.1-flash-lite-image (limit: 0 requests per day on Free Tier). Please upgrade your tier.'
+  );
+  const formatted = formatProviderError('gemini', 'gemini-3.1-flash-lite-image', err);
+  assert.match(formatted.message, /پلن رایگان/);
+  assert.match(formatted.message, /Billing/);
+  assert.doesNotMatch(formatted.message, /gemini-3\.5-flash-lite/);
+});
+
 test('formatProviderError surfaces unknown HTTP 400 message instead of lying about key', () => {
   const err = makeGeminiSdkError(400, [
     {

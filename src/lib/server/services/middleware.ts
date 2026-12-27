@@ -13,7 +13,7 @@ export function registerCoreMiddlewares(app: Express): void {
 
   // Keep raw body bytes on /api so Web Request.json() parses identically to Next.js.
   // Skip parsing if a serverless runtime (e.g. Vercel) already populated req.body.
-  const rawBodyParser = express.raw({ type: () => true, limit: '25mb' });
+  const rawBodyParser = express.raw({ type: () => true, limit: '50mb' });
   app.use('/api', (req, res, next) => {
     if (req.method === 'GET' || req.method === 'HEAD') {
       next();

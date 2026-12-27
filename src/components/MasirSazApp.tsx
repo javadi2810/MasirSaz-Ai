@@ -26,6 +26,7 @@ import {
   checkRepoUpdatesApi,
   cloneRepoApi,
   createScratchWorkspaceApi,
+  deleteRepoApi,
   fetchClonedRepos,
   fetchHealth,
   generateRoadmapApi,
@@ -1411,7 +1412,7 @@ export function MasirSazApp() {
     showToast(
       template === 'static-html'
         ? 'پروژه محلی با فایل‌های اولیه ساخته شد.'
-        : 'فضای کاری خالی ساخته شد — می‌توانید فایل جدید ایجاد کنید.'
+        : 'فضای کاری کاملاً خالی ساخته شد — هیچ فایل اولیه‌ای ایجاد نشد.'
     );
   };
 
@@ -1425,6 +1426,9 @@ export function MasirSazApp() {
       setProjects([fresh]);
       setActiveProjectId(fresh.id);
       if (target.repoId) {
+        if (target.repoMeta?.isLocalScratch || target.repoId.startsWith('local_')) {
+          void deleteRepoApi(target.repoId).catch(() => {});
+        }
         setRepoSyncStatuses((prev) => {
           const next = { ...prev };
           delete next[target.repoId!];
@@ -1437,6 +1441,9 @@ export function MasirSazApp() {
     setProjects(remaining);
     setActiveProjectId((curr) => (curr === id ? remaining[0].id : curr));
     if (target.repoId && !remaining.some((p) => p.repoId === target.repoId)) {
+      if (target.repoMeta?.isLocalScratch || target.repoId.startsWith('local_')) {
+        void deleteRepoApi(target.repoId).catch(() => {});
+      }
       setRepoSyncStatuses((prev) => {
         const next = { ...prev };
         delete next[target.repoId!];

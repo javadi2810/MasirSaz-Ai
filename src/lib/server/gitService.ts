@@ -2541,14 +2541,6 @@ export async function buildCompactRepoContext(
   return result;
 }
 
-function escapeHtmlBasic(str: string): string {
-  return str
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
 export async function createLocalScratchWorkspace(params: {
   name: string;
   template?: 'blank' | 'static-html';
@@ -2567,118 +2559,8 @@ export async function createLocalScratchWorkspace(params: {
   const repoDir = resolveSafeRepoDir(id);
   await fs.mkdir(repoDir, { recursive: true });
 
-  const template = params.template === 'static-html' ? 'static-html' : 'blank';
-  const safeTitle = escapeHtmlBasic(rawName);
-
-  if (template === 'static-html') {
-    await fs.writeFile(
-      path.join(repoDir, 'index.html'),
-      `<!doctype html>
-<html lang="fa" dir="rtl">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>${safeTitle}</title>
-    <link rel="stylesheet" href="styles.css" />
-  </head>
-  <body>
-    <main class="container">
-      <h1>${safeTitle}</h1>
-      <p>پروژه محلی آماده است. می‌توانید از همین‌جا کد را ویرایش کنید یا از هوش مصنوعی بخواهید صفحات و قابلیت‌ها را پیاده‌سازی کند.</p>
-      <button id="demo-btn" type="button">تست تعامل</button>
-      <p id="status" class="status"></p>
-    </main>
-    <script src="app.js"></script>
-  </body>
-</html>
-`,
-      'utf-8'
-    );
-    await fs.writeFile(
-      path.join(repoDir, 'styles.css'),
-      `:root {
-  color-scheme: dark;
-  --bg: #0f172a;
-  --card: #1e293b;
-  --text: #f1f5f9;
-  --muted: #94a3b8;
-  --accent: #00d294;
-}
-
-* {
-  box-sizing: border-box;
-}
-
-body {
-  margin: 0;
-  min-height: 100vh;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  font-family: Vazirmatn, system-ui, sans-serif;
-  background: var(--bg);
-  color: var(--text);
-}
-
-.container {
-  max-width: 560px;
-  width: 100%;
-  padding: 28px;
-  border-radius: 16px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background: var(--card);
-}
-
-h1 {
-  margin: 0 0 12px;
-  font-size: 24px;
-}
-
-p {
-  margin: 0 0 18px;
-  line-height: 1.8;
-  color: var(--muted);
-}
-
-button {
-  border: 0;
-  border-radius: 10px;
-  padding: 10px 18px;
-  font: inherit;
-  font-weight: 700;
-  background: var(--accent);
-  color: #09090b;
-  cursor: pointer;
-}
-
-.status {
-  margin-top: 14px;
-  margin-bottom: 0;
-  color: var(--accent);
-  font-size: 14px;
-}
-`,
-      'utf-8'
-    );
-    await fs.writeFile(
-      path.join(repoDir, 'app.js'),
-      `const btn = document.getElementById('demo-btn');
-const status = document.getElementById('status');
-
-let clicks = 0;
-if (btn && status) {
-  btn.addEventListener('click', () => {
-    clicks += 1;
-    status.textContent = \`تعداد کلیک‌ها: \${clicks} — اسکریپت با موفقیت اجرا شد.\`;
-  });
-}
-`,
-      'utf-8'
-    );
-  } else {
-    // Blank scratch workspace: single empty index.html ready to write or let AI build from scratch
-    await fs.writeFile(path.join(repoDir, 'index.html'), '', 'utf-8');
-  }
+  // Local scratch workspaces always start completely empty (0 visible files)
+  // even if a stale client tab sends template: 'static-html'.
 
   const now = new Date().toISOString();
   const meta: StoredRepoMeta = {

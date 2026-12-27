@@ -244,6 +244,70 @@ async function parseResponse<T>(res: Response): Promise<T> {
   return data;
 }
 
+async function readKeepAliveJsonResponse<T>(res: Response): Promise<T> {
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  if (!contentType.includes('application/x-ndjson') || !res.body) {
+    return parseResponse<T>(res);
+  }
+  if (!res.ok) {
+    return parseResponse<T>(res);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let resultData: T | undefined;
+  let hasResult = false;
+
+  const handleLine = (rawLine: string) => {
+    const line = rawLine.trim();
+    if (!line) return;
+    let parsed: { type?: string; data?: T; error?: string };
+    try {
+      parsed = JSON.parse(line) as { type?: string; data?: T; error?: string };
+    } catch {
+      return;
+    }
+    if (parsed.type === 'error') {
+      throw new Error(parsed.error || 'خطا در پردازش درخواست در سرور.');
+    }
+    if (parsed.type === 'result') {
+      resultData = parsed.data as T;
+      hasResult = true;
+    }
+  };
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let newlineIdx = buffer.indexOf('\n');
+      while (newlineIdx !== -1) {
+        const line = buffer.slice(0, newlineIdx);
+        buffer = buffer.slice(newlineIdx + 1);
+        handleLine(line);
+        newlineIdx = buffer.indexOf('\n');
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      handleLine(buffer);
+    }
+  } catch (err) {
+    throw formatClientNetworkError(err);
+  } finally {
+    reader.releaseLock();
+  }
+
+  if (!hasResult) {
+    throw new Error(
+      'ارتباط با سرور قبل از تکمیل پاسخ قطع شد. دوباره امتحان کنید.'
+    );
+  }
+  return resultData as T;
+}
+
 export async function fetchHealth(): Promise<{ ok: boolean; hasServerGeminiKey: boolean }> {
   const res = await fetch('/api/health');
   return parseResponse(res);
@@ -694,6 +758,11 @@ export interface CodeEditorProposedEdit {
   content: string;
 }
 
+export interface CodeEditorProposedDelete {
+  path: string;
+  reason?: string;
+}
+
 export interface AIAttemptTrace {
   label: string;
   ok: boolean;
@@ -706,6 +775,16 @@ export type CodeEditorPipelineMode =
   | 'single_ai_direct';
 
 export type CodeEditorSpeedMode = 'fast' | 'deep' | 'council';
+
+export interface CodeEditorGeneratedImage {
+  path: string;
+  prompt: string;
+  aspectRatio: string;
+  alt?: string;
+  mimeType: string;
+  size: number;
+  rawUrl: string;
+}
 
 export async function runCodeEditorApi(params: {
   settings: AISettings;
@@ -725,10 +804,13 @@ export async function runCodeEditorApi(params: {
   review?: ProjectReview;
   editorSkills?: EditorSkillItem[];
   roadmapPrompt?: string;
-  history: Array<{ role: 'user' | 'assistant'; content: string }>;
+  history: Array<{ role: 'user' | 'assistant'; content: string; attachments?: ChatAttachment[] }>;
 }): Promise<{
   reply: string;
   edits: CodeEditorProposedEdit[];
+  deletes?: CodeEditorProposedDelete[];
+  generatedImages?: CodeEditorGeneratedImage[];
+  imageErrors?: Array<{ path: string; error: string }>;
   referencedFiles: string[];
   activeSkills?: string[];
   modelsUsed?: string[];
@@ -736,13 +818,16 @@ export async function runCodeEditorApi(params: {
   pipelineMode?: CodeEditorPipelineMode;
   draftCount?: number;
 }> {
-  const clientTimeoutMs = params.speedMode === 'fast' ? 75_000 : 135_000;
+  const clientTimeoutMs = 300_000;
   const res = await fetchWithRepoRestore(
     params.repoId,
     '/api/ai/code-editor',
     {
       method: 'POST',
-      headers: buildAIHeaders(params.settings, 'coding'),
+      headers: {
+        ...buildAIHeaders(params.settings, 'coding'),
+        'x-stream-keepalive': '1',
+      },
       body: JSON.stringify({
         aiConfig: buildAIConfigBody(params.settings, 'coding'),
         projectName: params.projectName,
@@ -752,7 +837,7 @@ export async function runCodeEditorApi(params: {
         activeFileContent: params.activeFileContent || '',
         activeFolderPath: params.activeFolderPath || '',
         activeFolderFiles: Array.isArray(params.activeFolderFiles)
-          ? params.activeFolderFiles.slice(0, 60)
+          ? params.activeFolderFiles.slice(0, 250)
           : [],
         includeActiveFile: params.includeActiveFile !== false,
         deepReview: params.deepReview !== false,
@@ -761,17 +846,18 @@ export async function runCodeEditorApi(params: {
         roadmap: params.roadmap || null,
         ideaItems: params.ideaItems || [],
         review: stripReviewForMonetizationContext(params.review),
-        editorSkills: Array.isArray(params.editorSkills) ? params.editorSkills.slice(0, 20) : [],
+        editorSkills: Array.isArray(params.editorSkills) ? params.editorSkills.slice(0, 60) : [],
         roadmapPrompt: params.roadmapPrompt || '',
-        history: params.history.slice(-16).map((m) => ({
+        history: params.history.slice(-40).map((m) => ({
           role: m.role,
           content: m.content,
+          ...(m.attachments && m.attachments.length > 0 ? { attachments: m.attachments } : {}),
         })),
       }),
     },
     clientTimeoutMs
   );
-  return parseResponse(res);
+  return readKeepAliveJsonResponse(res);
 }
 
 export async function testAIConnectionApi(
@@ -1532,24 +1618,146 @@ export async function generateImageApi(params: {
   settings: AISettings;
   prompt: string;
   aspectRatio?: '1:1' | '16:9' | '9:16' | '4:3' | '3:4' | '3:2' | '2:3';
+  repoId?: string;
+  savePath?: string;
 }): Promise<{
   dataUrl: string;
   mimeType: string;
   aspectRatio: string;
   prompt: string;
+  providerUsed?: string;
+  modelUsed?: string;
+  savedFile?: { path: string; size: number; rawUrl: string };
 }> {
+  const baseAiConfig = buildAIConfigBody(params.settings, 'coding');
   const res = await fetchWithTimeout(
     '/api/ai/generate-image',
     {
       method: 'POST',
-      headers: buildAIHeaders(params.settings),
+      headers: {
+        ...buildAIHeaders(params.settings, 'coding'),
+        'x-stream-keepalive': '1',
+      },
       body: JSON.stringify({
-        aiConfig: buildAIConfigBody(params.settings),
+        aiConfig: baseAiConfig,
         prompt: params.prompt,
         aspectRatio: params.aspectRatio || '16:9',
+        ...(params.repoId ? { repoId: params.repoId } : {}),
+        ...(params.savePath ? { savePath: params.savePath } : {}),
       }),
     },
-    95_000
+    180_000
+  );
+  return readKeepAliveJsonResponse(res);
+}
+
+export async function createRepoFolderApi(repoId: string, path: string): Promise<{ ok: boolean; entry: { path: string } }> {
+  const res = await fetchWithRepoRestore(
+    repoId,
+    `/api/repos/${encodeURIComponent(repoId)}/fs`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'mkdir', path }),
+    }
+  );
+  const data = await parseResponse<{ ok: boolean; entry: { path: string } }>(res);
+  void captureAndSaveRepoSnapshot(repoId);
+  return data;
+}
+
+export async function deleteRepoEntryApi(
+  repoId: string,
+  path: string
+): Promise<{ ok: boolean; deleted: { path: string; type: 'file' | 'dir' } }> {
+  const res = await fetchWithRepoRestore(
+    repoId,
+    `/api/repos/${encodeURIComponent(repoId)}/fs`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'delete', path }),
+    }
+  );
+  const data = await parseResponse<{ ok: boolean; deleted: { path: string; type: 'file' | 'dir' } }>(res);
+  void captureAndSaveRepoSnapshot(repoId);
+  return data;
+}
+
+export async function renameRepoEntryApi(
+  repoId: string,
+  fromPath: string,
+  toPath: string
+): Promise<{ ok: boolean; moved: { fromPath: string; toPath: string; type: 'file' | 'dir' } }> {
+  const res = await fetchWithRepoRestore(
+    repoId,
+    `/api/repos/${encodeURIComponent(repoId)}/fs`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'rename', fromPath, toPath }),
+    }
+  );
+  const data = await parseResponse<{ ok: boolean; moved: { fromPath: string; toPath: string; type: 'file' | 'dir' } }>(res);
+  void captureAndSaveRepoSnapshot(repoId);
+  return data;
+}
+
+export async function copyRepoEntryApi(
+  repoId: string,
+  fromPath: string,
+  toPath: string,
+  autoRename = true
+): Promise<{ ok: boolean; copied: { fromPath: string; toPath: string; type: 'file' | 'dir' } }> {
+  const res = await fetchWithRepoRestore(
+    repoId,
+    `/api/repos/${encodeURIComponent(repoId)}/fs`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'copy', fromPath, toPath, autoRename }),
+    }
+  );
+  const data = await parseResponse<{ ok: boolean; copied: { fromPath: string; toPath: string; type: 'file' | 'dir' } }>(res);
+  void captureAndSaveRepoSnapshot(repoId);
+  return data;
+}
+
+export async function uploadRepoBinaryFileApi(
+  repoId: string,
+  path: string,
+  base64: string
+): Promise<{ ok: boolean; saved: { path: string; size: number; savedAt: string } }> {
+  const res = await fetchWithRepoRestore(
+    repoId,
+    `/api/repos/${encodeURIComponent(repoId)}/fs`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'upload', path, base64 }),
+    }
+  );
+  return parseResponse(res);
+}
+
+export interface RepoSearchMatch {
+  path: string;
+  line: number;
+  column: number;
+  preview: string;
+}
+
+export async function searchRepoFilesApi(
+  repoId: string,
+  query: string,
+  caseSensitive = false
+): Promise<{ matches: RepoSearchMatch[]; truncated: boolean; scannedFiles: number }> {
+  const params = new URLSearchParams({ q: query });
+  if (caseSensitive) params.set('cs', '1');
+  const res = await fetchWithRepoRestore(
+    repoId,
+    `/api/repos/${encodeURIComponent(repoId)}/search?${params.toString()}`,
+    { cache: 'no-store' }
   );
   return parseResponse(res);
 }

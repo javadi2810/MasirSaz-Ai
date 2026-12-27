@@ -63,6 +63,49 @@ export function buildSafeProxyResponseHeaders(
   return headers;
 }
 
+export function rewriteRootRelativeCssUrls(css: string, basePrefix: string): string {
+  const normalizedBase = basePrefix.endsWith('/') ? basePrefix : `${basePrefix}/`;
+  return css.replace(
+    /url\(\s*(['"]?)\/(?!\/|api\/)([^'")]+)\1\s*\)/gi,
+    (_m, quote: string, rest: string) => `url(${quote}${normalizedBase}${rest}${quote})`
+  );
+}
+
+export function rewriteRootRelativeHtmlUrls(html: string, basePrefix: string): string {
+  const normalizedBase = basePrefix.endsWith('/') ? basePrefix : `${basePrefix}/`;
+  let out = html.replace(
+    /\b(href|src|poster|action)=(["'])\/(?!\/|api\/|#)([^"']*)\2/gi,
+    (match, attr: string, quote: string, rest: string) => {
+      // Preserve pure root anchor href="/" -> base directory
+      if (!rest && attr.toLowerCase() === 'href') {
+        return `${attr}=${quote}${normalizedBase}${quote}`;
+      }
+      if (!rest) return match;
+      return `${attr}=${quote}${normalizedBase}${rest}${quote}`;
+    }
+  );
+  // Rewrite inline CSS url('/...')
+  out = out.replace(
+    /(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi,
+    (_m, open: string, body: string, close: string) =>
+      `${open}${rewriteRootRelativeCssUrls(body, normalizedBase)}${close}`
+  );
+  // Rewrite srcset entries starting with /
+  out = out.replace(
+    /\bsrcset=(["'])([^"']+)\1/gi,
+    (_m, quote: string, list: string) => {
+      const rewritten = list
+        .split(',')
+        .map((part) =>
+          part.replace(/^\s*\/(?!\/|api\/)(\S+)/, (_pm, urlPart: string) => ` ${normalizedBase}${urlPart}`)
+        )
+        .join(',');
+      return `srcset=${quote}${rewritten.trim()}${quote}`;
+    }
+  );
+  return out;
+}
+
 /**
  * Serves a sandboxed, symlink-confined static preview file for a cloned repository.
  */
@@ -78,13 +121,20 @@ export async function handleStaticPreviewRequest(
       res.status(404).send('فایل پیش‌نمایش یافت نشد.');
       return;
     }
+    const baseHref = `/api/repos/${encodeURIComponent(repoId)}/preview-static/`;
     res.setHeader('Content-Type', resolved.mimeType);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'no-store');
     if (resolved.isHtml) {
-      const html = await fs.promises.readFile(resolved.filePath, 'utf-8');
-      const baseTag = `<base href="/api/repos/${encodeURIComponent(repoId)}/preview-static/">`;
-      res.send(injectPreviewHead(html, `${baseTag}${PREVIEW_MONITOR_SCRIPT}`));
+      const rawHtml = await fs.promises.readFile(resolved.filePath, 'utf-8');
+      const rewritten = rewriteRootRelativeHtmlUrls(rawHtml, baseHref);
+      const baseTag = `<base href="${baseHref}">`;
+      res.send(injectPreviewHead(rewritten, `${baseTag}${PREVIEW_MONITOR_SCRIPT}`));
+      return;
+    }
+    if (resolved.filePath.toLowerCase().endsWith('.css')) {
+      const rawCss = await fs.promises.readFile(resolved.filePath, 'utf-8');
+      res.send(rewriteRootRelativeCssUrls(rawCss, baseHref));
       return;
     }
     res.sendFile(resolved.filePath);

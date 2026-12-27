@@ -219,6 +219,334 @@ export async function saveRepoFile(
   };
 }
 
+const MAX_BINARY_EDIT_BYTES = 8 * 1024 * 1024;
+const ALLOWED_BINARY_UPLOAD_EXTS = new Set([
+  '.png', '.jpg', '.jpeg', '.webp', '.gif', '.avif', '.ico', '.bmp', '.svg',
+  '.pdf', '.mp3', '.wav', '.ogg', '.m4a', '.mp4', '.webm',
+  '.woff', '.woff2', '.ttf', '.otf', '.eot',
+  '.json', '.txt', '.md', '.csv', '.xml', '.yaml', '.yml',
+  '.html', '.htm', '.css', '.scss', '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx',
+]);
+
+function isProtectedRepoPath(normalizedRel: string): boolean {
+  if (!normalizedRel) return true;
+  const parts = normalizedRel.split('/');
+  if (parts.some((p) => !p || p === '.' || p === '..' || p.toLowerCase() === '.git')) {
+    return true;
+  }
+  if (normalizedRel === '.masirsaz-meta.json' || normalizedRel.startsWith('.masirsaz-meta.json/')) {
+    return true;
+  }
+  return false;
+}
+
+export async function saveRepoBinaryFile(
+  repoId: string,
+  relPath: string,
+  buffer: Buffer
+): Promise<{ path: string; size: number; savedAt: string }> {
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+    throw new Error('داده فایل خالی یا نامعتبر است.');
+  }
+  if (buffer.length > MAX_BINARY_EDIT_BYTES) {
+    throw new Error('حجم فایل بیش از حد مجاز (۸ مگابایت) است.');
+  }
+  const { repoDir, filePath, normalizedRel } = resolveSafeFileInRepo(repoId, relPath);
+  if (isProtectedRepoPath(normalizedRel) || isSensitiveRepoFile(normalizedRel)) {
+    throw new Error('نوشتن روی این مسیر مجاز نیست.');
+  }
+  const ext = path.extname(normalizedRel).toLowerCase();
+  if (ext && !ALLOWED_BINARY_UPLOAD_EXTS.has(ext)) {
+    throw new Error(`پسوند فایل «${ext}» برای آپلود یا ذخیره باینری مجاز نیست.`);
+  }
+
+  await fs.access(repoDir);
+  await assertNoSymlinkInPath(repoDir, normalizedRel);
+
+  const parentDir = path.dirname(filePath);
+  if (parentDir !== repoDir && !parentDir.startsWith(repoDir + path.sep)) {
+    throw new Error('مسیر پوشه خارج از محدوده ریپازیتوری است.');
+  }
+  await fs.mkdir(parentDir, { recursive: true });
+
+  const tmpPath = path.join(parentDir, `.tmp_bin_${crypto.randomBytes(6).toString('hex')}`);
+  try {
+    await fs.writeFile(tmpPath, buffer);
+    await fs.rename(tmpPath, filePath);
+  } catch (err) {
+    await fs.rm(tmpPath, { force: true }).catch(() => undefined);
+    throw err;
+  }
+
+  await touchRepoMetaUpdatedAt(repoDir);
+  invalidateRepoContextCache(repoId);
+  return {
+    path: normalizedRel,
+    size: buffer.length,
+    savedAt: new Date().toISOString(),
+  };
+}
+
+export async function createRepoFolder(
+  repoId: string,
+  relPath: string
+): Promise<{ path: string }> {
+  const { repoDir, filePath, normalizedRel } = resolveSafeFileInRepo(repoId, relPath);
+  if (isProtectedRepoPath(normalizedRel)) {
+    throw new Error('نام یا مسیر پوشه غیرمجاز است.');
+  }
+  await fs.access(repoDir);
+  await assertNoSymlinkInPath(repoDir, normalizedRel);
+  await fs.mkdir(filePath, { recursive: true });
+  await touchRepoMetaUpdatedAt(repoDir);
+  invalidateRepoContextCache(repoId);
+  return { path: normalizedRel };
+}
+
+export async function deleteRepoEntry(
+  repoId: string,
+  relPath: string
+): Promise<{ path: string; type: 'file' | 'dir' }> {
+  const { repoDir, filePath, normalizedRel } = resolveSafeFileInRepo(repoId, relPath);
+  if (isProtectedRepoPath(normalizedRel) || isSensitiveRepoFile(normalizedRel)) {
+    throw new Error('حذف این مسیر مجاز نیست.');
+  }
+  await fs.access(repoDir);
+  const st = await fs.lstat(filePath).catch((err) => {
+    if ((err as { code?: string })?.code === 'ENOENT') {
+      throw new Error('فایل یا پوشه مورد نظر یافت نشد.');
+    }
+    throw err;
+  });
+  if (st.isSymbolicLink()) {
+    await fs.unlink(filePath);
+    invalidateRepoContextCache(repoId);
+    return { path: normalizedRel, type: 'file' };
+  }
+  const realRepo = await fs.realpath(repoDir);
+  const realTarget = await fs.realpath(filePath);
+  if (realTarget === realRepo || !realTarget.startsWith(realRepo + path.sep)) {
+    throw new Error('حذف مسیر خارج از محدوده ریپازیتوری مجاز نیست.');
+  }
+  const type: 'file' | 'dir' = st.isDirectory() ? 'dir' : 'file';
+  await fs.rm(filePath, { recursive: true, force: false });
+  await touchRepoMetaUpdatedAt(repoDir);
+  invalidateRepoContextCache(repoId);
+  return { path: normalizedRel, type };
+}
+
+async function resolveUniqueCopyPath(repoDir: string, normalizedRel: string): Promise<{ filePath: string; normalizedRel: string }> {
+  const candidate = path.resolve(repoDir, normalizedRel);
+  const existsInitial = await fs.lstat(candidate).then(() => true).catch(() => false);
+  if (!existsInitial) {
+    return { filePath: candidate, normalizedRel };
+  }
+  const dir = path.posix.dirname(normalizedRel);
+  const base = path.posix.basename(normalizedRel);
+  const dotIdx = base.lastIndexOf('.');
+  const stem = dotIdx > 0 ? base.slice(0, dotIdx) : base;
+  const ext = dotIdx > 0 ? base.slice(dotIdx) : '';
+
+  for (let i = 1; i <= 50; i += 1) {
+    const suffix = i === 1 ? ' copy' : ` copy ${i}`;
+    const nextName = `${stem}${suffix}${ext}`;
+    const nextRel = dir && dir !== '.' ? `${dir}/${nextName}` : nextName;
+    const nextFull = path.resolve(repoDir, nextRel);
+    if (!nextFull.startsWith(repoDir + path.sep)) break;
+    const taken = await fs.lstat(nextFull).then(() => true).catch(() => false);
+    if (!taken) {
+      return { filePath: nextFull, normalizedRel: nextRel };
+    }
+  }
+  throw new Error('نام جایگزین یکتا برای کپی پیدا نشد.');
+}
+
+export async function renameRepoEntry(
+  repoId: string,
+  fromRelPath: string,
+  toRelPath: string
+): Promise<{ fromPath: string; toPath: string; type: 'file' | 'dir' }> {
+  const from = resolveSafeFileInRepo(repoId, fromRelPath);
+  const to = resolveSafeFileInRepo(repoId, toRelPath);
+  if (isProtectedRepoPath(from.normalizedRel) || isProtectedRepoPath(to.normalizedRel)) {
+    throw new Error('تغییر نام یا انتقال این مسیر مجاز نیست.');
+  }
+  if (isSensitiveRepoFile(from.normalizedRel) || isSensitiveRepoFile(to.normalizedRel)) {
+    throw new Error('تغییر نام فایل‌های حساس مجاز نیست.');
+  }
+  if (from.normalizedRel === to.normalizedRel) {
+    const st = await fs.lstat(from.filePath);
+    return { fromPath: from.normalizedRel, toPath: to.normalizedRel, type: st.isDirectory() ? 'dir' : 'file' };
+  }
+  // Prevent moving a folder inside itself
+  if (to.normalizedRel.startsWith(`${from.normalizedRel}/`)) {
+    throw new Error('نمی‌توان یک پوشه را به داخل خودش منتقل کرد.');
+  }
+
+  await fs.access(from.repoDir);
+  await assertNoSymlinkInPath(from.repoDir, from.normalizedRel);
+  await assertNoSymlinkInPath(to.repoDir, to.normalizedRel);
+
+  const srcStat = await fs.lstat(from.filePath).catch(() => {
+    throw new Error('فایل یا پوشه مبدأ یافت نشد.');
+  });
+  const isCaseOnlyRename = from.normalizedRel.toLowerCase() === to.normalizedRel.toLowerCase();
+  if (!isCaseOnlyRename) {
+    const dstExists = await fs.lstat(to.filePath).then(() => true).catch(() => false);
+    if (dstExists) {
+      throw new Error(`مسیر «${to.normalizedRel}» از قبل وجود دارد.`);
+    }
+  }
+
+  const parentDir = path.dirname(to.filePath);
+  if (parentDir !== to.repoDir && !parentDir.startsWith(to.repoDir + path.sep)) {
+    throw new Error('مسیر مقصد خارج از محدوده ریپازیتوری است.');
+  }
+  await fs.mkdir(parentDir, { recursive: true });
+  await fs.rename(from.filePath, to.filePath);
+  await touchRepoMetaUpdatedAt(from.repoDir);
+  invalidateRepoContextCache(repoId);
+  return {
+    fromPath: from.normalizedRel,
+    toPath: to.normalizedRel,
+    type: srcStat.isDirectory() ? 'dir' : 'file',
+  };
+}
+
+export async function copyRepoEntry(
+  repoId: string,
+  fromRelPath: string,
+  toRelPath: string,
+  opts?: { autoRename?: boolean }
+): Promise<{ fromPath: string; toPath: string; type: 'file' | 'dir' }> {
+  const from = resolveSafeFileInRepo(repoId, fromRelPath);
+  const to = resolveSafeFileInRepo(repoId, toRelPath);
+  if (isProtectedRepoPath(from.normalizedRel) || isProtectedRepoPath(to.normalizedRel)) {
+    throw new Error('کپی این مسیر مجاز نیست.');
+  }
+  if (isSensitiveRepoFile(from.normalizedRel) || isSensitiveRepoFile(to.normalizedRel)) {
+    throw new Error('کپی فایل‌های حساس مجاز نیست.');
+  }
+  if (to.normalizedRel.startsWith(`${from.normalizedRel}/`)) {
+    throw new Error('نمی‌توان یک پوشه را داخل خودش کپی کرد.');
+  }
+
+  await fs.access(from.repoDir);
+  await assertNoSymlinkInPath(from.repoDir, from.normalizedRel);
+  const srcStat = await fs.lstat(from.filePath).catch(() => {
+    throw new Error('فایل یا پوشه مبدأ یافت نشد.');
+  });
+
+  const target = opts?.autoRename !== false
+    ? await resolveUniqueCopyPath(to.repoDir, to.normalizedRel)
+    : { filePath: to.filePath, normalizedRel: to.normalizedRel };
+
+  if (opts?.autoRename === false) {
+    const dstExists = await fs.lstat(target.filePath).then(() => true).catch(() => false);
+    if (dstExists) {
+      throw new Error(`مسیر «${target.normalizedRel}» از قبل وجود دارد.`);
+    }
+  }
+
+  await assertNoSymlinkInPath(to.repoDir, target.normalizedRel);
+  const parentDir = path.dirname(target.filePath);
+  if (parentDir !== to.repoDir && !parentDir.startsWith(to.repoDir + path.sep)) {
+    throw new Error('مسیر مقصد خارج از محدوده ریپازیتوری است.');
+  }
+  await fs.mkdir(parentDir, { recursive: true });
+
+  await fs.cp(from.filePath, target.filePath, {
+    recursive: true,
+    errorOnExist: true,
+    force: false,
+    dereference: false,
+    filter: (src) => {
+      const base = path.basename(src);
+      return base !== '.git' && base !== '.masirsaz-meta.json' && base !== 'node_modules';
+    },
+  });
+
+  await touchRepoMetaUpdatedAt(from.repoDir);
+  invalidateRepoContextCache(repoId);
+  return {
+    fromPath: from.normalizedRel,
+    toPath: target.normalizedRel,
+    type: srcStat.isDirectory() ? 'dir' : 'file',
+  };
+}
+
+export interface RepoSearchMatch {
+  path: string;
+  line: number;
+  column: number;
+  preview: string;
+}
+
+export async function searchRepoFiles(
+  repoId: string,
+  query: string,
+  opts?: { caseSensitive?: boolean; maxResults?: number }
+): Promise<{ matches: RepoSearchMatch[]; truncated: boolean; scannedFiles: number }> {
+  const cleanQuery = String(query || '').trim();
+  if (!cleanQuery) {
+    return { matches: [], truncated: false, scannedFiles: 0 };
+  }
+  const repoDir = resolveSafeRepoDir(repoId);
+  await fs.access(repoDir);
+
+  const caseSensitive = Boolean(opts?.caseSensitive);
+  const needle = caseSensitive ? cleanQuery : cleanQuery.toLowerCase();
+  const maxResults = Math.min(Math.max(10, opts?.maxResults ?? 120), 300);
+  const matches: RepoSearchMatch[] = [];
+  let truncated = false;
+  let scannedFiles = 0;
+
+  async function walk(currentDir: string, relDir: string, depth: number): Promise<void> {
+    if (truncated || depth > 10 || scannedFiles >= 600) return;
+    const entries = await fs.readdir(currentDir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (truncated || scannedFiles >= 600) return;
+      if (entry.isSymbolicLink()) continue;
+      if (entry.name === '.masirsaz-meta.json') continue;
+      const full = path.join(currentDir, entry.name);
+      const rel = relDir ? `${relDir}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (ZIP_IGNORED_DIRS.has(entry.name)) continue;
+        await walk(full, rel, depth + 1);
+      } else if (entry.isFile()) {
+        if (isSensitiveRepoFile(rel) || shouldSkipZipFile(entry.name)) continue;
+        const st = await fs.stat(full).catch(() => null);
+        if (!st || st.size > 350_000) continue;
+        const buf = await fs.readFile(full).catch(() => null);
+        if (!buf || buf.subarray(0, 2048).includes(0)) continue;
+        scannedFiles += 1;
+        const text = buf.toString('utf-8');
+        const lines = text.split('\n');
+        for (let i = 0; i < lines.length; i += 1) {
+          const lineText = lines[i];
+          const haystack = caseSensitive ? lineText : lineText.toLowerCase();
+          const idx = haystack.indexOf(needle);
+          if (idx !== -1) {
+            matches.push({
+              path: rel,
+              line: i + 1,
+              column: idx + 1,
+              preview: lineText.trim().slice(0, 180),
+            });
+            if (matches.length >= maxResults) {
+              truncated = true;
+              return;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  await walk(repoDir, '', 0);
+  return { matches, truncated, scannedFiles };
+}
+
 export async function getRepoWorkingTreeChanges(
   repoId: string,
   opts?: { skipHeadHash?: boolean }
