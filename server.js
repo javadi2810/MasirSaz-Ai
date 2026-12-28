@@ -2934,6 +2934,201 @@ import crypto2 from "node:crypto";
 import { GoogleGenAI } from "@google/genai";
 
 // src/lib/aiKeyConfig.ts
+var KNOWN_GATEWAY_RULES = [
+  {
+    id: "tokenharbor",
+    label: "Token Harbor",
+    hosts: ["tokenharbor.ai", "www.tokenharbor.ai", "api.tokenharbor.ai"],
+    baseUrl: "https://tokenharbor.ai/v1",
+    keyPrefixes: ["thk_"]
+  },
+  {
+    id: "numes",
+    label: "Numes AI",
+    hosts: ["numes.ai", "www.numes.ai", "api.numes.ai"],
+    baseUrl: "https://api.numes.ai/api/v1"
+  },
+  {
+    id: "coarena",
+    label: "Coarena",
+    hosts: ["coarena.ai", "www.coarena.ai", "api.coarena.ai"],
+    baseUrl: "https://coarena.ai/api/v1"
+  },
+  {
+    id: "dahl",
+    label: "Dahl Inference",
+    hosts: ["inference.dahl.global", "dahl.global", "www.dahl.global"],
+    baseUrl: "https://inference.dahl.global/v1"
+  },
+  {
+    id: "xingchi",
+    label: "Xingchi API",
+    hosts: ["xingchiapi.com", "www.xingchiapi.com", "api.xingchiapi.com"],
+    baseUrl: "https://api.xingchiapi.com/v1"
+  },
+  {
+    id: "opencode",
+    label: "OpenCode Zen",
+    hosts: ["opencode.ai", "www.opencode.ai"],
+    baseUrl: "https://opencode.ai/zen/v1"
+  },
+  {
+    id: "openrouter",
+    label: "OpenRouter",
+    hosts: ["openrouter.ai", "www.openrouter.ai"],
+    baseUrl: "https://openrouter.ai/api/v1",
+    keyPrefixes: ["sk-or-"],
+    defaultModel: "openrouter/free"
+  },
+  {
+    id: "groq",
+    label: "Groq",
+    hosts: ["api.groq.com", "console.groq.com"],
+    baseUrl: "https://api.groq.com/openai/v1",
+    keyPrefixes: ["gsk_"],
+    defaultModel: "openai/gpt-oss-120b"
+  },
+  {
+    id: "deepseek",
+    label: "DeepSeek",
+    hosts: ["api.deepseek.com", "platform.deepseek.com"],
+    baseUrl: "https://api.deepseek.com/v1",
+    defaultModel: "deepseek-flash"
+  },
+  {
+    id: "vercel",
+    label: "Vercel AI Gateway",
+    hosts: ["ai-gateway.vercel.sh"],
+    baseUrl: "https://ai-gateway.vercel.sh/v1",
+    keyPrefixes: ["vck_"],
+    defaultModel: "openai/gpt-oss-120b"
+  },
+  {
+    id: "cerebras",
+    label: "Cerebras",
+    hosts: ["api.cerebras.ai", "cloud.cerebras.ai"],
+    baseUrl: "https://api.cerebras.ai/v1",
+    keyPrefixes: ["csk-"],
+    defaultModel: "gpt-oss-120b"
+  },
+  {
+    id: "sambanova",
+    label: "SambaNova",
+    hosts: ["api.sambanova.ai", "cloud.sambanova.ai"],
+    baseUrl: "https://api.sambanova.ai/v1",
+    defaultModel: "gpt-oss-120b"
+  },
+  {
+    id: "freemodel",
+    label: "FreeModel",
+    hosts: ["freemodel.in", "www.freemodel.in"],
+    baseUrl: "https://freemodel.in/v1",
+    defaultModel: "gpt-6-luna"
+  },
+  {
+    id: "xai",
+    label: "xAI (Grok)",
+    hosts: ["api.x.ai"],
+    baseUrl: "https://api.x.ai/v1",
+    keyPrefixes: ["xai-"]
+  },
+  {
+    id: "fireworks",
+    label: "Fireworks AI",
+    hosts: ["api.fireworks.ai"],
+    baseUrl: "https://api.fireworks.ai/inference/v1",
+    keyPrefixes: ["fw_"]
+  },
+  {
+    id: "nvidia",
+    label: "NVIDIA NIM",
+    hosts: ["integrate.api.nvidia.com"],
+    baseUrl: "https://integrate.api.nvidia.com/v1",
+    keyPrefixes: ["nvapi-"]
+  },
+  {
+    id: "together",
+    label: "Together AI",
+    hosts: ["api.together.xyz"],
+    baseUrl: "https://api.together.xyz/v1"
+  },
+  {
+    id: "mistral",
+    label: "Mistral",
+    hosts: ["api.mistral.ai"],
+    baseUrl: "https://api.mistral.ai/v1"
+  },
+  {
+    id: "siliconflow",
+    label: "SiliconFlow",
+    hosts: ["api.siliconflow.cn", "api.siliconflow.com"],
+    baseUrl: "https://api.siliconflow.com/v1",
+    rewriteHost: false
+  }
+];
+var NON_API_SEGMENTS_RE = /^(docs?|documentation|dashboard|settings?|api-keys?|keys?|tokens?|console|login|signin|sign-in|signup|sign-up|register|pricing|models|overview|account|profile|billing|usage|playground|chat|apis?|home|welcome|app|en|fa|zh|ja|ko|reference|guides?|quickstart|start|intro)$/i;
+function findKnownGatewayByHost(hostname) {
+  const h = String(hostname || "").trim().toLowerCase();
+  if (!h) return void 0;
+  return KNOWN_GATEWAY_RULES.find((rule) => rule.hosts.includes(h));
+}
+function isUnsupportedWorkspaceHost(hostname) {
+  const h = String(hostname || "").trim().toLowerCase();
+  if (h === "quick.aws.com" || h.endsWith(".quick.aws.com")) {
+    return "\u0622\u062F\u0631\u0633 quick.aws.com \u06CC\u06A9 \u0645\u062D\u06CC\u0637 \u0648\u0628 \u06A9\u0627\u0631\u06CC AWS Quick \u0627\u0633\u062A \u0648 API \u0645\u0633\u062A\u0642\u06CC\u0645 \u0633\u0627\u0632\u06AF\u0627\u0631 \u0628\u0627 OpenAI \u0646\u062F\u0627\u0631\u062F. \u0628\u0631\u0627\u06CC \u0627\u062A\u0635\u0627\u0644 \u0645\u062F\u0644\u200C\u0647\u0627\u06CC AWS \u0627\u0632 \u0622\u062F\u0631\u0633 \u0645\u0646\u0637\u0642\u0647\u200C\u0627\u06CC Amazon Bedrock \u06CC\u0627 SageMaker \u0645\u0627\u0646\u0646\u062F https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1 \u0647\u0645\u0631\u0627\u0647 \u0628\u0627 \u062A\u0648\u06A9\u0646 Bearer \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u06A9\u0646\u06CC\u062F.";
+  }
+  return null;
+}
+function stripNonApiPathSegments(rawPathname) {
+  const cleaned = String(rawPathname || "").replace(/\/+$/, "");
+  if (!cleaned || cleaned === "/") return "";
+  if (/(\/v\d|\/openai|\/zen|\/chat\/completions)/i.test(cleaned)) {
+    return cleaned;
+  }
+  const parts = cleaned.split("/").filter(Boolean);
+  while (parts.length > 0 && NON_API_SEGMENTS_RE.test(parts[parts.length - 1])) {
+    parts.pop();
+  }
+  return parts.length > 0 ? `/${parts.join("/")}` : "";
+}
+function resolveKnownGatewayUrl(parsed) {
+  const host = parsed.hostname.toLowerCase();
+  const pathname = parsed.pathname.replace(/\/+$/, "");
+  if (pathname.endsWith("/chat/completions")) {
+    parsed.pathname = pathname;
+    return parsed.toString().replace(/\/+$/, "");
+  }
+  const rule = findKnownGatewayByHost(host);
+  if (rule) {
+    if (/(^|\/)(v\d|openai\/v\d|zen\/v\d|inference\/v\d)/i.test(pathname)) {
+      parsed.pathname = pathname;
+      return parsed.toString().replace(/\/+$/, "");
+    }
+    const target = new URL(rule.baseUrl);
+    if (rule.rewriteHost === false) {
+      target.hostname = host;
+    }
+    return target.toString().replace(/\/+$/, "");
+  }
+  if (host === "api.openai.com" && (!pathname || pathname === "/" || stripNonApiPathSegments(pathname) === "")) {
+    parsed.pathname = "/v1";
+    parsed.search = "";
+    parsed.hash = "";
+    return parsed.toString().replace(/\/+$/, "");
+  }
+  const stripped = stripNonApiPathSegments(pathname);
+  parsed.pathname = stripped;
+  if (stripped !== pathname) {
+    parsed.search = "";
+    parsed.hash = "";
+  }
+  return parsed.toString().replace(/\/+$/, "");
+}
+function normalizeParallelKeyCount(raw, fallback = 1) {
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(1, Math.min(5, Math.round(num)));
+}
 var ZERO_WIDTH_RE2 = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
 function sanitizeApiKey(raw) {
   let cleaned = String(raw || "").replace(ZERO_WIDTH_RE2, "").replace(/\r?\n/g, "").trim();
@@ -3470,34 +3665,11 @@ function normalizeCustomBaseUrl(rawUrl) {
   if (isPrivateOrLocalHostname(parsed.hostname)) {
     throw new Error("\u0627\u062A\u0635\u0627\u0644 \u0628\u0647 \u0622\u062F\u0631\u0633\u200C\u0647\u0627\u06CC \u062F\u0627\u062E\u0644\u06CC \u06CC\u0627 \u0644\u0648\u06A9\u0627\u0644 \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A.");
   }
-  const host = parsed.hostname.toLowerCase();
-  let pathname = parsed.pathname.replace(/\/+$/, "");
-  const isFullEndpoint = pathname.endsWith("/chat/completions");
-  if (!isFullEndpoint) {
-    if (host === "cloud.sambanova.ai") {
-      parsed.hostname = "api.sambanova.ai";
-      parsed.search = "";
-      parsed.hash = "";
-      pathname = "/v1";
-    } else if ((host === "freemodel.in" || host === "www.freemodel.in") && (!pathname || pathname === "/" || pathname.startsWith("/dashboard"))) {
-      parsed.hostname = "freemodel.in";
-      parsed.search = "";
-      parsed.hash = "";
-      pathname = "/v1";
-    } else if (host === "api.groq.com" && (!pathname || pathname === "/")) {
-      pathname = "/openai/v1";
-    } else if (host === "api.groq.com" && pathname === "/openai") {
-      pathname = "/openai/v1";
-    } else if (host === "openrouter.ai" && (!pathname || pathname === "/")) {
-      pathname = "/api/v1";
-    } else if (host === "openrouter.ai" && pathname === "/api") {
-      pathname = "/api/v1";
-    } else if ((host === "api.deepseek.com" || host === "ai-gateway.vercel.sh" || host === "api.cerebras.ai" || host === "api.sambanova.ai" || host === "api.openai.com") && (!pathname || pathname === "/")) {
-      pathname = "/v1";
-    }
+  const workspaceError = isUnsupportedWorkspaceHost(parsed.hostname);
+  if (workspaceError) {
+    throw new Error(workspaceError);
   }
-  parsed.pathname = pathname;
-  return parsed.toString().replace(/\/+$/, "");
+  return resolveKnownGatewayUrl(parsed);
 }
 function validateCustomBaseUrl(rawUrl) {
   const cleaned = String(rawUrl || "").trim().replace(/\/+$/, "");
@@ -3578,6 +3750,7 @@ function extractAIConfigFromRequest(headers, bodyConfig) {
   const multiModelMode = rawMode === "synthesize" ? "synthesize" : "failover";
   const rawProfile = String(bodyConfig?.taskProfile || headers["x-ai-task-profile"] || "").trim();
   const taskProfile = rawProfile === "simple" || rawProfile === "coding" || rawProfile === "review" || rawProfile === "chat" || rawProfile === "roadmap" || rawProfile === "image" ? rawProfile : void 0;
+  const parallelKeyCount = bodyConfig?.parallelKeyCount !== void 0 ? normalizeParallelKeyCount(bodyConfig.parallelKeyCount, multiModelMode === "synthesize" ? 2 : 1) : void 0;
   return {
     provider,
     model,
@@ -3587,7 +3760,8 @@ function extractAIConfigFromRequest(headers, bodyConfig) {
     ...imageKeyPool.length > 0 ? { imageKeyPool } : {},
     hasExplicitImageKeys,
     multiModelMode,
-    taskProfile
+    taskProfile,
+    ...parallelKeyCount !== void 0 ? { parallelKeyCount } : {}
   };
 }
 var SERVER_GEMINI_PRIMARY = "gemini-3.5-flash-lite";
@@ -4118,7 +4292,12 @@ ${[text, mediaNote].filter(Boolean).join("\n")}`;
     await validateSafePublicUrl(base);
   }
   const endpoint = base.endsWith("/chat/completions") ? base : `${base}/chat/completions`;
-  const model = config.model?.trim() || (base.includes("api.groq.com") ? "openai/gpt-oss-120b" : base.includes("openrouter.ai") ? "openrouter/free" : base.includes("api.deepseek.com") ? "deepseek-flash" : base.includes("ai-gateway.vercel.sh") ? "openai/gpt-oss-120b" : base.includes("api.cerebras.ai") ? "gpt-oss-120b" : base.includes("api.sambanova.ai") ? "gpt-oss-120b" : base.includes("freemodel.in") ? "gpt-6-luna" : OPENAI_DEFAULT_MODEL);
+  const knownPresetModel = base.includes("api.groq.com") ? "openai/gpt-oss-120b" : base.includes("openrouter.ai") ? "openrouter/free" : base.includes("api.deepseek.com") ? "deepseek-flash" : base.includes("ai-gateway.vercel.sh") ? "openai/gpt-oss-120b" : base.includes("api.cerebras.ai") ? "gpt-oss-120b" : base.includes("api.sambanova.ai") ? "gpt-oss-120b" : base.includes("freemodel.in") ? "gpt-6-luna" : base.includes("api.openai.com") ? OPENAI_DEFAULT_MODEL : "";
+  let discoveredCustomModels = [];
+  if (!config.model?.trim() && !knownPresetModel && config.provider === "custom") {
+    discoveredCustomModels = await discoverOpenAICompatibleModels(base, apiKey, 5e3);
+  }
+  const model = config.model?.trim() || knownPresetModel || discoveredCustomModels[0] || OPENAI_DEFAULT_MODEL;
   const modelCandidates = (() => {
     const out = [];
     const add = (m) => {
@@ -4194,6 +4373,9 @@ ${[text, mediaNote].filter(Boolean).join("\n")}`;
       return out;
     }
     add(model);
+    for (const dm of discoveredCustomModels) {
+      add(dm);
+    }
     return out;
   })();
   const openAIMessages = normalizedMessages.map((m) => {
@@ -4390,9 +4572,10 @@ async function runAITextWithMeta(params) {
     throw new Error("\u0647\u06CC\u0686 \u06A9\u0644\u06CC\u062F \u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC \u0641\u0639\u0627\u0644\u06CC \u0628\u0631\u0627\u06CC \u067E\u0627\u0633\u062E \u0645\u062A\u0646\u06CC \u062A\u0646\u0638\u06CC\u0645 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.");
   }
   const attempts = [];
-  const useCouncil = params.allowCouncil === true && params.config.multiModelMode === "synthesize" && candidates.length >= 2;
+  const requestedParallel = params.config.parallelKeyCount !== void 0 ? normalizeParallelKeyCount(params.config.parallelKeyCount, 2) : 3;
+  const useCouncil = params.allowCouncil === true && params.config.multiModelMode === "synthesize" && requestedParallel >= 2 && candidates.length >= 2;
   if (useCouncil) {
-    const targetSuccesses = Math.min(3, candidates.length);
+    const targetSuccesses = Math.min(requestedParallel, candidates.length);
     const successes = [];
     let cursor = 0;
     const draftTimeout = Math.max(params.timeoutMs ?? 9e4, 9e4);
@@ -4488,6 +4671,550 @@ ${s.text.slice(0, 32e3)}`)
 async function runAIText(params) {
   const res = await runAITextWithMeta(params);
   return res.text;
+}
+var NON_CHAT_MODEL_RE = /(embed|rerank|whisper|transcribe|tts|speech|dall-e|imagen|flux|stable-diffusion|moderation|babbage|davinci|omni-moderation|audio-preview|realtime)/i;
+var FREE_MODEL_ID_RE = /(:free$|-free$|\/free$|\bfree\b)/i;
+function isZeroPrice(val) {
+  if (val === 0) return true;
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (!trimmed) return false;
+    const n = Number(trimmed);
+    return Number.isFinite(n) && n === 0;
+  }
+  return false;
+}
+function isFreeDiscoveredModel(entry) {
+  if (entry.isFree === true || entry.free === true || entry.is_free === true) return true;
+  if (String(entry.tier || "").toLowerCase() === "free") return true;
+  if (String(entry.access || "").toLowerCase() === "free") return true;
+  if (FREE_MODEL_ID_RE.test(entry.id)) return true;
+  if (entry.pricing && isZeroPrice(entry.pricing.prompt) && isZeroPrice(entry.pricing.completion)) {
+    return true;
+  }
+  if (entry.cost?.text?.input && entry.cost?.text?.output && isZeroPrice(entry.cost.text.input.price) && isZeroPrice(entry.cost.text.output.price)) {
+    return true;
+  }
+  if (entry.cost && isZeroPrice(entry.cost.input) && isZeroPrice(entry.cost.output)) {
+    return true;
+  }
+  return false;
+}
+function rankDiscoveredModels(entries, maxCount = 12) {
+  const deduped = /* @__PURE__ */ new Map();
+  for (const raw of entries) {
+    const id = String(raw.id || "").trim();
+    if (!id) continue;
+    if (!deduped.has(id)) deduped.set(id, { ...raw, id });
+  }
+  const all = [...deduped.values()];
+  const chatOnly = all.filter((e) => !NON_CHAT_MODEL_RE.test(e.id));
+  const pool = chatOnly.length > 0 ? chatOnly : all;
+  const score = (e) => {
+    const l = e.id.toLowerCase();
+    const free = isFreeDiscoveredModel(e);
+    const speedRank = l.includes("flash") && !l.includes("image") || l.includes("mini") || l.includes("lite") ? 0 : l.includes("deepseek") || l.includes("mimo") || l.includes("qwen") || l.includes("gemini") || l.includes("kimi") || l.includes("glm") ? 1 : l.includes("gpt-") || l.includes("claude") || l.includes("llama") || l.includes("mistral") ? 2 : 5;
+    if (free) return [0, speedRank];
+    if (l.includes("flash") && !l.includes("image")) return [1, speedRank];
+    if (l.includes("mini") || l.includes("small") || l.includes("nano") || l.includes("lite")) return [2, speedRank];
+    if (l.includes("gpt-") || l.includes("gemini") || l.includes("claude") || l.includes("deepseek")) return [3, speedRank];
+    if (l.includes("llama") || l.includes("qwen") || l.includes("mistral") || l.includes("glm")) return [4, speedRank];
+    return [10, speedRank];
+  };
+  return [...pool].sort((a, b) => {
+    const [sa1, sa2] = score(a);
+    const [sb1, sb2] = score(b);
+    return sa1 !== sb1 ? sa1 - sb1 : sa2 - sb2;
+  }).slice(0, maxCount).map((e) => e.id);
+}
+var MAX_DISCOVERED_MODELS = 500;
+async function discoverOpenAICompatibleModelsWithMeta(baseUrl, apiKey, timeoutMs = 7e3) {
+  const root = baseUrl.replace(/\/chat\/completions\/?$/i, "").replace(/\/+$/, "");
+  try {
+    const headers = {};
+    if (apiKey.trim()) {
+      headers.Authorization = `Bearer ${apiKey.trim()}`;
+    }
+    const res = await fetch(`${root}/models`, {
+      method: "GET",
+      redirect: "manual",
+      headers,
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+    if (!res.ok) {
+      return {
+        models: [],
+        freeModels: [],
+        totalCount: 0,
+        alternateBaseUrls: [],
+        statusCode: res.status
+      };
+    }
+    const json = await res.json().catch(() => null);
+    const rawList = [];
+    if (Array.isArray(json)) {
+      for (const item of json) {
+        if (item && typeof item === "object") rawList.push(item);
+      }
+    } else if (json && typeof json === "object") {
+      const obj = json;
+      const arr = Array.isArray(obj.data) ? obj.data : Array.isArray(obj.models) ? obj.models : [];
+      for (const item of arr) {
+        if (item && typeof item === "object") rawList.push(item);
+      }
+    }
+    const entries = [];
+    const altUrls = /* @__PURE__ */ new Set();
+    const freeIds = /* @__PURE__ */ new Set();
+    for (const item of rawList) {
+      const id = typeof item.id === "string" ? item.id.trim() : typeof item.name === "string" ? item.name.trim() : "";
+      if (!id) continue;
+      const apiMeta = item.api;
+      const chatBase = apiMeta?.["chat-completions"]?.base_url;
+      if (typeof chatBase === "string" && /^https:\/\//i.test(chatBase)) {
+        altUrls.add(chatBase.trim().replace(/\/+$/, ""));
+      }
+      const entry = {
+        id,
+        free: item.free === true || item.free_tier === true,
+        is_free: item.is_free === true,
+        isFree: item.isFree === true,
+        tier: typeof item.tier === "string" ? item.tier : void 0,
+        access: typeof item.access === "string" ? item.access : void 0,
+        pricing: item.pricing && typeof item.pricing === "object" ? item.pricing : void 0,
+        cost: item.cost && typeof item.cost === "object" ? item.cost : void 0
+      };
+      if (isFreeDiscoveredModel(entry)) {
+        freeIds.add(id);
+      }
+      entries.push(entry);
+    }
+    const rankedAll = rankDiscoveredModels(entries, MAX_DISCOVERED_MODELS);
+    const freeModels = rankedAll.filter((id) => freeIds.has(id));
+    return {
+      models: rankedAll,
+      freeModels,
+      totalCount: entries.length,
+      alternateBaseUrls: [...altUrls],
+      statusCode: res.status
+    };
+  } catch {
+    return { models: [], freeModels: [], totalCount: 0, alternateBaseUrls: [] };
+  }
+}
+async function discoverOpenAICompatibleModels(baseUrl, apiKey, timeoutMs = 6e3) {
+  const res = await discoverOpenAICompatibleModelsWithMeta(baseUrl, apiKey, timeoutMs);
+  return res.models.slice(0, 12);
+}
+async function syncCustomProviderModels(config) {
+  if (config.provider !== "custom" && config.provider !== "openai") {
+    throw new Error("\u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u062E\u0648\u062F\u06A9\u0627\u0631 \u0641\u0647\u0631\u0633\u062A \u0645\u062F\u0644\u200C\u0647\u0627 \u0628\u0631\u0627\u06CC \u0633\u0631\u0648\u06CC\u0633\u200C\u0647\u0627\u06CC \u0633\u0627\u0632\u06AF\u0627\u0631 \u0628\u0627 OpenAI \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0627\u0633\u062A.");
+  }
+  const apiKey = config.apiKey?.trim() || "";
+  if (!apiKey) {
+    throw new Error("\u06A9\u0644\u06CC\u062F API \u0648\u0627\u0631\u062F \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.");
+  }
+  const rawBaseUrl = config.provider === "openai" ? "https://api.openai.com/v1" : (config.baseUrl || "").trim();
+  if (!rawBaseUrl) {
+    throw new Error("\u0622\u062F\u0631\u0633 Base URL \u0648\u0627\u0631\u062F \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.");
+  }
+  const baseCandidates = config.provider === "openai" ? ["https://api.openai.com/v1"] : buildCustomBaseUrlCandidates(rawBaseUrl);
+  let lastStatus;
+  let lastCandidate = baseCandidates[0];
+  for (let cIdx = 0; cIdx < baseCandidates.length; cIdx += 1) {
+    const candidate = baseCandidates[cIdx];
+    lastCandidate = candidate;
+    try {
+      await validateSafePublicUrl(candidate);
+    } catch (ssrfErr) {
+      if (cIdx === 0) throw ssrfErr;
+      continue;
+    }
+    const discovery = await discoverOpenAICompatibleModelsWithMeta(candidate, apiKey, 9e3);
+    if (discovery.models.length > 0) {
+      return {
+        ok: true,
+        baseUrlUsed: candidate,
+        models: discovery.models,
+        freeModels: discovery.freeModels,
+        totalCount: discovery.totalCount || discovery.models.length
+      };
+    }
+    if (discovery.statusCode) {
+      lastStatus = discovery.statusCode;
+      if (discovery.statusCode === 401 || discovery.statusCode === 403) {
+        if (/\/v1(\/|$)/i.test(candidate) || cIdx === baseCandidates.length - 1) {
+          throw new Error(
+            `\u06A9\u0644\u06CC\u062F API \u062A\u0648\u0633\u0637 \u0633\u0631\u0648\u06CC\u0633 \u062F\u0631 ${candidate} \u0631\u062F \u0634\u062F (\u06A9\u062F ${discovery.statusCode}). \u06A9\u0644\u06CC\u062F \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F.`
+          );
+        }
+      }
+    }
+  }
+  if (lastStatus) {
+    throw new Error(
+      `\u0641\u0647\u0631\u0633\u062A \u0645\u062F\u0644\u200C\u0647\u0627 \u0627\u0632 ${lastCandidate}/models \u062F\u0631\u06CC\u0627\u0641\u062A \u0646\u0634\u062F (\u06A9\u062F ${lastStatus}). \u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u06CC\u062F \u0646\u0627\u0645 \u0645\u062F\u0644 \u0631\u0627 \u062F\u0633\u062A\u06CC \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F.`
+    );
+  }
+  throw new Error(
+    `\u0633\u0631\u0648\u06CC\u0633 ${lastCandidate} \u0641\u0647\u0631\u0633\u062A \u0645\u062F\u0644\u06CC \u062F\u0631 \u0645\u0633\u06CC\u0631 /models \u0628\u0631\u0646\u06AF\u0631\u062F\u0627\u0646\u062F. \u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u06CC\u062F \u0646\u0627\u0645 \u0645\u062F\u0644 \u0631\u0627 \u062F\u0633\u062A\u06CC \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F.`
+  );
+}
+var MAX_PRUNE_MODELS_BATCH = 150;
+var PRUNE_CONCURRENCY = 6;
+async function probeOpenAICompatibleModel(baseUrl, apiKey, modelId, timeoutMs = 9e3) {
+  const endpoint = baseUrl.endsWith("/chat/completions") ? baseUrl : `${baseUrl.replace(/\/+$/, "")}/chat/completions`;
+  const doPost = async (withMaxTokens) => {
+    const body = {
+      model: modelId,
+      messages: [{ role: "user", content: "ok" }]
+    };
+    if (withMaxTokens) body.max_tokens = 4;
+    return fetch(endpoint, {
+      method: "POST",
+      redirect: "manual",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+  };
+  try {
+    let res = await doPost(true);
+    if (res.status === 400) {
+      const firstBody = await res.json().catch(() => null);
+      const msg = extractErrorMessageFromJson(firstBody, "").toLowerCase();
+      if (msg.includes("max_tokens") || msg.includes("max_completion_tokens")) {
+        res = await doPost(false);
+      } else {
+        return {
+          status: "failed",
+          statusCode: 400,
+          reason: extractErrorMessageFromJson(firstBody, "HTTP 400").slice(0, 120)
+        };
+      }
+    }
+    if (res.status === 429) {
+      return { status: "rate_limited", statusCode: 429, reason: "HTTP 429 (\u0645\u062D\u062F\u0648\u062F\u06CC\u062A \u0645\u0648\u0642\u062A)" };
+    }
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => null);
+      const errText = extractErrorMessageFromJson(errBody, `HTTP ${res.status}`);
+      return {
+        status: "failed",
+        statusCode: res.status,
+        reason: `HTTP ${res.status}: ${errText}`.slice(0, 140)
+      };
+    }
+    const data = await res.json().catch(() => null);
+    if (data && Array.isArray(data.choices) && data.choices.length > 0) {
+      return { status: "working", statusCode: res.status };
+    }
+    return { status: "failed", statusCode: res.status, reason: "\u067E\u0627\u0633\u062E \u062E\u0627\u0644\u06CC \u0627\u0632 \u0645\u062F\u0644" };
+  } catch (err) {
+    const isTimeout = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
+    return {
+      status: "failed",
+      reason: isTimeout ? "\u0632\u0645\u0627\u0646 \u067E\u0627\u0633\u062E \u062A\u0645\u0627\u0645 \u0634\u062F (Timeout)" : err instanceof Error ? err.message.slice(0, 100) : "\u062E\u0637\u0627\u06CC \u0634\u0628\u06A9\u0647"
+    };
+  }
+}
+async function pruneWorkingModels(config, requestedModels) {
+  if (config.provider !== "custom" && config.provider !== "openai") {
+    const single = await testAIConnectionWithDetails(config);
+    const activeModel = single.modelUsed || config.model?.trim() || "";
+    return {
+      ok: true,
+      baseUrlUsed: single.baseUrlUsed || "",
+      testedCount: 1,
+      workingModels: activeModel ? [activeModel] : [],
+      rateLimitedModels: [],
+      removedModels: [],
+      allFailed: false
+    };
+  }
+  const apiKey = config.apiKey?.trim() || "";
+  if (!apiKey) {
+    throw new Error("\u06A9\u0644\u06CC\u062F API \u0648\u0627\u0631\u062F \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.");
+  }
+  const rawBaseUrl = config.provider === "openai" ? "https://api.openai.com/v1" : (config.baseUrl || "").trim();
+  if (!rawBaseUrl) {
+    throw new Error("\u0622\u062F\u0631\u0633 Base URL \u0648\u0627\u0631\u062F \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.");
+  }
+  let baseUrlUsed = config.provider === "openai" ? "https://api.openai.com/v1" : buildCustomBaseUrlCandidates(rawBaseUrl)[0];
+  await validateSafePublicUrl(baseUrlUsed);
+  let candidates = Array.isArray(requestedModels) ? [...new Set(requestedModels.map((m) => String(m || "").trim()).filter(Boolean))] : [];
+  if (candidates.length === 0) {
+    const synced = await syncCustomProviderModels(config);
+    baseUrlUsed = synced.baseUrlUsed;
+    candidates = synced.models;
+  }
+  if (candidates.length === 0) {
+    throw new Error("\u0645\u062F\u0644\u06CC \u0628\u0631\u0627\u06CC \u062A\u0633\u062A \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F.");
+  }
+  candidates = candidates.slice(0, MAX_PRUNE_MODELS_BATCH);
+  const workingModels = [];
+  const rateLimitedModels = [];
+  const removedModels = [];
+  let sawInvalidKeyAuth = false;
+  let invalidKeyMsg = "";
+  for (let start = 0; start < candidates.length; start += PRUNE_CONCURRENCY) {
+    const wave = candidates.slice(start, start + PRUNE_CONCURRENCY);
+    const results = await Promise.all(
+      wave.map(async (modelId) => ({
+        modelId,
+        outcome: await probeOpenAICompatibleModel(baseUrlUsed, apiKey, modelId)
+      }))
+    );
+    let waveAll401 = results.length > 0;
+    for (const { modelId, outcome } of results) {
+      if (outcome.status === "working") {
+        workingModels.push(modelId);
+        waveAll401 = false;
+      } else if (outcome.status === "rate_limited") {
+        rateLimitedModels.push(modelId);
+        waveAll401 = false;
+      } else {
+        if (outcome.statusCode !== 401) waveAll401 = false;
+        removedModels.push({
+          id: modelId,
+          ...outcome.statusCode ? { statusCode: outcome.statusCode } : {},
+          reason: outcome.reason || "\u067E\u0627\u0633\u062E \u0646\u0627\u0645\u0648\u0641\u0642"
+        });
+        if (outcome.statusCode === 401 && !invalidKeyMsg) {
+          invalidKeyMsg = outcome.reason || "\u06A9\u0644\u06CC\u062F API \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A (401).";
+        }
+      }
+    }
+    if (start === 0 && waveAll401) {
+      sawInvalidKeyAuth = true;
+      break;
+    }
+  }
+  if (sawInvalidKeyAuth) {
+    throw new Error(`\u06A9\u0644\u06CC\u062F API \u062A\u0648\u0633\u0637 \u0633\u0631\u0648\u06CC\u0633 \u062F\u0631 ${baseUrlUsed} \u0631\u062F \u0634\u062F (401). ${invalidKeyMsg}`);
+  }
+  const allFailed = workingModels.length === 0 && rateLimitedModels.length === 0;
+  const primaryError = allFailed ? removedModels[0]?.reason || "\u0647\u06CC\u0686\u200C\u06A9\u062F\u0627\u0645 \u0627\u0632 \u0645\u062F\u0644\u200C\u0647\u0627 \u067E\u0627\u0633\u062E \u0645\u0639\u062A\u0628\u0631\u06CC \u0646\u062F\u0627\u062F\u0646\u062F." : void 0;
+  return {
+    ok: true,
+    baseUrlUsed,
+    testedCount: workingModels.length + rateLimitedModels.length + removedModels.length,
+    workingModels,
+    rateLimitedModels,
+    removedModels,
+    allFailed,
+    ...primaryError ? { primaryError } : {}
+  };
+}
+var AIConnectionTestError = class extends Error {
+  constructor(message, suggestedModels, meta) {
+    super(message);
+    this.name = "AIConnectionTestError";
+    if (suggestedModels && suggestedModels.length > 0) {
+      this.suggestedModels = suggestedModels;
+    }
+    if (meta?.discoveredModels && meta.discoveredModels.length > 0) {
+      this.discoveredModels = meta.discoveredModels;
+    }
+    if (meta?.freeModels && meta.freeModels.length > 0) {
+      this.freeModels = meta.freeModels;
+    }
+    if (meta?.totalModelsCount && meta.totalModelsCount > 0) {
+      this.totalModelsCount = meta.totalModelsCount;
+    }
+    if (meta?.baseUrlUsed) {
+      this.baseUrlUsed = meta.baseUrlUsed;
+    }
+  }
+};
+function buildCustomBaseUrlCandidates(rawUrl) {
+  const normalized = validateCustomBaseUrl(rawUrl);
+  const out = [normalized];
+  const push = (candidate) => {
+    const clean = candidate.replace(/\/+$/, "");
+    if (clean && !out.includes(clean)) out.push(clean);
+  };
+  try {
+    const parsed = new URL(normalized);
+    const pathname = parsed.pathname.replace(/\/+$/, "");
+    const host = parsed.hostname.toLowerCase();
+    const isKnown = Boolean(findKnownGatewayByHost(host));
+    if (!pathname.endsWith("/chat/completions") && !pathname.endsWith("/v1") && !pathname.includes("/v1beta") && !pathname.includes("/v2") && !pathname.includes("/openai")) {
+      push(`${parsed.origin}${pathname}/v1`);
+      push(`${parsed.origin}${pathname}/api/v1`);
+    }
+    if (!isKnown && !pathname.endsWith("/chat/completions")) {
+      push(`${parsed.origin}/v1`);
+      push(`${parsed.origin}/api/v1`);
+      if (!host.startsWith("api.") && !host.startsWith("inference.") && !host.startsWith("ai-gateway.") && !host.startsWith("integrate.")) {
+        const bareHost = host.replace(/^www\./, "");
+        push(`${parsed.protocol}//api.${bareHost}/v1`);
+        push(`${parsed.protocol}//api.${bareHost}/api/v1`);
+      }
+    }
+  } catch {
+  }
+  return out.slice(0, 5);
+}
+async function testAIConnectionWithDetails(config) {
+  const systemInstruction = "\u062A\u0648 \u06CC\u06A9 \u062F\u0633\u062A\u06CC\u0627\u0631 \u0641\u0646\u06CC \u0647\u0633\u062A\u06CC. \u0641\u0642\u0637 \u06CC\u06A9 \u062C\u0645\u0644\u0647 \u06A9\u0648\u062A\u0627\u0647 \u0641\u0627\u0631\u0633\u06CC \u0628\u0646\u0648\u06CC\u0633 \u06A9\u0647 \u0627\u062A\u0635\u0627\u0644 \u0628\u0631\u0642\u0631\u0627\u0631 \u0627\u0633\u062A.";
+  const messages = [{ role: "user", content: "\u062A\u0633\u062A \u0627\u062A\u0635\u0627\u0644" }];
+  if (config.provider !== "custom") {
+    const reply = await runAIText({
+      config,
+      systemInstruction,
+      messages,
+      timeoutMs: 2e4,
+      disableFallback: true
+    });
+    return {
+      ok: true,
+      reply,
+      provider: config.provider,
+      ...config.model?.trim() ? { modelUsed: config.model.trim() } : {}
+    };
+  }
+  const apiKey = config.apiKey?.trim();
+  if (!apiKey) {
+    throw new Error("\u06A9\u0644\u06CC\u062F API \u0633\u0631\u0648\u06CC\u0633 \u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC \u062F\u0644\u062E\u0648\u0627\u0647 \u0648\u0627\u0631\u062F \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.");
+  }
+  const rawBaseUrl = (config.baseUrl || "").trim();
+  if (!rawBaseUrl) {
+    throw new Error("\u0622\u062F\u0631\u0633 Base URL \u0633\u0631\u0648\u06CC\u0633 \u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC \u062F\u0644\u062E\u0648\u0627\u0647 \u0648\u0627\u0631\u062F \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.");
+  }
+  const baseCandidates = buildCustomBaseUrlCandidates(rawBaseUrl);
+  let lastErr = null;
+  let lastDiscoveredModels = [];
+  let lastFreeModels = [];
+  let lastTotalModelsCount = 0;
+  let lastBaseUrlUsed;
+  let sawPaymentError = false;
+  const rememberDiscovery = (discovery, candidateUrl) => {
+    if (discovery.models.length > 0) {
+      lastDiscoveredModels = discovery.models;
+      lastFreeModels = discovery.freeModels;
+      lastTotalModelsCount = discovery.totalCount || discovery.models.length;
+      lastBaseUrlUsed = candidateUrl;
+    }
+  };
+  for (let cIdx = 0; cIdx < baseCandidates.length; cIdx += 1) {
+    const baseUrlCandidate = baseCandidates[cIdx];
+    const isPrimaryCandidate = cIdx === 0;
+    try {
+      await validateSafePublicUrl(baseUrlCandidate);
+    } catch (ssrfErr) {
+      if (isPrimaryCandidate) throw ssrfErr;
+      continue;
+    }
+    const modelsToTry = [];
+    const addModel = (m) => {
+      const clean = m.trim();
+      if (clean && !modelsToTry.includes(clean)) modelsToTry.push(clean);
+    };
+    if (config.model?.trim()) {
+      addModel(config.model);
+    }
+    const hasHardcodedDefault = baseUrlCandidate.includes("api.groq.com") || baseUrlCandidate.includes("openrouter.ai") || baseUrlCandidate.includes("api.deepseek.com") || baseUrlCandidate.includes("ai-gateway.vercel.sh") || baseUrlCandidate.includes("api.cerebras.ai") || baseUrlCandidate.includes("api.sambanova.ai") || baseUrlCandidate.includes("freemodel.in") || baseUrlCandidate.includes("api.openai.com");
+    let fetchedDiscoveryForBase = false;
+    if (!config.model?.trim() && !hasHardcodedDefault) {
+      fetchedDiscoveryForBase = true;
+      const discovery = await discoverOpenAICompatibleModelsWithMeta(baseUrlCandidate, apiKey);
+      rememberDiscovery(discovery, baseUrlCandidate);
+      for (const m of discovery.models) addModel(m);
+      for (const altUrl of discovery.alternateBaseUrls) {
+        if (!baseCandidates.includes(altUrl) && baseCandidates.length < 7) {
+          baseCandidates.push(altUrl);
+        }
+      }
+    }
+    if (modelsToTry.length === 0) {
+      modelsToTry.push("");
+    }
+    let shouldTryNextBaseUrl = false;
+    const maxAttemptsForBase = Math.min(modelsToTry.length, 10);
+    for (let i = 0; i < Math.min(modelsToTry.length, maxAttemptsForBase); i += 1) {
+      const candidateModel = modelsToTry[i];
+      try {
+        const reply = await runSingleAIText({
+          config: {
+            provider: "custom",
+            apiKey,
+            baseUrl: baseUrlCandidate,
+            ...candidateModel ? { model: candidateModel } : {}
+          },
+          systemInstruction,
+          messages,
+          timeoutMs: 18e3
+        });
+        if (!fetchedDiscoveryForBase) {
+          fetchedDiscoveryForBase = true;
+          const discovery = await discoverOpenAICompatibleModelsWithMeta(baseUrlCandidate, apiKey, 5e3);
+          rememberDiscovery(discovery, baseUrlCandidate);
+        }
+        return {
+          ok: true,
+          reply,
+          provider: "custom",
+          ...candidateModel ? { modelUsed: candidateModel } : {},
+          baseUrlUsed: baseUrlCandidate,
+          ...lastDiscoveredModels.length > 0 ? {
+            discoveredModels: lastDiscoveredModels,
+            freeModels: lastFreeModels,
+            totalModelsCount: lastTotalModelsCount
+          } : {}
+        };
+      } catch (err) {
+        lastErr = err;
+        lastBaseUrlUsed = baseUrlCandidate;
+        const details = extractSdkErrorDetails(err);
+        if (details.statusCode === 402) {
+          sawPaymentError = true;
+        }
+        if (details.statusCode === 401 || details.statusCode === 403 || details.combinedLower.includes("invalid api key") || details.combinedLower.includes("api_key_invalid") || details.combinedLower.includes("incorrect api key")) {
+          if (hasHardcodedDefault || /\/v1(\/|$)/i.test(baseUrlCandidate) || cIdx === baseCandidates.length - 1) {
+            if (lastDiscoveredModels.length > 0) {
+              throw new AIConnectionTestError(
+                err instanceof Error ? err.message : "\u06A9\u0644\u06CC\u062F API \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A.",
+                lastDiscoveredModels.slice(0, 12),
+                {
+                  discoveredModels: lastDiscoveredModels,
+                  freeModels: lastFreeModels,
+                  totalModelsCount: lastTotalModelsCount,
+                  baseUrlUsed: baseUrlCandidate
+                }
+              );
+            }
+            throw err;
+          }
+          shouldTryNextBaseUrl = true;
+          break;
+        }
+        if (!fetchedDiscoveryForBase && i === Math.min(modelsToTry.length, maxAttemptsForBase) - 1) {
+          fetchedDiscoveryForBase = true;
+          const discovery = await discoverOpenAICompatibleModelsWithMeta(baseUrlCandidate, apiKey);
+          rememberDiscovery(discovery, baseUrlCandidate);
+          for (const m of discovery.models) addModel(m);
+        }
+      }
+    }
+    if (shouldTryNextBaseUrl) continue;
+  }
+  let message = lastErr instanceof Error ? lastErr.message : "\u0627\u062A\u0635\u0627\u0644 \u0628\u0647 \u0633\u0631\u0648\u06CC\u0633 \u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC \u062F\u0644\u062E\u0648\u0627\u0647 \u0628\u0631\u0642\u0631\u0627\u0631 \u0646\u0634\u062F.";
+  if (sawPaymentError && rawBaseUrl.toLowerCase().includes("tokenharbor.ai")) {
+    const countNote = lastTotalModelsCount > 0 ? ` (${lastTotalModelsCount} \u0645\u062F\u0644 \u0627\u0632 \u0633\u0631\u0648\u06CC\u0633 \u06A9\u0634\u0641 \u0648 \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F)` : "";
+    message = `${message} \u0631\u0627\u0647\u0646\u0645\u0627: \u06A9\u0644\u06CC\u062F Token Harbor \u0634\u0645\u0627 \u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A${countNote}\u060C \u0627\u0645\u0627 \u0645\u062F\u0644\u200C\u0647\u0627\u06CC \u0631\u0627\u06CC\u06AF\u0627\u0646 \u0628\u0647\u200C\u0635\u0648\u0631\u062A \u067E\u06CC\u0634\u200C\u0641\u0631\u0636 \u062E\u0627\u0645\u0648\u0634\u200C\u0627\u0646\u062F\u061B \u062F\u0631 \u062F\u0627\u0634\u0628\u0648\u0631\u062F tokenharbor.ai \u06AF\u0632\u06CC\u0646\u0647 Free tier \u0631\u0627 \u0641\u0639\u0627\u0644 \u06A9\u0646\u06CC\u062F \u06CC\u0627 \u06CC\u06A9\u06CC \u0627\u0632 \u0645\u062F\u0644\u200C\u0647\u0627\u06CC \u0644\u06CC\u0633\u062A \u0632\u06CC\u0631 \u0631\u0627 \u0627\u0646\u062A\u062E\u0627\u0628 \u0648 \u062A\u0633\u062A \u06A9\u0646\u06CC\u062F.`;
+  } else if (sawPaymentError && lastDiscoveredModels.length > 0) {
+    message = `${message} ${lastTotalModelsCount} \u0645\u062F\u0644 \u06A9\u0634\u0641 \u0634\u062F \u2014 \u06CC\u06A9\u06CC \u0627\u0632 \u0645\u062F\u0644\u200C\u0647\u0627\u06CC \u0632\u06CC\u0631 \u0631\u0627 \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0631\u062F\u0647 \u0648 \u062F\u0648\u0628\u0627\u0631\u0647 \u062A\u0633\u062A \u0628\u06AF\u06CC\u0631\u06CC\u062F.`;
+  }
+  throw new AIConnectionTestError(message, lastDiscoveredModels.slice(0, 12), {
+    discoveredModels: lastDiscoveredModels,
+    freeModels: lastFreeModels,
+    totalModelsCount: lastTotalModelsCount,
+    baseUrlUsed: lastBaseUrlUsed
+  });
 }
 function repairInvalidJsonEscapes(input) {
   return input.replace(/\\(\\|["/bfnrt]|u[0-9a-fA-F]{4}|.)/g, (match, next) => {
@@ -11200,8 +11927,20 @@ ${JSON.stringify(stages)}`
   }
 }
 
-// src/app-api/ai/monetization-chat/route.ts
+// src/app-api/ai/models/route.ts
 async function POST16(req) {
+  const body = await req.json().catch(() => ({}));
+  try {
+    const config = extractAIConfigFromRequest(headersToRecord(req.headers), body?.aiConfig);
+    const result = await syncCustomProviderModels(config);
+    return NextResponse.json(result);
+  } catch (err) {
+    return jsonError(400, err);
+  }
+}
+
+// src/app-api/ai/monetization-chat/route.ts
+async function POST17(req) {
   const body = await req.json().catch(() => ({}));
   try {
     const config = extractAIConfigFromRequest(headersToRecord(req.headers), body?.aiConfig);
@@ -11302,9 +12041,22 @@ ${repoCtx.text}`;
   }
 }
 
+// src/app-api/ai/prune-models/route.ts
+async function POST18(req) {
+  const body = await req.json().catch(() => ({}));
+  try {
+    const config = extractAIConfigFromRequest(headersToRecord(req.headers), body?.aiConfig);
+    const models = Array.isArray(body?.models) ? body.models.filter((m) => typeof m === "string" && Boolean(m.trim())) : void 0;
+    const result = await pruneWorkingModels(config, models);
+    return NextResponse.json(result);
+  } catch (err) {
+    return jsonError(400, err);
+  }
+}
+
 // src/app-api/ai/refine-idea/route.ts
 var VALID_PRIORITIES3 = /* @__PURE__ */ new Set(["critical", "high", "medium", "low"]);
-async function POST17(req) {
+async function POST19(req) {
   const body = await req.json().catch(() => ({}));
   try {
     const config = extractAIConfigFromRequest(headersToRecord(req.headers), body?.aiConfig);
@@ -11453,7 +12205,7 @@ ${contextHeader}` },
 }
 
 // src/app-api/ai/refine-issue/route.ts
-async function POST18(req) {
+async function POST20(req) {
   const body = await req.json().catch(() => ({}));
   try {
     const config = extractAIConfigFromRequest(headersToRecord(req.headers), body?.aiConfig);
@@ -11536,7 +12288,7 @@ ${contextHeader}` },
 }
 
 // src/app-api/ai/refine-stage/route.ts
-async function POST19(req) {
+async function POST21(req) {
   const body = await req.json().catch(() => ({}));
   try {
     const config = extractAIConfigFromRequest(headersToRecord(req.headers), body?.aiConfig);
@@ -11733,7 +12485,7 @@ function sanitizeSuggestedIssue(raw) {
     commitMessage: String(obj.commitMessage || "fix: address code review finding").slice(0, 120)
   };
 }
-async function POST20(req) {
+async function POST22(req) {
   const body = await req.json().catch(() => ({}));
   try {
     const config = extractAIConfigFromRequest(headersToRecord(req.headers), body?.aiConfig);
@@ -11987,7 +12739,7 @@ var THEME_CONTEXT_CANDIDATES = [
   "tailwind.config.js",
   "tailwind.config.mjs"
 ];
-async function POST21(req) {
+async function POST23(req) {
   const body = await req.json().catch(() => ({}));
   try {
     const config = extractAIConfigFromRequest(headersToRecord(req.headers), body?.aiConfig);
@@ -12139,7 +12891,7 @@ ${targetFile.content}
 }
 
 // src/app-api/ai/review-project/route.ts
-async function POST22(req) {
+async function POST24(req) {
   const body = await req.json().catch(() => ({}));
   try {
     const config = extractAIConfigFromRequest(headersToRecord(req.headers), body?.aiConfig);
@@ -12344,7 +13096,7 @@ ${repoCtx.text}` : ""
 }
 
 // src/app-api/ai/sync-after-pull/route.ts
-async function POST23(req) {
+async function POST25(req) {
   const body = await req.json().catch(() => ({}));
   try {
     const config = extractAIConfigFromRequest(headersToRecord(req.headers), body?.aiConfig);
@@ -12495,19 +13247,26 @@ ${repoCtx.text}`
 }
 
 // src/app-api/ai/test/route.ts
-async function POST24(req) {
+async function POST26(req) {
   const body = await req.json().catch(() => ({}));
   try {
     const config = extractAIConfigFromRequest(headersToRecord(req.headers), body?.aiConfig);
-    const reply = await runAIText({
-      config,
-      systemInstruction: "\u062A\u0648 \u06CC\u06A9 \u062F\u0633\u062A\u06CC\u0627\u0631 \u0641\u0646\u06CC \u0647\u0633\u062A\u06CC. \u0641\u0642\u0637 \u06CC\u06A9 \u062C\u0645\u0644\u0647 \u06A9\u0648\u062A\u0627\u0647 \u0641\u0627\u0631\u0633\u06CC \u0628\u0646\u0648\u06CC\u0633 \u06A9\u0647 \u0627\u062A\u0635\u0627\u0644 \u0628\u0631\u0642\u0631\u0627\u0631 \u0627\u0633\u062A.",
-      messages: [{ role: "user", content: "\u062A\u0633\u062A \u0627\u062A\u0635\u0627\u0644" }],
-      timeoutMs: 2e4,
-      disableFallback: true
-    });
-    return NextResponse.json({ ok: true, reply });
+    const result = await testAIConnectionWithDetails(config);
+    return NextResponse.json(result);
   } catch (err) {
+    if (err instanceof AIConnectionTestError && (err.suggestedModels?.length || err.discoveredModels?.length)) {
+      return NextResponse.json(
+        {
+          error: err.message,
+          ...err.suggestedModels?.length ? { suggestedModels: err.suggestedModels } : {},
+          ...err.discoveredModels?.length ? { discoveredModels: err.discoveredModels } : {},
+          ...err.freeModels?.length ? { freeModels: err.freeModels } : {},
+          ...err.totalModelsCount ? { totalModelsCount: err.totalModelsCount } : {},
+          ...err.baseUrlUsed ? { baseUrlUsed: err.baseUrlUsed } : {}
+        },
+        { status: 400 }
+      );
+    }
     return jsonError(400, err);
   }
 }
@@ -12543,7 +13302,7 @@ function summarizeMarkdownForSkill(markdown, maxChars = MAX_SNIPPET_CHARS) {
   return `${cleaned.slice(0, maxChars).trimEnd()}
 ...`;
 }
-async function POST25(req) {
+async function POST27(req) {
   const body = await req.json().catch(() => ({}));
   try {
     const rawUrl = String(body?.repoUrl || "").trim();
@@ -12705,31 +13464,39 @@ function adaptRoute(handler) {
       }
       const response = await handler(nextReq, { params: Promise.resolve(params) });
       res.status(response.status);
+      const setCookies = typeof response.headers.getSetCookie === "function" ? response.headers.getSetCookie() : [];
       response.headers.forEach((value, key) => {
-        if (!SKIPPED_RESPONSE_HEADERS.has(key.toLowerCase())) {
-          res.setHeader(key, value);
+        const lower = key.toLowerCase();
+        if (lower === "set-cookie" || SKIPPED_RESPONSE_HEADERS.has(lower)) {
+          return;
         }
+        res.setHeader(key, value);
       });
+      if (setCookies.length > 0) {
+        res.setHeader("set-cookie", setCookies);
+      }
       const contentType = (response.headers.get("content-type") || "").toLowerCase();
       const isStreamResponse = Boolean(response.body) && (contentType.includes("application/x-ndjson") || contentType.includes("text/event-stream"));
       if (isStreamResponse && response.body) {
         res.flushHeaders();
         const reader = response.body.getReader();
         const onClientClose = () => {
-          void reader.cancel().catch(() => {
-          });
+          if (!res.writableEnded) {
+            void reader.cancel().catch(() => {
+            });
+          }
         };
-        req.on("close", onClientClose);
+        res.on("close", onClientClose);
         try {
           while (true) {
             const { done, value } = await reader.read();
-            if (done) break;
-            if (value && value.byteLength > 0 && !res.writableEnded) {
+            if (done || res.writableEnded || res.destroyed) break;
+            if (value && value.byteLength > 0) {
               res.write(Buffer.from(value));
             }
           }
         } finally {
-          req.off("close", onClientClose);
+          res.off("close", onClientClose);
           if (!res.writableEnded) {
             res.end();
           }
@@ -12765,26 +13532,50 @@ function registerAiRoutes(app) {
   app.post("/api/ai/ideas-chat", adaptRoute((req) => POST13(req)));
   app.post("/api/ai/launch-guide", adaptRoute((req) => POST14(req)));
   app.post("/api/ai/link-ideas-roadmap", adaptRoute((req) => POST15(req)));
-  app.post("/api/ai/monetization-chat", adaptRoute((req) => POST16(req)));
-  app.post("/api/ai/refine-idea", adaptRoute((req) => POST17(req)));
-  app.post("/api/ai/refine-issue", adaptRoute((req) => POST18(req)));
-  app.post("/api/ai/refine-stage", adaptRoute((req) => POST19(req)));
-  app.post("/api/ai/review-chat", adaptRoute((req) => POST20(req)));
-  app.post("/api/ai/review-component", adaptRoute((req) => POST21(req)));
-  app.post("/api/ai/review-project", adaptRoute((req) => POST22(req)));
-  app.post("/api/ai/sync-after-pull", adaptRoute((req) => POST23(req)));
-  app.post("/api/ai/test", adaptRoute((req) => POST24(req)));
-  app.post("/api/skills/fetch-repo", adaptRoute((req) => POST25(req)));
+  app.post("/api/ai/models", adaptRoute((req) => POST16(req)));
+  app.post("/api/ai/monetization-chat", adaptRoute((req) => POST17(req)));
+  app.post("/api/ai/prune-models", adaptRoute((req) => POST18(req)));
+  app.post("/api/ai/refine-idea", adaptRoute((req) => POST19(req)));
+  app.post("/api/ai/refine-issue", adaptRoute((req) => POST20(req)));
+  app.post("/api/ai/refine-stage", adaptRoute((req) => POST21(req)));
+  app.post("/api/ai/review-chat", adaptRoute((req) => POST22(req)));
+  app.post("/api/ai/review-component", adaptRoute((req) => POST23(req)));
+  app.post("/api/ai/review-project", adaptRoute((req) => POST24(req)));
+  app.post("/api/ai/sync-after-pull", adaptRoute((req) => POST25(req)));
+  app.post("/api/ai/test", adaptRoute((req) => POST26(req)));
+  app.post("/api/skills/fetch-repo", adaptRoute((req) => POST27(req)));
 }
 
 // src/lib/server/authStore.ts
 import crypto4 from "node:crypto";
 import fs8 from "node:fs";
+import os2 from "node:os";
 import path8 from "node:path";
-var DATA_ROOT = path8.resolve(process.cwd(), ".masirsaz-data");
-var USERS_FILE = path8.join(DATA_ROOT, "users.json");
-var SESSIONS_FILE = path8.join(DATA_ROOT, "sessions.json");
-var WORKSPACES_DIR = path8.join(DATA_ROOT, "workspaces");
+function resolveDataRoot() {
+  const custom = process.env.MASIRSAZ_DATA_DIR?.trim();
+  if (custom) {
+    return path8.resolve(custom);
+  }
+  if (process.env.VERCEL || process.env.VERCEL_ENV) {
+    return path8.join(os2.tmpdir(), "masirsaz-data");
+  }
+  const defaultDir = path8.resolve(process.cwd(), ".masirsaz-data");
+  try {
+    fs8.mkdirSync(defaultDir, { recursive: true });
+    fs8.accessSync(defaultDir, fs8.constants.W_OK);
+    return defaultDir;
+  } catch (err) {
+    const code = err?.code;
+    if (code === "EROFS" || code === "EACCES" || code === "EPERM") {
+      return path8.join(os2.tmpdir(), "masirsaz-data");
+    }
+    return defaultDir;
+  }
+}
+var DATA_ROOT = resolveDataRoot();
+var getUsersFile = () => path8.join(DATA_ROOT, "users.json");
+var getSessionsFile = () => path8.join(DATA_ROOT, "sessions.json");
+var getWorkspacesDir = () => path8.join(DATA_ROOT, "workspaces");
 var SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1e3;
 var MAX_PROJECTS_PER_USER = 50;
 var MAX_WORKSPACE_BYTES = 5 * 1024 * 1024;
@@ -12825,7 +13616,17 @@ var AuthError = class extends Error {
   }
 };
 function ensureDataDirs() {
-  fs8.mkdirSync(WORKSPACES_DIR, { recursive: true });
+  try {
+    fs8.mkdirSync(getWorkspacesDir(), { recursive: true });
+  } catch (err) {
+    const code = err?.code;
+    if (code === "EROFS" || code === "EACCES" || code === "EPERM") {
+      DATA_ROOT = path8.join(os2.tmpdir(), "masirsaz-data");
+      fs8.mkdirSync(getWorkspacesDir(), { recursive: true });
+      return;
+    }
+    throw err;
+  }
 }
 function atomicWriteJson(filePath, value) {
   ensureDataDirs();
@@ -12872,19 +13673,20 @@ function getWorkspacePath(userId) {
   if (!USER_ID_RE.test(userId)) {
     throw new AuthError("\u0634\u0646\u0627\u0633\u0647 \u06A9\u0627\u0631\u0628\u0631 \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A.", 400);
   }
-  const resolved = path8.resolve(WORKSPACES_DIR, `${userId}.json`);
-  if (!resolved.startsWith(WORKSPACES_DIR + path8.sep)) {
+  const workspacesDir = getWorkspacesDir();
+  const resolved = path8.resolve(workspacesDir, `${userId}.json`);
+  if (!resolved.startsWith(workspacesDir + path8.sep)) {
     throw new AuthError("\u0645\u0633\u06CC\u0631 \u0630\u062E\u06CC\u0631\u0647\u200C\u0633\u0627\u0632\u06CC \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A.", 400);
   }
   return resolved;
 }
 function loadUsers() {
-  const data = readJsonFile(USERS_FILE, []);
+  const data = readJsonFile(getUsersFile(), []);
   return Array.isArray(data) ? data : [];
 }
 function loadActiveSessions() {
   const now = Date.now();
-  const data = readJsonFile(SESSIONS_FILE, []);
+  const data = readJsonFile(getSessionsFile(), []);
   if (!Array.isArray(data)) return [];
   return data.filter(
     (s) => s && typeof s.tokenHash === "string" && typeof s.userId === "string" && s.expiresAt > now
@@ -12901,7 +13703,7 @@ function createSession(userId) {
     expiresAt: now + SESSION_TTL_MS
   });
   const trimmed = sessions.slice(-500);
-  atomicWriteJson(SESSIONS_FILE, trimmed);
+  atomicWriteJson(getSessionsFile(), trimmed);
   return token;
 }
 function sanitizeEmail(raw) {
@@ -12951,7 +13753,7 @@ function registerUser(params) {
     createdAt: (/* @__PURE__ */ new Date()).toISOString()
   };
   users.push(user);
-  atomicWriteJson(USERS_FILE, users);
+  atomicWriteJson(getUsersFile(), users);
   let projects = [];
   if (Array.isArray(params.initialProjects) && params.initialProjects.length > 0) {
     projects = validateProjectsPayload(params.initialProjects);
@@ -13009,7 +13811,7 @@ function revokeSessionToken(token) {
   const tokenHash = hashSessionToken(token);
   const sessions = loadActiveSessions();
   const next = sessions.filter((s) => s.tokenHash !== tokenHash);
-  atomicWriteJson(SESSIONS_FILE, next);
+  atomicWriteJson(getSessionsFile(), next);
 }
 function loadUserProjects(userId) {
   const filePath = getWorkspacePath(userId);
@@ -13024,7 +13826,7 @@ function saveUserProjects(userId, projects) {
 }
 
 // src/app-api/auth/login/route.ts
-async function POST26(req) {
+async function POST28(req) {
   try {
     const body = await req.json().catch(() => ({}));
     const ip = (req.headers.get("x-forwarded-for") || "local").split(",")[0].trim();
@@ -13046,7 +13848,7 @@ async function POST26(req) {
 }
 
 // src/app-api/auth/logout/route.ts
-async function POST27(req) {
+async function POST29(req) {
   const token = extractBearerToken(req.headers.get("authorization"));
   revokeSessionToken(token);
   return NextResponse.json({ ok: true });
@@ -13066,7 +13868,7 @@ async function GET(req) {
 }
 
 // src/app-api/auth/register/route.ts
-async function POST28(req) {
+async function POST30(req) {
   try {
     const body = await req.json().catch(() => ({}));
     const ip = (req.headers.get("x-forwarded-for") || "local").split(",")[0].trim();
@@ -13121,9 +13923,9 @@ async function PUT(req) {
 
 // src/lib/server/routes/authRoutes.ts
 function registerAuthRoutes(app) {
-  app.post("/api/auth/register", adaptRoute((req) => POST28(req)));
-  app.post("/api/auth/login", adaptRoute((req) => POST26(req)));
-  app.post("/api/auth/logout", adaptRoute((req) => POST27(req)));
+  app.post("/api/auth/register", adaptRoute((req) => POST30(req)));
+  app.post("/api/auth/login", adaptRoute((req) => POST28(req)));
+  app.post("/api/auth/logout", adaptRoute((req) => POST29(req)));
   app.get("/api/auth/me", adaptRoute((req) => GET(req)));
   app.get("/api/user/projects", adaptRoute((req) => GET2(req)));
   app.put("/api/user/projects", adaptRoute((req) => PUT(req)));
@@ -14018,7 +14820,7 @@ async function resolveStaticPreviewFile(repoId, subPath) {
 }
 
 // src/lib/server/services/previewProxyService.ts
-var PREVIEW_MONITOR_SCRIPT = `<script>(function(){function send(level,msg){try{window.parent.postMessage({type:'masirsaz-preview-log',level:level,message:String(msg||'').slice(0,500)},'*');}catch(e){window.console&&window.console.warn&&origWarn.call(window.console,'[preview-monitor] postMessage failed:',e);}}window.addEventListener('error',function(e){send('error',(e.message||'Runtime error')+(e.filename?' ('+e.filename.split('/').pop()+':'+(e.lineno||0)+')':''));});window.addEventListener('unhandledrejection',function(e){send('error','Unhandled rejection: '+(e.reason&&e.reason.message?e.reason.message:String(e.reason)));});var origErr=console.error;console.error=function(){try{send('error',Array.prototype.slice.call(arguments).map(function(a){return typeof a==='object'?JSON.stringify(a):String(a);}).join(' '));}catch(e){origWarn.call(console,'[preview-monitor] error serialize failed:',e);}return origErr.apply(console,arguments);};var origWarn=console.warn;console.warn=function(){try{send('warn',Array.prototype.slice.call(arguments).join(' '));}catch(e){origWarn.call(console,'[preview-monitor] warn serialize failed:',e);}return origWarn.apply(console,arguments);};})();</script>`;
+var PREVIEW_MONITOR_SCRIPT = `<script>(function(){var origErr=console.error;var origWarn=console.warn;function send(level,msg){try{window.parent.postMessage({type:'masirsaz-preview-log',level:level,message:String(msg||'').slice(0,500)},'*');}catch(e){window.console&&typeof origWarn==='function'&&origWarn.call(window.console,'[preview-monitor] postMessage failed:',e);}}window.addEventListener('error',function(e){send('error',(e.message||'Runtime error')+(e.filename?' ('+e.filename.split('/').pop()+':'+(e.lineno||0)+')':''));});window.addEventListener('unhandledrejection',function(e){send('error','Unhandled rejection: '+(e.reason&&e.reason.message?e.reason.message:String(e.reason)));});console.error=function(){try{send('error',Array.prototype.slice.call(arguments).map(function(a){return typeof a==='object'?JSON.stringify(a):String(a);}).join(' '));}catch(e){if(typeof origWarn==='function')origWarn.call(console,'[preview-monitor] error serialize failed:',e);}return origErr.apply(console,arguments);};console.warn=function(){try{send('warn',Array.prototype.slice.call(arguments).join(' '));}catch(e){if(typeof origWarn==='function')origWarn.call(console,'[preview-monitor] warn serialize failed:',e);}return origWarn.apply(console,arguments);};})();</script>`;
 var STRIPPED_REQUEST_HEADERS = /* @__PURE__ */ new Set([
   "cookie",
   "authorization",
@@ -14195,10 +14997,19 @@ function handlePreviewProxyRequest(req, res) {
       const isHtml = contentType.includes("text/html") && req.method === "GET";
       const isCss = contentType.includes("text/css") && req.method === "GET";
       const isJs = (contentType.includes("javascript") || contentType.includes("ecmascript")) && req.method === "GET";
+      proxyRes.on("error", (err) => {
+        console.warn(`[previewProxyService] upstream response error for ${repoId}:`, err.message);
+        if (!res.headersSent) {
+          res.status(502).send("\u062E\u0637\u0627 \u062F\u0631 \u062F\u0631\u06CC\u0627\u0641\u062A \u067E\u0627\u0633\u062E \u0627\u0632 \u0633\u0631\u0648\u0631 \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634.");
+        } else if (!res.writableEnded) {
+          res.end();
+        }
+      });
       if (isHtml || isCss || isJs) {
         const chunks = [];
         proxyRes.on("data", (c) => chunks.push(c));
         proxyRes.on("end", () => {
+          if (res.writableEnded) return;
           const rawBody = Buffer.concat(chunks).toString("utf-8");
           res.writeHead(proxyRes.statusCode || 200, headers);
           if (isHtml) {
@@ -14255,7 +15066,7 @@ async function GET5() {
 }
 
 // src/app-api/repos/clone/route.ts
-async function POST29(req) {
+async function POST31(req) {
   const body = await req.json().catch(() => ({}));
   const confirmOverwriteLocalChanges = body?.confirmOverwriteLocalChanges === true;
   try {
@@ -14309,7 +15120,7 @@ async function POST29(req) {
 }
 
 // src/app-api/repos/scratch/route.ts
-async function POST30(req) {
+async function POST32(req) {
   const body = await req.json().catch(() => ({}));
   try {
     const name = String(body?.name || "").trim();
@@ -14620,7 +15431,7 @@ async function GET14(_req, context) {
     return jsonError(400, err);
   }
 }
-async function POST31(req, context) {
+async function POST33(req, context) {
   const params = await context.params;
   const repoId = String(params.repoId);
   const body = await req.json().catch(() => ({}));
@@ -14654,7 +15465,7 @@ async function DELETE2(_req, context) {
 }
 
 // src/app-api/repos/[repoId]/pull/route.ts
-async function POST32(req, context) {
+async function POST34(req, context) {
   const params = await context.params;
   const repoId = String(params.repoId);
   const body = await req.json().catch(() => ({}));
@@ -14753,7 +15564,7 @@ async function GET15(req, context) {
 }
 
 // src/app-api/repos/[repoId]/restore-snapshot/route.ts
-async function POST33(req, context) {
+async function POST35(req, context) {
   const params = await context.params;
   const body = await req.json().catch(() => ({}));
   try {
@@ -14770,7 +15581,7 @@ async function POST33(req, context) {
 }
 
 // src/app-api/repos/[repoId]/revert/route.ts
-async function POST34(req, context) {
+async function POST36(req, context) {
   const params = await context.params;
   const body = await req.json().catch(() => ({}));
   try {
@@ -14851,7 +15662,7 @@ async function GET17(req, context) {
 }
 
 // src/app-api/repos/[repoId]/fs/route.ts
-async function POST35(req, context) {
+async function POST37(req, context) {
   const params = await context.params;
   const repoId = String(params.repoId);
   const body = await req.json().catch(() => ({}));
@@ -14930,8 +15741,8 @@ async function GET18(req, context) {
 // src/lib/server/routes/repoRoutes.ts
 function registerRepoRoutes(app) {
   app.get("/api/repos", adaptRoute(() => GET5()));
-  app.post("/api/repos/clone", adaptRoute((req) => POST29(req)));
-  app.post("/api/repos/scratch", adaptRoute((req) => POST30(req)));
+  app.post("/api/repos/clone", adaptRoute((req) => POST31(req)));
+  app.post("/api/repos/scratch", adaptRoute((req) => POST32(req)));
   app.delete("/api/repos/:repoId", adaptRoute((req, ctx) => DELETE(req, ctx)));
   app.get("/api/repos/:repoId/backend-scan", adaptRoute((req, ctx) => GET6(req, ctx)));
   app.get("/api/repos/:repoId/check-updates", adaptRoute((req, ctx) => GET7(req, ctx)));
@@ -14942,15 +15753,15 @@ function registerRepoRoutes(app) {
   app.get("/api/repos/:repoId/download", adaptRoute((req, ctx) => GET12(req, ctx)));
   app.get("/api/repos/:repoId/file", adaptRoute((req, ctx) => GET13(req, ctx)));
   app.put("/api/repos/:repoId/file", adaptRoute((req, ctx) => PUT2(req, ctx)));
-  app.post("/api/repos/:repoId/fs", adaptRoute((req, ctx) => POST35(req, ctx)));
+  app.post("/api/repos/:repoId/fs", adaptRoute((req, ctx) => POST37(req, ctx)));
   app.get("/api/repos/:repoId/search", adaptRoute((req, ctx) => GET18(req, ctx)));
   app.get("/api/repos/:repoId/raw", adaptRoute((req, ctx) => GET15(req, ctx)));
   app.get("/api/repos/:repoId/preview", adaptRoute((req, ctx) => GET14(req, ctx)));
-  app.post("/api/repos/:repoId/preview", adaptRoute((req, ctx) => POST31(req, ctx)));
+  app.post("/api/repos/:repoId/preview", adaptRoute((req, ctx) => POST33(req, ctx)));
   app.delete("/api/repos/:repoId/preview", adaptRoute((req, ctx) => DELETE2(req, ctx)));
-  app.post("/api/repos/:repoId/pull", adaptRoute((req, ctx) => POST32(req, ctx)));
-  app.post("/api/repos/:repoId/restore-snapshot", adaptRoute((req, ctx) => POST33(req, ctx)));
-  app.post("/api/repos/:repoId/revert", adaptRoute((req, ctx) => POST34(req, ctx)));
+  app.post("/api/repos/:repoId/pull", adaptRoute((req, ctx) => POST34(req, ctx)));
+  app.post("/api/repos/:repoId/restore-snapshot", adaptRoute((req, ctx) => POST35(req, ctx)));
+  app.post("/api/repos/:repoId/revert", adaptRoute((req, ctx) => POST36(req, ctx)));
   app.get("/api/repos/:repoId/snapshot", adaptRoute((req, ctx) => GET16(req, ctx)));
   app.get("/api/repos/:repoId/tree", adaptRoute((req, ctx) => GET17(req, ctx)));
 }
@@ -14970,8 +15781,9 @@ import fs13 from "node:fs";
 import path13 from "node:path";
 import { createServer as createViteServer } from "vite";
 async function registerFrontendServing(app) {
-  const isProd = process.env.NODE_ENV === "production";
   const distDir = path13.resolve(process.cwd(), "dist");
+  const entryArg = process.argv[1] || "";
+  const isProd = process.env.NODE_ENV === "production" || process.env.NODE_ENV !== "development" && !entryArg.endsWith(".ts") && fs13.existsSync(path13.join(distDir, "index.html"));
   if (isProd && fs13.existsSync(distDir)) {
     app.use(express.static(distDir));
     app.get("*", (_req, res) => {

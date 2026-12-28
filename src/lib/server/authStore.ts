@@ -1,12 +1,35 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { AuthUser, ProjectData } from '@/types';
 
-const DATA_ROOT = path.resolve(process.cwd(), '.masirsaz-data');
-const USERS_FILE = path.join(DATA_ROOT, 'users.json');
-const SESSIONS_FILE = path.join(DATA_ROOT, 'sessions.json');
-const WORKSPACES_DIR = path.join(DATA_ROOT, 'workspaces');
+function resolveDataRoot(): string {
+  const custom = process.env.MASIRSAZ_DATA_DIR?.trim();
+  if (custom) {
+    return path.resolve(custom);
+  }
+  if (process.env.VERCEL || process.env.VERCEL_ENV) {
+    return path.join(os.tmpdir(), 'masirsaz-data');
+  }
+  const defaultDir = path.resolve(process.cwd(), '.masirsaz-data');
+  try {
+    fs.mkdirSync(defaultDir, { recursive: true });
+    fs.accessSync(defaultDir, fs.constants.W_OK);
+    return defaultDir;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === 'EROFS' || code === 'EACCES' || code === 'EPERM') {
+      return path.join(os.tmpdir(), 'masirsaz-data');
+    }
+    return defaultDir;
+  }
+}
+
+let DATA_ROOT = resolveDataRoot();
+const getUsersFile = () => path.join(DATA_ROOT, 'users.json');
+const getSessionsFile = () => path.join(DATA_ROOT, 'sessions.json');
+const getWorkspacesDir = () => path.join(DATA_ROOT, 'workspaces');
 
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_PROJECTS_PER_USER = 50;
@@ -70,7 +93,17 @@ export class AuthError extends Error {
 }
 
 function ensureDataDirs(): void {
-  fs.mkdirSync(WORKSPACES_DIR, { recursive: true });
+  try {
+    fs.mkdirSync(getWorkspacesDir(), { recursive: true });
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === 'EROFS' || code === 'EACCES' || code === 'EPERM') {
+      DATA_ROOT = path.join(os.tmpdir(), 'masirsaz-data');
+      fs.mkdirSync(getWorkspacesDir(), { recursive: true });
+      return;
+    }
+    throw err;
+  }
 }
 
 function atomicWriteJson(filePath: string, value: unknown): void {
@@ -124,21 +157,22 @@ function getWorkspacePath(userId: string): string {
   if (!USER_ID_RE.test(userId)) {
     throw new AuthError('شناسه کاربر نامعتبر است.', 400);
   }
-  const resolved = path.resolve(WORKSPACES_DIR, `${userId}.json`);
-  if (!resolved.startsWith(WORKSPACES_DIR + path.sep)) {
+  const workspacesDir = getWorkspacesDir();
+  const resolved = path.resolve(workspacesDir, `${userId}.json`);
+  if (!resolved.startsWith(workspacesDir + path.sep)) {
     throw new AuthError('مسیر ذخیره‌سازی نامعتبر است.', 400);
   }
   return resolved;
 }
 
 function loadUsers(): StoredUser[] {
-  const data = readJsonFile<unknown>(USERS_FILE, []);
+  const data = readJsonFile<unknown>(getUsersFile(), []);
   return Array.isArray(data) ? (data as StoredUser[]) : [];
 }
 
 function loadActiveSessions(): StoredSession[] {
   const now = Date.now();
-  const data = readJsonFile<unknown>(SESSIONS_FILE, []);
+  const data = readJsonFile<unknown>(getSessionsFile(), []);
   if (!Array.isArray(data)) return [];
   return (data as StoredSession[]).filter(
     (s) => s && typeof s.tokenHash === 'string' && typeof s.userId === 'string' && s.expiresAt > now
@@ -157,7 +191,7 @@ function createSession(userId: string): string {
   });
   // Keep file bounded
   const trimmed = sessions.slice(-500);
-  atomicWriteJson(SESSIONS_FILE, trimmed);
+  atomicWriteJson(getSessionsFile(), trimmed);
   return token;
 }
 
@@ -221,7 +255,7 @@ export function registerUser(params: {
   };
 
   users.push(user);
-  atomicWriteJson(USERS_FILE, users);
+  atomicWriteJson(getUsersFile(), users);
 
   let projects: ProjectData[] = [];
   if (Array.isArray(params.initialProjects) && params.initialProjects.length > 0) {
@@ -292,7 +326,7 @@ export function revokeSessionToken(token: string | null | undefined): void {
   const tokenHash = hashSessionToken(token);
   const sessions = loadActiveSessions();
   const next = sessions.filter((s) => s.tokenHash !== tokenHash);
-  atomicWriteJson(SESSIONS_FILE, next);
+  atomicWriteJson(getSessionsFile(), next);
 }
 
 export function loadUserProjects(userId: string): ProjectData[] {

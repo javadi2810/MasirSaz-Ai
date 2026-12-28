@@ -37,6 +37,7 @@ import {
   isIconOrFaviconPath,
 } from '@/lib/server/pwaIconService';
 import { isSensitiveRepoFile } from '@/lib/server/fileTypes';
+import { ensureRunnableProjectFiles } from '@/lib/server/runnableScaffold';
 import type { EditorSkillItem } from '@/types';
 
 export const runtime = 'nodejs';
@@ -714,12 +715,13 @@ function buildSelfReviewPrompt(params: {
     '',
     `فایل‌های پیشنهادی فعلی:\n${formatDraftEditsForReview(params.draft.edits)}`,
     imagesBlock,
-    'چک‌لیست اجباری بازبینی و ارتقا (Clean, Visually Crafted & Production-Ready):',
+    'چک‌لیست اجباری بازبینی و ارتقا (Clean, Visually Crafted, Runnable & Production-Ready):',
     '1. importهای گم‌شده، importهای اضافی/استفاده‌نشده، متغیر/تابع تعریف‌نشده و خطای TypeScript یا نحوی باقی نمانده باشد.',
-    '2. اگر درخواست ساخت وبسایت یا صفحه UI است: مطمئن شو صفحه کامل، چشم‌نواز، واکنش‌گرا، با استایل کامل (هرگز HTML خام بدون CSS)، فونت مناسب (Vazirmatn برای فارسی/RTL)، مسیرهای نسبی صحیح (`styles.css`، `app.js`، `images/...` بدون اسلش اول در پروژه‌های استاتیک) و بدون لینک تصویر جعلی خارجی (`unsplash`، `placeholder.com`، `picsum`، `placehold.co`) باشد.',
-    `3. ${skillsLine}`,
-    '4. هرگونه منطق تکراری (Copy-Paste)، حالت‌های مرزی (خالی، خطا، بارگذاری)، امنیت (بدون XSS/تزریق/سکرت هاردکد/مسیر ناامن) و کد ناقص (`...` یا TODO) را برطرف کن.',
-    '5. دقیقاً همان فرمت JSON معتبر `{ "reply": "...", "edits": [...], "images": [...], "deletes": [...] }` را برگردان و آرایه `images` و `deletes` را کامل حفظ کن تا هر تصویر ارجاع‌شده ساخته شود و هر فایل/پوشه حذف‌شده واقعاً حذف گردد.',
+    '2. **قابلیت اجرای واقعی (React / Vite / Next.js):** حتماً بررسی کن فایل‌های زیرساختی کامل باشند: `.gitignore`، `package.json` (با scripts صحیح `dev`/`build`/`start` و تمام پکیج‌های استفاده‌شده با نسخه‌های واقعی)، `tsconfig.json` (برای TypeScript)، `next.config.mjs` و `postcss.config.mjs` (برای Next.js)، `vite.config.ts` و `index.html` و `src/vite-env.d.ts` (برای Vite React)، سازگاری CSS تیلویند v3 vs v4، و دایرکتیو `"use client";` در بالای کامپوننت‌های تعاملی Next.js App Router.',
+    '3. اگر درخواست ساخت وبسایت یا صفحه UI است: مطمئن شو صفحه کامل، چشم‌نواز، واکنش‌گرا، با استایل کامل (هرگز HTML خام بدون CSS)، فونت مناسب (Vazirmatn برای فارسی/RTL)، مسیرهای نسبی صحیح (`styles.css`، `app.js`، `images/...` بدون اسلش اول در پروژه‌های استاتیک) و بدون لینک تصویر جعلی خارجی (`unsplash`، `placeholder.com`، `picsum`، `placehold.co`) باشد.',
+    `4. ${skillsLine}`,
+    '5. هرگونه منطق تکراری (Copy-Paste)، حالت‌های مرزی (خالی، خطا، بارگذاری)، امنیت (بدون XSS/تزریق/سکرت هاردکد/مسیر ناامن) و کد ناقص (`...` یا TODO) را برطرف کن.',
+    '6. دقیقاً همان فرمت JSON معتبر `{ "reply": "...", "edits": [...], "images": [...], "deletes": [...] }` را برگردان و آرایه `images` و `deletes` را کامل حفظ کن تا هر تصویر ارجاع‌شده ساخته شود و هر فایل/پوشه حذف‌شده واقعاً حذف گردد.',
   ].join('\n');
 }
 
@@ -928,7 +930,11 @@ export async function POST(req: NextRequest) {
    - برای پروژه‌های فارسی حتماً \`<html lang="fa" dir="rtl">\` و فونت \`Vazirmatn\` (از Google Fonts) را بارگذاری کن و تایپوگرافی دقیق (تیترهای واضح، line-height مناسب، کنتراست عالی) بساز.
    - برای پروژه‌های HTML استاتیک (بدون Vite/Next)، **حتماً مسیر فایل‌ها را نسبی و بدون اسلش ابتدایی** بنویس (مثلاً \`href="styles.css"\`، \`src="app.js"\`، \`src="images/hero.png"\` — نه \`/styles.css\` یا \`/images/hero.png\`) تا هم در پیش‌نمایش داخلی، هم در تب جدید و هم پس از دانلود ZIP کامل و با استایل کامل باز شوند!
    - در پروژه‌های React/Vite/Next موجود، کامپوننت‌های واقعی متناسب با استک و ساختار همان پروژه را بساز و تصاویر را داخل \`public/images/...\` ذخیره کن.
-   - **دقت کامل در \`package.json\` و PostCSS**: هنگام ساخت یا ویرایش \`package.json\` هرگز نسخه ساختگی یا آینده‌ای برای پکیج‌ها ننویس (مثلاً \`lucide-react\` در سری \`0.x\` است مثل \`"^0.475.0"\` یا \`"^0.546.0"\`؛ \`react\`/\`react-dom\` برابر \`"^19.0.0"\` یا \`"^18.3.1"\`، \`next\` برابر \`"^15.1.0"\`، \`tailwindcss\` برابر \`"^3.4.17"\` یا \`"^4.0.0"\`، \`framer-motion\` برابر \`"^11.15.0"\`، \`clsx\` برابر \`"^2.1.1"\`، \`tailwind-merge\` برابر \`"^2.6.0"\`). اگر \`package.json\` از قبل وجود دارد، نسخه‌های فعلی آن را دست‌نخورده حفظ کن. در پروژه‌های Next.js با Tailwind CSS **حتماً** فایل \`postcss.config.js\` بساز (برای Tailwind v3: \`tailwindcss: {}\` و فقط اگر \`autoprefixer\` در \`package.json\` هست آن را اضافه کن؛ برای Tailwind v4: \`"@tailwindcss/postcss": {}\`).
+   - **زیرساخت کامل و قابل اجرای واقعی برای پروژه‌های React / Vite / Next.js (اکیداً اجباری!):** هنگام ساخت پروژه جدید یا وقتی هنوز فایل‌های پایه وجود ندارند، **هرگز فقط یک یا دو کامپوننت ناقص برنگردان!** حتماً تمام فایل‌های لازم برای \`npm install && npm run dev\` را کامل بساز:
+     • \`.gitignore\` (نادیده‌گرفتن \`node_modules/\`, \`.next/\`, \`dist/\`, \`build/\`, \`.env*\`, \`!.env.example\`, \`.DS_Store\`, \`*.log\`).
+     • \`package.json\` با اسکریپت‌های واقعی (\`dev\`, \`build\`, \`start\` یا \`preview\`) و **تمام** پکیج‌های importشده در کد (هرگز نسخه ساختگی یا آینده‌ای ننویس: \`lucide-react\` سری \`^0.475.0\` تا \`^0.546.0\`، \`react\`/\`react-dom\` برابر \`^19.0.0\` یا \`^18.3.1\`، \`next\` برابر \`^15.1.6\`، \`vite\` برابر \`^6.0.7\`، \`@vitejs/plugin-react\` برابر \`^4.3.4\`، \`tailwindcss\` برابر \`^3.4.17\` یا \`^4.0.0\`، \`framer-motion\` برابر \`^11.15.0\`، \`clsx\` برابر \`^2.1.1\`، \`tailwind-merge\` برابر \`^2.6.0\`، به همراه \`typescript\` و \`@types/react\`، \`@types/react-dom\`، \`@types/node\` در پروژه TypeScript). اگر \`package.json\` از قبل وجود دارد، نسخه‌های فعلی آن را دست‌نخورده حفظ کن.
+     • برای **Next.js (App Router)**: حتماً \`next.config.mjs\`، \`tsconfig.json\`، \`postcss.config.mjs\` (برای Tailwind v4 فقط \`"@tailwindcss/postcss": {}\` با \`@import "tailwindcss";\` در CSS؛ برای Tailwind v3 \`tailwindcss: {}\` + \`autoprefixer: {}\` + \`tailwind.config.js\` و \`@tailwind base/components/utilities;\` — هرگز این دو نسخه را قاطی نکن!)، \`src/app/layout.tsx\` (یا \`app/layout.tsx\`) و \`globals.css\`، و **حتماً دایرکتیو \`'use client';\`** در خط اول هر کامپوننتی که \`useState\`/\`useEffect\`/\`onClick\` یا \`framer-motion\` دارد (اما نه در \`layout.tsx\` دارای \`metadata\`).
+     • برای **React + Vite**: حتماً \`vite.config.ts\` (با \`@vitejs/plugin-react\` و در Tailwind v4 \`@tailwindcss/vite\`)، \`tsconfig.json\`، \`src/vite-env.d.ts\`، فایل ریشه \`index.html\` (اشاره‌کننده به \`/src/main.tsx\`) و \`src/main.tsx\`.
    - **هرگز** از آدرس‌های تصویر جعلی یا خارجی مثل \`unsplash.com\`، \`via.placeholder.com\`، \`picsum.photos\`، \`placehold.co\` یا \`lorem ipsum\` استفاده نکن؛ تمام تصاویر واقعی سایت را خودت در \`images\` تولید کن!
 3. **تولید تصویر واقعی داخل پروژه (\`images\`)**:
    - هرگاه ساخت وبسایت، لندینگ، فروشگاه، نمونه‌کار یا درخواست کاربر به تصویر نیاز دارد (مثل بنر Hero، عکس محصولات، کاور بلاگ، پس‌زمینه، آواتار، لوگو/تصویرسازی اختصاصی)، **همه تصاویر موردنیاز** را در آرایه \`images\` برگردان (محدودیت مصنوعی تعداد وجود ندارد)؛ سرور به‌صورت خودکار همه را از طریق کلیدهای تصویرساز تنظیم‌شده توسط کاربر (حتی اگر مدل فعلی کدنویسی متنی باشد) تولید کرده و دقیقاً در \`path\` مشخص‌شده ذخیره می‌کند.
@@ -1034,6 +1040,35 @@ ${contextSections}`;
     let pipelineMode: CodeEditorPipelineMode = 'single_ai_direct';
     let draftCount = 1;
 
+    const runStageTwoWithFailover = async (
+      preferredCfg: AIConfigInput,
+      prompt: string,
+      timeoutMs: number
+    ): Promise<string> => {
+      const ordered = [
+        { label: 'primary', cfg: preferredCfg },
+        ...candidates.filter((c) => c.cfg.apiKey !== preferredCfg.apiKey || c.cfg.model !== preferredCfg.model || c.cfg.provider !== preferredCfg.provider),
+      ];
+      let lastErr: unknown = null;
+      for (const entry of ordered) {
+        try {
+          const text = await runSingleAIText({
+            config: entry.cfg,
+            systemInstruction,
+            messages: [{ role: 'user', content: prompt }],
+            jsonMode: true,
+            timeoutMs,
+          });
+          clearCandidateCooldown(entry.cfg);
+          return text;
+        } catch (err) {
+          lastErr = err;
+          markCandidateCooldown(entry.cfg, err);
+        }
+      }
+      throw lastErr instanceof Error ? lastErr : new Error('مرحله دوم با هیچ‌کدام از کلیدهای صف تکمیل نشد.');
+    };
+
     // 1) Multi-AI Code Council: run up to 3 checked AIs in parallel (fast cap, automatic replacement on error/limit) and merge best code.
     if (wantCouncil) {
       const targetDrafts = Math.min(3, candidates.length);
@@ -1099,13 +1134,11 @@ ${contextSections}`;
         modelsUsed = drafts.map((d) => d.label);
 
         try {
-          const mergedRaw = await runSingleAIText({
-            config: bestFallback.cfg,
-            systemInstruction,
-            messages: [{ role: 'user', content: mergePrompt }],
-            jsonMode: true,
-            timeoutMs: 150_000,
-          });
+          const mergedRaw = await runStageTwoWithFailover(
+            bestFallback.cfg,
+            mergePrompt,
+            150_000
+          );
           const merged = extractEditorPayload(mergedRaw);
           if (!anyDraftHasEdits || merged.edits.length > 0 || merged.deletes.length > 0) {
             finalPayload = {
@@ -1143,22 +1176,15 @@ ${contextSections}`;
         modelsUsed = [drafts[0].label];
         if (deepReview && drafts[0].edits.length > 0) {
           try {
-            const refinedRaw = await runSingleAIText({
-              config: drafts[0].cfg,
-              systemInstruction,
-              messages: [
-                {
-                  role: 'user',
-                  content: buildSelfReviewPrompt({
-                    userRequest: effectiveUserRequest,
-                    draft: finalPayload,
-                    activeSkillNames: skillsContext.activeSkillNames,
-                  }),
-                },
-              ],
-              jsonMode: true,
-              timeoutMs: 120_000,
-            });
+            const refinedRaw = await runStageTwoWithFailover(
+              drafts[0].cfg,
+              buildSelfReviewPrompt({
+                userRequest: effectiveUserRequest,
+                draft: finalPayload,
+                activeSkillNames: skillsContext.activeSkillNames,
+              }),
+              120_000
+            );
             const refined = extractEditorPayload(refinedRaw);
             if (refined.edits.length > 0 || refined.deletes.length > 0) {
               finalPayload = {
@@ -1225,22 +1251,15 @@ ${contextSections}`;
       // Even with a single API key, run a focused senior self-review & polish pass whenever code is written!
       if (deepReview && winner.payload.edits.length > 0) {
         try {
-          const refinedRaw = await runSingleAIText({
-            config: winner.cfg,
-            systemInstruction,
-            messages: [
-              {
-                role: 'user',
-                content: buildSelfReviewPrompt({
-                  userRequest: effectiveUserRequest,
-                  draft: winner.payload,
-                  activeSkillNames: skillsContext.activeSkillNames,
-                }),
-              },
-            ],
-            jsonMode: true,
-            timeoutMs: 120_000,
-          });
+          const refinedRaw = await runStageTwoWithFailover(
+            winner.cfg,
+            buildSelfReviewPrompt({
+              userRequest: effectiveUserRequest,
+              draft: winner.payload,
+              activeSkillNames: skillsContext.activeSkillNames,
+            }),
+            120_000
+          );
           const refined = extractEditorPayload(refinedRaw);
           if (refined.edits.length > 0 || refined.deletes.length > 0) {
             finalPayload = {
@@ -1254,6 +1273,73 @@ ${contextSections}`;
         } catch {
           // Keep verified Stage 1 draft safely
         }
+      }
+    }
+
+    // 2.5) Deterministic runnable-project check: auto-add missing .gitignore, package.json scripts/deps,
+    // tsconfig.json, next.config.mjs / vite.config.ts, postcss.config.mjs, index.html, and "use client"
+    // so generated React / Vite / Next.js projects actually install and run cleanly.
+    if (finalPayload.edits.length > 0) {
+      let existingPkgRaw: string | undefined;
+      const diskExistingPaths: string[] = [
+        ...(repoCtx.referencedFiles || []),
+        ...(repoCtx.omittedFiles || []),
+      ];
+      if (repoId) {
+        const probeCandidates = [
+          '.gitignore',
+          'package.json',
+          'tsconfig.json',
+          'next.config.js',
+          'next.config.mjs',
+          'next.config.ts',
+          'next.config.cjs',
+          'vite.config.js',
+          'vite.config.mjs',
+          'vite.config.ts',
+          'vite.config.cjs',
+          'postcss.config.js',
+          'postcss.config.mjs',
+          'postcss.config.cjs',
+          'postcss.config.ts',
+          'tailwind.config.js',
+          'tailwind.config.mjs',
+          'tailwind.config.cjs',
+          'tailwind.config.ts',
+          'index.html',
+          'src/vite-env.d.ts',
+        ];
+        await Promise.all(
+          probeCandidates.map(async (rel) => {
+            try {
+              const safePath = resolveSafeFileInRepo(repoId, rel);
+              await fs.access(safePath.filePath);
+              diskExistingPaths.push(rel);
+              if (rel === 'package.json') {
+                existingPkgRaw = await fs.readFile(safePath.filePath, 'utf-8');
+              }
+            } catch {
+              // File doesn't exist on disk
+            }
+          })
+        );
+      }
+      const scaffolded = ensureRunnableProjectFiles({
+        edits: finalPayload.edits,
+        existingPaths: diskExistingPaths,
+        existingPackageJson: existingPkgRaw,
+        projectName,
+      });
+      finalPayload.edits = scaffolded.edits;
+      if (scaffolded.addedFiles.length > 0 || scaffolded.fixedFiles.length > 0) {
+        const notes: string[] = [];
+        if (scaffolded.addedFiles.length > 0) {
+          notes.push(`فایل‌های زیرساختی جاافتاده برای اجرای بی‌خطا اضافه شد: ${scaffolded.addedFiles.join('، ')}`);
+        }
+        if (scaffolded.fixedFiles.length > 0) {
+          notes.push(`اصلاح خودکار برای سازگاری اجرا: ${scaffolded.fixedFiles.join('، ')}`);
+        }
+        finalPayload.reply = `${finalPayload.reply}\n\n${notes.join(' | ')}`;
       }
     }
 

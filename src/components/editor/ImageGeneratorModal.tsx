@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Check, Copy, ImagePlus, Loader2, FolderOpen, Sparkles, X } from 'lucide-react';
 import type { AISettings } from '@/types';
 import { generateImageApi } from '@/lib/api';
@@ -63,13 +63,25 @@ export function ImageGeneratorModal({
   const [results, setResults] = useState<GeneratedResultItem[]>([]);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!open) return;
+    const cleanFolder = defaultFolder.replace(/^\/+|\/+$/g, '') || 'images';
+    setSavePath((prev) => {
+      const cleanedPrev = prev.trim().replace(/\\/g, '/').replace(/^\/+/, '');
+      const lastSlash = cleanedPrev.lastIndexOf('/');
+      const fileName = lastSlash >= 0 ? cleanedPrev.slice(lastSlash + 1) : cleanedPrev || 'hero.png';
+      return `${cleanFolder}/${fileName || 'hero.png'}`;
+    });
+    setError('');
+  }, [open, defaultFolder]);
+
   if (!open) return null;
 
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanPrompt = prompt.trim();
     const cleanPath = savePath.trim().replace(/\\/g, '/').replace(/^\/+/, '');
-    const safeTotal = Math.max(1, Math.floor(Number(count) || 1));
+    const safeTotal = Math.min(10, Math.max(1, Math.floor(Number(count) || 1)));
     if (!cleanPrompt || !cleanPath || generating) return;
 
     setGenerating(true);
@@ -206,8 +218,9 @@ export function ImageGeneratorModal({
               <input
                 type="number"
                 min={1}
+                max={10}
                 value={count}
-                onChange={(e) => setCount(Math.max(1, Number(e.target.value) || 1))}
+                onChange={(e) => setCount(Math.min(10, Math.max(1, Math.floor(Number(e.target.value) || 1))))}
                 className="w-full rounded-xl border border-white/[0.12] bg-[#09090b] px-3 py-2 text-xs font-mono text-zinc-100 focus:outline-none focus:border-[#00d294]"
               />
             </div>

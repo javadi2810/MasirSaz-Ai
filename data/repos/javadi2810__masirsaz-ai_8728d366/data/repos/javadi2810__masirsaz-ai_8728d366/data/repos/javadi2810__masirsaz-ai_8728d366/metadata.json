@@ -1,6 +1,0 @@
-{
-  "name": "masirSaz",
-  "description": "میز کار فارسی و هوشمند masirSaz با AI Code Editor (شبیه VS Code)، Pull محافظت‌شده گیت‌هاب، دانلود ۲ کامیت قبلی، نقد Clean Code، نقشه راه اجرایی، استخر چند کلید هوش مصنوعی و حساب کاربری.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}

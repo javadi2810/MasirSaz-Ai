@@ -7,3 +7,5 @@ coverage/
 .env*
 !.env.example
 .masirsaz-data/
+data/
+.playwright-cli/

@@ -14,22 +14,32 @@ import {
   Layers,
   Loader2,
   Plus,
+  RefreshCw,
+  RotateCcw,
+  Scissors,
   Search,
   ShieldCheck,
   Sparkles,
   Trash2,
 } from 'lucide-react';
 import type { AIKeyEntry, AISettings, MultiModelMode } from '@/types';
-import { testAIConnectionApi } from '@/lib/api';
+import {
+  pruneProviderModelsApi,
+  syncProviderModelsApi,
+  testAIConnectionApi,
+} from '@/lib/api';
 import {
   isKeyEnabledForProfile,
   isKeyImageOnly,
   maskApiKey,
+  resolveKnownGatewayUrl,
   sanitizeApiKey,
   validateHeaderSafeToken,
 } from '@/lib/aiKeyConfig';
 import { makeId } from '@/lib/storage';
 import { MultiKeyGuideCard } from '@/components/settings/MultiKeyGuideCard';
+import { DiscoveredModelPicker } from '@/components/settings/DiscoveredModelPicker';
+import { runChunkedModelPrune } from '@/lib/modelPruneClient';
 
 interface KeyPoolManagerProps {
   settings: AISettings;
@@ -45,6 +55,12 @@ type PoolOptionId =
   | 'cerebras'
   | 'sambanova'
   | 'freemodel'
+  | 'tokenharbor'
+  | 'numes'
+  | 'coarena'
+  | 'dahl'
+  | 'xingchi'
+  | 'opencode'
   | 'deepseek'
   | 'openai'
   | 'anthropic'
@@ -118,6 +134,54 @@ const POOL_PROVIDERS: PoolProviderOption[] = [
     placeholder: 'FreeModel API key...',
   },
   {
+    id: 'tokenharbor',
+    provider: 'custom',
+    label: 'Token Harbor (tokenharbor.ai)',
+    defaultModel: '',
+    defaultBaseUrl: 'https://tokenharbor.ai/v1',
+    placeholder: 'thk_live_...',
+  },
+  {
+    id: 'numes',
+    provider: 'custom',
+    label: 'Numes AI (numes.ai)',
+    defaultModel: '',
+    defaultBaseUrl: 'https://api.numes.ai/api/v1',
+    placeholder: 'sk-...',
+  },
+  {
+    id: 'coarena',
+    provider: 'custom',
+    label: 'Coarena (coarena.ai)',
+    defaultModel: '',
+    defaultBaseUrl: 'https://coarena.ai/api/v1',
+    placeholder: 'Coarena API key...',
+  },
+  {
+    id: 'dahl',
+    provider: 'custom',
+    label: 'Dahl Inference (dahl.global)',
+    defaultModel: '',
+    defaultBaseUrl: 'https://inference.dahl.global/v1',
+    placeholder: 'Dahl API key...',
+  },
+  {
+    id: 'xingchi',
+    provider: 'custom',
+    label: 'Xingchi API (xingchiapi.com)',
+    defaultModel: '',
+    defaultBaseUrl: 'https://api.xingchiapi.com/v1',
+    placeholder: 'sk-...',
+  },
+  {
+    id: 'opencode',
+    provider: 'custom',
+    label: 'OpenCode Zen (opencode.ai)',
+    defaultModel: '',
+    defaultBaseUrl: 'https://opencode.ai/zen/v1',
+    placeholder: 'OpenCode API key...',
+  },
+  {
     id: 'deepseek',
     provider: 'custom',
     label: 'DeepSeek',
@@ -145,7 +209,7 @@ const POOL_PROVIDERS: PoolProviderOption[] = [
     id: 'custom',
     provider: 'custom',
     label: 'سرویس دلخواه (HTTPS)',
-    defaultModel: 'gpt-6-luna',
+    defaultModel: '',
     defaultBaseUrl: '',
     placeholder: 'API key...',
     showBaseUrl: true,
@@ -154,6 +218,7 @@ const POOL_PROVIDERS: PoolProviderOption[] = [
 
 function detectOptionFromKey(key: string): PoolOptionId | null {
   if (key.startsWith('AIza')) return 'gemini';
+  if (key.startsWith('thk_')) return 'tokenharbor';
   if (key.startsWith('gsk_')) return 'groq';
   if (key.startsWith('sk-or-')) return 'openrouter';
   if (key.startsWith('vck_')) return 'vercel';
@@ -163,6 +228,12 @@ function detectOptionFromKey(key: string): PoolOptionId | null {
 
 function getPoolBadgeLabel(entry: AIKeyEntry): string {
   const b = (entry.baseUrl || '').toLowerCase();
+  if (b.includes('tokenharbor.ai')) return 'tokenharbor';
+  if (b.includes('numes.ai')) return 'numes';
+  if (b.includes('coarena.ai')) return 'coarena';
+  if (b.includes('dahl.global')) return 'dahl';
+  if (b.includes('xingchiapi.com')) return 'xingchi';
+  if (b.includes('opencode.ai')) return 'opencode';
   if (b.includes('groq.com')) return 'groq';
   if (b.includes('openrouter.ai')) return 'openrouter';
   if (b.includes('ai-gateway.vercel.sh')) return 'vercel';
@@ -203,6 +274,10 @@ export function KeyPoolManager({
   const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
   const [filterText, setFilterText] = useState('');
   const [testingId, setTestingId] = useState<string | null>(null);
+  const [syncingId, setSyncingId] = useState<string | null>(null);
+  const [pruningId, setPruningId] = useState<string | null>(null);
+  const [pruneUndoEntry, setPruneUndoEntry] = useState<{ id: string; prev: AIKeyEntry } | null>(null);
+  const [expandedModelsId, setExpandedModelsId] = useState<string | null>(null);
   const [testingAll, setTestingAll] = useState(false);
   const [testStatuses, setTestStatuses] = useState<Record<string, { ok: boolean; text: string }>>({});
   const [error, setError] = useState('');
@@ -210,13 +285,32 @@ export function KeyPoolManager({
   const selectedMeta = POOL_PROVIDERS.find((p) => p.id === optionId) || POOL_PROVIDERS[0];
 
   const handleCodingModeChange = (nextMode: MultiModelMode) => {
+    const nextCount =
+      nextMode === 'failover'
+        ? 1
+        : Math.max(2, settings.parallelKeyCount || 2);
     onChangeSettings({
       ...settings,
       multiModelMode: nextMode,
       codingMultiMode: nextMode,
-      simpleMultiMode: 'failover',
+      simpleMultiMode: nextMode === 'synthesize' ? 'synthesize' : 'failover',
+      parallelKeyCount: nextCount,
     });
   };
+
+  const handleParallelCountChange = (count: number) => {
+    const nextMode: MultiModelMode = count >= 2 ? 'synthesize' : 'failover';
+    onChangeSettings({
+      ...settings,
+      multiModelMode: nextMode,
+      codingMultiMode: nextMode,
+      simpleMultiMode: nextMode,
+      parallelKeyCount: count,
+    });
+  };
+
+  const effectiveParallelCount =
+    codingMode === 'failover' ? 1 : Math.max(2, settings.parallelKeyCount || 2);
 
   const handleKeyInput = (raw: string) => {
     setApiKey(raw);
@@ -252,7 +346,7 @@ export function KeyPoolManager({
       POOL_PROVIDERS.find((p) => p.id === (detected && optionId === 'custom' ? detected : optionId)) ||
       selectedMeta;
 
-    const cleanedBase =
+    let cleanedBase =
       effectiveMeta.provider === 'custom'
         ? (effectiveMeta.id === 'custom' ? baseUrl.trim() : effectiveMeta.defaultBaseUrl || baseUrl.trim()).replace(/\/+$/, '')
         : '';
@@ -264,6 +358,12 @@ export function KeyPoolManager({
       }
       if (!/^https:\/\//i.test(cleanedBase)) {
         setError('آدرس Base URL باید با https:// شروع شود.');
+        return;
+      }
+      try {
+        cleanedBase = resolveKnownGatewayUrl(new URL(cleanedBase));
+      } catch {
+        setError('آدرس Base URL نامعتبر است.');
         return;
       }
     }
@@ -299,8 +399,183 @@ export function KeyPoolManager({
     setNewUseForImage(false);
   };
 
+  const updatePoolEntry = (id: string, patch: Partial<AIKeyEntry>) => {
+    onChangeSettings({
+      ...settings,
+      keyPool: (settings.keyPool || []).map((k) => (k.id === id ? { ...k, ...patch } : k)),
+    });
+  };
+
+  const handleSyncModels = async (entry: AIKeyEntry) => {
+    if (
+      syncingId ||
+      pruningId ||
+      testingId ||
+      testingAll ||
+      (entry.provider !== 'custom' && entry.provider !== 'openai')
+    ) {
+      return;
+    }
+    setSyncingId(entry.id);
+    setTestStatuses((prev) => {
+      const next = { ...prev };
+      delete next[entry.id];
+      return next;
+    });
+    try {
+      const res = await syncProviderModelsApi({
+        ...settings,
+        provider: entry.provider,
+        apiKey: sanitizeApiKey(entry.apiKey),
+        model: entry.model || '',
+        baseUrl: entry.provider === 'custom' ? entry.baseUrl || '' : '',
+        keyPool: [],
+        multiModelMode: 'failover',
+      });
+      updatePoolEntry(entry.id, {
+        ...(entry.provider === 'custom' ? { baseUrl: res.baseUrlUsed || entry.baseUrl } : {}),
+        discoveredModels: res.models,
+        freeModels: res.freeModels,
+        totalModelsCount: res.totalCount,
+        modelsSyncedAt: new Date().toISOString(),
+      });
+      setExpandedModelsId(entry.id);
+      const freeNote =
+        res.freeModels.length > 0
+          ? ` (${res.freeModels.length.toLocaleString('fa-IR')} مدل رایگان)`
+          : '';
+      setTestStatuses((prev) => ({
+        ...prev,
+        [entry.id]: {
+          ok: true,
+          text: `${res.totalCount.toLocaleString('fa-IR')} مدل از سرویس کشف و ذخیره شد${freeNote}.`,
+        },
+      }));
+    } catch (err) {
+      setTestStatuses((prev) => ({
+        ...prev,
+        [entry.id]: {
+          ok: false,
+          text: err instanceof Error ? err.message : 'دریافت فهرست مدل‌ها ناموفق بود.',
+        },
+      }));
+    } finally {
+      setSyncingId(null);
+    }
+  };
+
+  const handlePruneModels = async (entry: AIKeyEntry) => {
+    if (
+      pruningId ||
+      syncingId ||
+      testingId ||
+      testingAll ||
+      (entry.provider !== 'custom' && entry.provider !== 'openai')
+    ) {
+      return;
+    }
+    setPruningId(entry.id);
+    setPruneUndoEntry(null);
+    setTestStatuses((prev) => {
+      const next = { ...prev };
+      delete next[entry.id];
+      return next;
+    });
+    try {
+      const singleSettings: AISettings = {
+        ...settings,
+        provider: entry.provider,
+        apiKey: sanitizeApiKey(entry.apiKey),
+        model: entry.model || '',
+        baseUrl: entry.provider === 'custom' ? entry.baseUrl || '' : '',
+        keyPool: [],
+        multiModelMode: 'failover',
+      };
+      const totalToTest = (entry.discoveredModels || []).length;
+      if (totalToTest > 0) {
+        setTestStatuses((prev) => ({
+          ...prev,
+          [entry.id]: {
+            ok: true,
+            text: `در حال تست همه مدل‌ها: ۰ از ${totalToTest.toLocaleString('fa-IR')}...`,
+          },
+        }));
+      }
+
+      const res = await runChunkedModelPrune({
+        models: entry.discoveredModels || [],
+        freeModels: entry.freeModels || [],
+        chunkSize: 12,
+        probeChunk: (chunk) => pruneProviderModelsApi(singleSettings, chunk),
+        onProgress: (p) => {
+          setTestStatuses((prev) => ({
+            ...prev,
+            [entry.id]: {
+              ok: true,
+              text: `در حال تست مدل‌ها: ${p.tested.toLocaleString('fa-IR')} از ${p.total.toLocaleString('fa-IR')} (${p.working.toLocaleString('fa-IR')} سالم · ${p.rateLimited.toLocaleString('fa-IR')} محدودیت موقت · ${p.removed.toLocaleString('fa-IR')} خراب)...`,
+            },
+          }));
+        },
+      });
+
+      if (res.allFailed) {
+        setTestStatuses((prev) => ({
+          ...prev,
+          [entry.id]: {
+            ok: false,
+            text: `هیچ‌کدام از ${res.testedCount.toLocaleString('fa-IR')} مدل کار نکرد (${res.primaryError || 'خطا'}). فهرست حفظ شد.`,
+          },
+        }));
+        return;
+      }
+
+      const keptModels = res.keptModels;
+      const keptSet = new Set(keptModels);
+      const nextFree = res.keptFreeModels;
+      const nextModel = keptSet.has(entry.model)
+        ? entry.model
+        : res.workingModels[0] || keptModels[0] || entry.model;
+
+      setPruneUndoEntry({ id: entry.id, prev: entry });
+      updatePoolEntry(entry.id, {
+        ...(entry.provider === 'custom' ? { baseUrl: res.baseUrlUsed || entry.baseUrl } : {}),
+        model: nextModel,
+        discoveredModels: keptModels,
+        freeModels: nextFree,
+        totalModelsCount: keptModels.length,
+        modelsSyncedAt: new Date().toISOString(),
+      });
+      setExpandedModelsId(entry.id);
+      const removedNote =
+        res.removedModels.length > 0
+          ? ` · ${res.removedModels.length.toLocaleString('fa-IR')} مدل خراب حذف شد`
+          : '';
+      const rateNote =
+        res.rateLimitedModels.length > 0
+          ? ` · ${res.rateLimitedModels.length.toLocaleString('fa-IR')} محدودیت موقت`
+          : '';
+      setTestStatuses((prev) => ({
+        ...prev,
+        [entry.id]: {
+          ok: true,
+          text: `${keptModels.length.toLocaleString('fa-IR')} مدل سالم نگه داشته شد${removedNote}${rateNote}.`,
+        },
+      }));
+    } catch (err) {
+      setTestStatuses((prev) => ({
+        ...prev,
+        [entry.id]: {
+          ok: false,
+          text: err instanceof Error ? err.message : 'تست و پاکسازی مدل‌ها ناموفق بود.',
+        },
+      }));
+    } finally {
+      setPruningId(null);
+    }
+  };
+
   const handleTestPoolKey = async (entry: AIKeyEntry) => {
-    if (testingId || testingAll) return;
+    if (testingId || testingAll || syncingId) return;
     setTestingId(entry.id);
     setTestStatuses((prev) => {
       const next = { ...prev };
@@ -318,11 +593,41 @@ export function KeyPoolManager({
         multiModelMode: 'failover',
       };
       const res = await testAIConnectionApi(singleSettings);
+      const patch: Partial<AIKeyEntry> = {};
+      if (res.modelUsed && res.modelUsed !== entry.model) patch.model = res.modelUsed;
+      if (res.baseUrlUsed && res.baseUrlUsed !== entry.baseUrl) patch.baseUrl = res.baseUrlUsed;
+      if (res.discoveredModels?.length) {
+        patch.discoveredModels = res.discoveredModels;
+        patch.freeModels = res.freeModels || [];
+        patch.totalModelsCount = res.totalModelsCount || res.discoveredModels.length;
+        patch.modelsSyncedAt = new Date().toISOString();
+      }
+      if (Object.keys(patch).length > 0) updatePoolEntry(entry.id, patch);
+      const countSuffix =
+        res.totalModelsCount && res.totalModelsCount > 0
+          ? ` (${res.totalModelsCount.toLocaleString('fa-IR')} مدل کشف شد)`
+          : '';
       setTestStatuses((prev) => ({
         ...prev,
-        [entry.id]: { ok: true, text: res.reply || 'اتصال برقرار است.' },
+        [entry.id]: { ok: true, text: `${res.reply || 'اتصال برقرار است.'}${countSuffix}` },
       }));
     } catch (err) {
+      const typedErr = err as {
+        discoveredModels?: string[];
+        freeModels?: string[];
+        totalModelsCount?: number;
+        baseUrlUsed?: string;
+      } | null;
+      if (typedErr?.discoveredModels?.length) {
+        updatePoolEntry(entry.id, {
+          ...(typedErr.baseUrlUsed ? { baseUrl: typedErr.baseUrlUsed } : {}),
+          discoveredModels: typedErr.discoveredModels,
+          freeModels: typedErr.freeModels || [],
+          totalModelsCount: typedErr.totalModelsCount || typedErr.discoveredModels.length,
+          modelsSyncedAt: new Date().toISOString(),
+        });
+        setExpandedModelsId(entry.id);
+      }
       setTestStatuses((prev) => ({
         ...prev,
         [entry.id]: {
@@ -340,6 +645,7 @@ export function KeyPoolManager({
     if (enabledEntries.length === 0 || testingAll || testingId) return;
     setTestingAll(true);
     setTestStatuses({});
+    const pendingPatches: Record<string, Partial<AIKeyEntry>> = {};
     try {
       await Promise.allSettled(
         enabledEntries.map(async (entry) => {
@@ -354,11 +660,40 @@ export function KeyPoolManager({
               multiModelMode: 'failover',
             };
             const res = await testAIConnectionApi(singleSettings);
+            if (res.discoveredModels?.length) {
+              pendingPatches[entry.id] = {
+                ...(res.modelUsed ? { model: res.modelUsed } : {}),
+                ...(res.baseUrlUsed ? { baseUrl: res.baseUrlUsed } : {}),
+                discoveredModels: res.discoveredModels,
+                freeModels: res.freeModels || [],
+                totalModelsCount: res.totalModelsCount || res.discoveredModels.length,
+                modelsSyncedAt: new Date().toISOString(),
+              };
+            }
+            const countSuffix =
+              res.totalModelsCount && res.totalModelsCount > 0
+                ? ` (${res.totalModelsCount.toLocaleString('fa-IR')} مدل)`
+                : '';
             setTestStatuses((prev) => ({
               ...prev,
-              [entry.id]: { ok: true, text: res.reply || 'اتصال برقرار است.' },
+              [entry.id]: { ok: true, text: `${res.reply || 'اتصال برقرار است.'}${countSuffix}` },
             }));
           } catch (err) {
+            const typedErr = err as {
+              discoveredModels?: string[];
+              freeModels?: string[];
+              totalModelsCount?: number;
+              baseUrlUsed?: string;
+            } | null;
+            if (typedErr?.discoveredModels?.length) {
+              pendingPatches[entry.id] = {
+                ...(typedErr.baseUrlUsed ? { baseUrl: typedErr.baseUrlUsed } : {}),
+                discoveredModels: typedErr.discoveredModels,
+                freeModels: typedErr.freeModels || [],
+                totalModelsCount: typedErr.totalModelsCount || typedErr.discoveredModels.length,
+                modelsSyncedAt: new Date().toISOString(),
+              };
+            }
             setTestStatuses((prev) => ({
               ...prev,
               [entry.id]: {
@@ -369,6 +704,14 @@ export function KeyPoolManager({
           }
         })
       );
+      if (Object.keys(pendingPatches).length > 0) {
+        onChangeSettings({
+          ...settings,
+          keyPool: (settings.keyPool || []).map((k) =>
+            pendingPatches[k.id] ? { ...k, ...pendingPatches[k.id] } : k
+          ),
+        });
+      }
     } finally {
       setTestingAll(false);
     }
@@ -653,6 +996,38 @@ export function KeyPoolManager({
         </button>
       </div>
 
+      {/* Explicit parallel key count selector */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-white/[0.08] bg-slate-50/50 dark:bg-[#09090b]/50 px-3 py-2">
+        <div className="text-[11.5px] font-medium text-slate-700 dark:text-zinc-200">
+          تعداد کلید همزمان در هر پاسخ (با جایگزینی خودکار هنگام لیمیت):
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {[
+            { count: 1, label: '۱ کلید' },
+            { count: 2, label: '۲ کلید همزمان' },
+            { count: 3, label: '۳ کلید همزمان' },
+            { count: 5, label: 'همه (تا ۵)' },
+          ].map((opt) => {
+            const active = effectiveParallelCount === opt.count;
+            return (
+              <button
+                key={opt.count}
+                type="button"
+                aria-pressed={active}
+                onClick={() => handleParallelCountChange(opt.count)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-emerald-600 dark:bg-[#00d294] border-emerald-600 dark:border-[#00d294] text-white dark:text-[#09090b]'
+                    : 'bg-white dark:bg-[#16171d] border-slate-200 dark:border-white/[0.1] text-slate-700 dark:text-zinc-300 hover:border-emerald-500/50'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Filter when many keys exist */}
       {pool.length >= 4 && (
         <div className="relative">
@@ -729,6 +1104,28 @@ export function KeyPoolManager({
                           {entry.model}
                         </span>
                       )}
+                      {entry.discoveredModels && entry.discoveredModels.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedModelsId((prev) => (prev === entry.id ? null : entry.id))
+                          }
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-medium cursor-pointer hover:bg-emerald-500/25 transition-colors"
+                          title="نمایش و انتخاب از فهرست مدل‌های کشف‌شده"
+                        >
+                          <span>
+                            {(entry.totalModelsCount || entry.discoveredModels.length).toLocaleString('fa-IR')} مدل
+                            {entry.freeModels && entry.freeModels.length > 0
+                              ? ` (${entry.freeModels.length.toLocaleString('fa-IR')} رایگان)`
+                              : ''}
+                          </span>
+                          <ChevronDown
+                            className={`w-2.5 h-2.5 transition-transform ${
+                              expandedModelsId === entry.id ? 'rotate-180' : ''
+                            }`}
+                          />
+                        </button>
+                      )}
                       {imageOnly && (
                         <span className="text-[10px] font-semibold text-pink-600 dark:text-pink-400">
                           · فقط عکس
@@ -801,6 +1198,42 @@ export function KeyPoolManager({
                   </div>
 
                   <div className="flex items-center gap-1 shrink-0">
+                    {(entry.provider === 'custom' || entry.provider === 'openai') && (
+                      <button
+                        type="button"
+                        disabled={syncingId === entry.id || pruningId === entry.id || isTesting || testingAll}
+                        onClick={() => void handleSyncModels(entry)}
+                        title="کشف و همگام‌سازی تمام مدل‌های سرویس"
+                        aria-label={`همگام‌سازی مدل‌های ${entry.label}`}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10.5px] font-medium cursor-pointer border border-zinc-200 dark:border-white/[0.1] bg-white dark:bg-[#18181b] text-zinc-700 dark:text-zinc-200 hover:border-[#00d294]/50 disabled:opacity-50"
+                      >
+                        <RefreshCw
+                          className={`w-3 h-3 text-emerald-600 dark:text-[#00d294] ${
+                            syncingId === entry.id ? 'animate-spin' : ''
+                          }`}
+                        />
+                        <span className="hidden sm:inline">مدل‌ها</span>
+                      </button>
+                    )}
+                    {(entry.provider === 'custom' || entry.provider === 'openai') &&
+                      entry.discoveredModels &&
+                      entry.discoveredModels.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={pruningId === entry.id || syncingId === entry.id || isTesting || testingAll}
+                          onClick={() => void handlePruneModels(entry)}
+                          title="تست همه مدل‌ها، نگهداری فقط سالم‌ها و حذف خراب‌ها"
+                          aria-label={`پاکسازی مدل‌های خراب ${entry.label}`}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10.5px] font-medium cursor-pointer border border-zinc-200 dark:border-white/[0.1] bg-white dark:bg-[#18181b] text-zinc-700 dark:text-zinc-200 hover:border-amber-500/50 disabled:opacity-50"
+                        >
+                          {pruningId === entry.id ? (
+                            <Loader2 className="w-3 h-3 animate-spin text-amber-500" />
+                          ) : (
+                            <Scissors className="w-3 h-3 text-amber-500" />
+                          )}
+                          <span className="hidden sm:inline">پاکسازی</span>
+                        </button>
+                      )}
                     <button
                       type="button"
                       disabled={isTesting}
@@ -847,16 +1280,59 @@ export function KeyPoolManager({
                 </div>
 
                 {status && (
-                  <p
-                    className={`text-[11px] leading-5 px-2.5 py-1.5 rounded-lg border ${
+                  <div
+                    className={`flex flex-wrap items-center justify-between gap-2 text-[11px] leading-5 px-2.5 py-1.5 rounded-lg border ${
                       status.ok
                         ? 'border-emerald-500/30 bg-emerald-50/70 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-300'
                         : 'border-red-300 dark:border-red-900 bg-red-50/70 dark:bg-red-950/30 text-red-700 dark:text-red-300'
                     }`}
                   >
-                    {status.text}
-                  </p>
+                    <span>{status.text}</span>
+                    {pruneUndoEntry?.id === entry.id && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          updatePoolEntry(entry.id, pruneUndoEntry.prev);
+                          setPruneUndoEntry(null);
+                          setTestStatuses((prev) => ({
+                            ...prev,
+                            [entry.id]: {
+                              ok: true,
+                              text: 'فهرست قبلی مدل‌ها بازگردانی شد.',
+                            },
+                          }));
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-current/25 text-[10.5px] font-medium hover:bg-current/10 cursor-pointer shrink-0"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>بازگردانی</span>
+                      </button>
+                    )}
+                  </div>
                 )}
+
+                {expandedModelsId === entry.id &&
+                  entry.discoveredModels &&
+                  entry.discoveredModels.length > 0 && (
+                    <div className="pt-2 border-t border-slate-200 dark:border-white/[0.08]">
+                      <DiscoveredModelPicker
+                        models={entry.discoveredModels}
+                        freeModels={entry.freeModels}
+                        totalCount={entry.totalModelsCount}
+                        selectedModel={entry.model || ''}
+                        onSelect={(selectedModel) => {
+                          updatePoolEntry(entry.id, { model: selectedModel });
+                          setTestStatuses((prev) => ({
+                            ...prev,
+                            [entry.id]: {
+                              ok: true,
+                              text: `مدل «${selectedModel}» انتخاب و ذخیره شد. برای بررسی اتصال روی دکمه تست بزنید.`,
+                            },
+                          }));
+                        }}
+                      />
+                    </div>
+                  )}
               </div>
             );
           })}

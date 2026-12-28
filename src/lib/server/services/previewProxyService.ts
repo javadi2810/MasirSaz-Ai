@@ -4,7 +4,7 @@ import http from 'node:http';
 import { getActivePreviewProxyTarget, resolveStaticPreviewFile } from '../repoPreviewService';
 
 // Captures runtime errors and console warnings/errors inside sandboxed previews without empty catch blocks.
-export const PREVIEW_MONITOR_SCRIPT = `<script>(function(){function send(level,msg){try{window.parent.postMessage({type:'masirsaz-preview-log',level:level,message:String(msg||'').slice(0,500)},'*');}catch(e){window.console&&window.console.warn&&origWarn.call(window.console,'[preview-monitor] postMessage failed:',e);}}window.addEventListener('error',function(e){send('error',(e.message||'Runtime error')+(e.filename?' ('+e.filename.split('/').pop()+':'+(e.lineno||0)+')':''));});window.addEventListener('unhandledrejection',function(e){send('error','Unhandled rejection: '+(e.reason&&e.reason.message?e.reason.message:String(e.reason)));});var origErr=console.error;console.error=function(){try{send('error',Array.prototype.slice.call(arguments).map(function(a){return typeof a==='object'?JSON.stringify(a):String(a);}).join(' '));}catch(e){origWarn.call(console,'[preview-monitor] error serialize failed:',e);}return origErr.apply(console,arguments);};var origWarn=console.warn;console.warn=function(){try{send('warn',Array.prototype.slice.call(arguments).join(' '));}catch(e){origWarn.call(console,'[preview-monitor] warn serialize failed:',e);}return origWarn.apply(console,arguments);};})();</script>`;
+export const PREVIEW_MONITOR_SCRIPT = `<script>(function(){var origErr=console.error;var origWarn=console.warn;function send(level,msg){try{window.parent.postMessage({type:'masirsaz-preview-log',level:level,message:String(msg||'').slice(0,500)},'*');}catch(e){window.console&&typeof origWarn==='function'&&origWarn.call(window.console,'[preview-monitor] postMessage failed:',e);}}window.addEventListener('error',function(e){send('error',(e.message||'Runtime error')+(e.filename?' ('+e.filename.split('/').pop()+':'+(e.lineno||0)+')':''));});window.addEventListener('unhandledrejection',function(e){send('error','Unhandled rejection: '+(e.reason&&e.reason.message?e.reason.message:String(e.reason)));});console.error=function(){try{send('error',Array.prototype.slice.call(arguments).map(function(a){return typeof a==='object'?JSON.stringify(a):String(a);}).join(' '));}catch(e){if(typeof origWarn==='function')origWarn.call(console,'[preview-monitor] error serialize failed:',e);}return origErr.apply(console,arguments);};console.warn=function(){try{send('warn',Array.prototype.slice.call(arguments).join(' '));}catch(e){if(typeof origWarn==='function')origWarn.call(console,'[preview-monitor] warn serialize failed:',e);}return origWarn.apply(console,arguments);};})();</script>`;
 
 const STRIPPED_REQUEST_HEADERS = new Set([
   'cookie',
@@ -50,13 +50,30 @@ export function buildSafeProxyRequestHeaders(
   return safeHeaders;
 }
 
+export function rewriteProxyLocationHeader(location: string, basePrefix: string): string {
+  const cleanLoc = String(location || '').trim();
+  if (!cleanLoc) return cleanLoc;
+  const normalizedBase = basePrefix.endsWith('/') ? basePrefix : `${basePrefix}/`;
+  if (cleanLoc.startsWith(normalizedBase)) return cleanLoc;
+  if (cleanLoc.startsWith('/') && !cleanLoc.startsWith('//')) {
+    return `${normalizedBase}${cleanLoc.slice(1)}`;
+  }
+  return cleanLoc;
+}
+
 export function buildSafeProxyResponseHeaders(
-  incoming: http.IncomingHttpHeaders
+  incoming: http.IncomingHttpHeaders,
+  basePrefix?: string
 ): Record<string, string | string[]> {
   const headers: Record<string, string | string[]> = {};
   for (const [k, v] of Object.entries(incoming)) {
     if (!v) continue;
-    if (STRIPPED_RESPONSE_HEADERS.has(k.toLowerCase())) {
+    const lower = k.toLowerCase();
+    if (STRIPPED_RESPONSE_HEADERS.has(lower)) {
+      continue;
+    }
+    if (lower === 'location' && basePrefix && typeof v === 'string') {
+      headers[k] = rewriteProxyLocationHeader(v, basePrefix);
       continue;
     }
     headers[k] = v;
@@ -234,10 +251,20 @@ export function handlePreviewProxyRequest(req: ExpressRequest, res: ExpressRespo
         (contentType.includes('javascript') || contentType.includes('ecmascript')) &&
         req.method === 'GET';
 
+      proxyRes.on('error', (err) => {
+        console.warn(`[previewProxyService] upstream response error for ${repoId}:`, err.message);
+        if (!res.headersSent) {
+          res.status(502).send('خطا در دریافت پاسخ از سرور پیش‌نمایش.');
+        } else if (!res.writableEnded) {
+          res.end();
+        }
+      });
+
       if (isHtml || isCss || isJs) {
         const chunks: Buffer[] = [];
         proxyRes.on('data', (c: Buffer) => chunks.push(c));
         proxyRes.on('end', () => {
+          if (res.writableEnded) return;
           const rawBody = Buffer.concat(chunks).toString('utf-8');
           res.writeHead(proxyRes.statusCode || 200, headers);
           if (isHtml) {

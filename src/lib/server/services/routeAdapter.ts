@@ -112,11 +112,20 @@ export function adaptRoute<T extends Record<string, string> = Record<string, str
 
       const response = await handler(nextReq, { params: Promise.resolve(params as T) });
       res.status(response.status);
+      const setCookies =
+        typeof response.headers.getSetCookie === 'function'
+          ? response.headers.getSetCookie()
+          : [];
       response.headers.forEach((value, key) => {
-        if (!SKIPPED_RESPONSE_HEADERS.has(key.toLowerCase())) {
-          res.setHeader(key, value);
+        const lower = key.toLowerCase();
+        if (lower === 'set-cookie' || SKIPPED_RESPONSE_HEADERS.has(lower)) {
+          return;
         }
+        res.setHeader(key, value);
       });
+      if (setCookies.length > 0) {
+        res.setHeader('set-cookie', setCookies);
+      }
 
       const contentType = (response.headers.get('content-type') || '').toLowerCase();
       const isStreamResponse =
@@ -128,19 +137,21 @@ export function adaptRoute<T extends Record<string, string> = Record<string, str
         res.flushHeaders();
         const reader = response.body.getReader();
         const onClientClose = () => {
-          void reader.cancel().catch(() => {});
+          if (!res.writableEnded) {
+            void reader.cancel().catch(() => {});
+          }
         };
-        req.on('close', onClientClose);
+        res.on('close', onClientClose);
         try {
           while (true) {
             const { done, value } = await reader.read();
-            if (done) break;
-            if (value && value.byteLength > 0 && !res.writableEnded) {
+            if (done || res.writableEnded || res.destroyed) break;
+            if (value && value.byteLength > 0) {
               res.write(Buffer.from(value));
             }
           }
         } finally {
-          req.off('close', onClientClose);
+          res.off('close', onClientClose);
           if (!res.writableEnded) {
             res.end();
           }

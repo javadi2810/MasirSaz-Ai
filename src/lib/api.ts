@@ -120,6 +120,12 @@ function mapPoolEntryToBody(entry: NonNullable<AISettings['keyPool']>[number]) {
     apiKey: sanitizeApiKey(entry.apiKey),
     model: entry.model.trim() || undefined,
     baseUrl: entry.baseUrl.trim() || undefined,
+    ...(Array.isArray(entry.discoveredModels) && entry.discoveredModels.length > 0
+      ? { discoveredModels: entry.discoveredModels.slice(0, 500) }
+      : {}),
+    ...(Array.isArray(entry.freeModels) && entry.freeModels.length > 0
+      ? { freeModels: entry.freeModels.slice(0, 200) }
+      : {}),
     useForSimple: entry.useForSimple !== false,
     useForCoding: entry.useForCoding !== false,
     ...(entry.useForReview !== undefined ? { useForReview: entry.useForReview } : {}),
@@ -153,6 +159,9 @@ function buildAIConfigBody(
     ...(cleanedActiveKey ? { apiKey: cleanedActiveKey } : {}),
     multiModelMode: effectiveMode,
     taskProfile: effectiveProfile,
+    ...(settings.parallelKeyCount !== undefined
+      ? { parallelKeyCount: settings.parallelKeyCount }
+      : {}),
     keyPool,
     ...(imagePoolEntries.length > 0 ? { imageKeyPool: imagePoolEntries } : {}),
     hasExplicitImageKeys,
@@ -944,9 +953,28 @@ export async function runCodeEditorApi(params: {
   return readKeepAliveJsonResponse(res, params.signal);
 }
 
+export interface TestAIConnectionResponse {
+  ok: boolean;
+  reply: string;
+  provider?: string;
+  modelUsed?: string;
+  baseUrlUsed?: string;
+  discoveredModels?: string[];
+  freeModels?: string[];
+  totalModelsCount?: number;
+}
+
+export interface AIConnectionTestClientError extends Error {
+  suggestedModels?: string[];
+  discoveredModels?: string[];
+  freeModels?: string[];
+  totalModelsCount?: number;
+  baseUrlUsed?: string;
+}
+
 export async function testAIConnectionApi(
   settings: AISettings
-): Promise<{ ok: boolean; reply: string }> {
+): Promise<TestAIConnectionResponse> {
   const testSettings: AISettings = {
     ...settings,
     keyPool: [],
@@ -957,7 +985,103 @@ export async function testAIConnectionApi(
     headers: buildAIHeaders(testSettings),
     body: JSON.stringify({ aiConfig: buildAIConfigBody(testSettings) }),
   });
-  return parseResponse(res);
+  if (!res.ok) {
+    const payload = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      suggestedModels?: unknown;
+      discoveredModels?: unknown;
+      freeModels?: unknown;
+      totalModelsCount?: unknown;
+      baseUrlUsed?: unknown;
+    };
+    const err = new Error(
+      payload?.error || `خطا در ارتباط با سرور (${res.status})`
+    ) as AIConnectionTestClientError;
+    if (Array.isArray(payload?.suggestedModels)) {
+      err.suggestedModels = payload.suggestedModels.filter(
+        (m): m is string => typeof m === 'string' && Boolean(m.trim())
+      );
+    }
+    if (Array.isArray(payload?.discoveredModels)) {
+      err.discoveredModels = payload.discoveredModels.filter(
+        (m): m is string => typeof m === 'string' && Boolean(m.trim())
+      );
+    }
+    if (Array.isArray(payload?.freeModels)) {
+      err.freeModels = payload.freeModels.filter(
+        (m): m is string => typeof m === 'string' && Boolean(m.trim())
+      );
+    }
+    if (typeof payload?.totalModelsCount === 'number' && Number.isFinite(payload.totalModelsCount)) {
+      err.totalModelsCount = payload.totalModelsCount;
+    }
+    if (typeof payload?.baseUrlUsed === 'string' && payload.baseUrlUsed.trim()) {
+      err.baseUrlUsed = payload.baseUrlUsed.trim();
+    }
+    throw err;
+  }
+  return res.json();
+}
+
+export async function syncProviderModelsApi(
+  settings: AISettings
+): Promise<{
+  ok: true;
+  baseUrlUsed: string;
+  models: string[];
+  freeModels: string[];
+  totalCount: number;
+}> {
+  const syncSettings: AISettings = {
+    ...settings,
+    keyPool: [],
+    multiModelMode: 'failover',
+  };
+  const res = await fetch('/api/ai/models', {
+    method: 'POST',
+    headers: buildAIHeaders(syncSettings),
+    body: JSON.stringify({ aiConfig: buildAIConfigBody(syncSettings) }),
+  });
+  if (!res.ok) {
+    const payload = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(payload?.error || `خطا در دریافت فهرست مدل‌ها (${res.status})`);
+  }
+  return res.json();
+}
+
+export interface PruneModelsResponse {
+  ok: true;
+  baseUrlUsed: string;
+  testedCount: number;
+  workingModels: string[];
+  rateLimitedModels: string[];
+  removedModels: Array<{ id: string; statusCode?: number; reason: string }>;
+  allFailed: boolean;
+  primaryError?: string;
+}
+
+export async function pruneProviderModelsApi(
+  settings: AISettings,
+  models?: string[]
+): Promise<PruneModelsResponse> {
+  const pruneSettings: AISettings = {
+    ...settings,
+    keyPool: [],
+    multiModelMode: 'failover',
+  };
+  const res = await fetch('/api/ai/prune-models', {
+    method: 'POST',
+    headers: buildAIHeaders(pruneSettings),
+    body: JSON.stringify({
+      aiConfig: buildAIConfigBody(pruneSettings),
+      ...(Array.isArray(models) && models.length > 0 ? { models } : {}),
+    }),
+  });
+  if (!res.ok) {
+    const payload = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(payload?.error || `خطا در تست و پاکسازی مدل‌ها (${res.status})`);
+  }
+  return res.json();
 }
 
 export async function generateRoadmapApi(params: {

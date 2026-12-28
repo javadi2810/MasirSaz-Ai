@@ -8,8 +8,13 @@ import { createServer as createViteServer } from 'vite';
  * Kept in a separate module so serverless entry points (e.g. Vercel) never bundle Vite.
  */
 export async function registerFrontendServing(app: Express): Promise<void> {
-  const isProd = process.env.NODE_ENV === 'production';
   const distDir = path.resolve(process.cwd(), 'dist');
+  const entryArg = process.argv[1] || '';
+  const isProd =
+    process.env.NODE_ENV === 'production' ||
+    (process.env.NODE_ENV !== 'development' &&
+      !entryArg.endsWith('.ts') &&
+      fs.existsSync(path.join(distDir, 'index.html')));
 
   if (isProd && fs.existsSync(distDir)) {
     app.use(express.static(distDir));

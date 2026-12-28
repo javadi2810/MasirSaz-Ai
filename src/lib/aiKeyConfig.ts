@@ -82,6 +82,245 @@ export const CUSTOM_PROVIDER_PRESETS: CustomProviderPreset[] = [
   },
 ];
 
+export interface KnownGatewayRule {
+  id: string;
+  label: string;
+  hosts: string[];
+  baseUrl: string;
+  /** When false, preserves the exact incoming hostname (e.g. .cn vs .com mirror). Defaults to true. */
+  rewriteHost?: boolean;
+  keyPrefixes?: string[];
+  defaultModel?: string;
+}
+
+export const KNOWN_GATEWAY_RULES: KnownGatewayRule[] = [
+  {
+    id: 'tokenharbor',
+    label: 'Token Harbor',
+    hosts: ['tokenharbor.ai', 'www.tokenharbor.ai', 'api.tokenharbor.ai'],
+    baseUrl: 'https://tokenharbor.ai/v1',
+    keyPrefixes: ['thk_'],
+  },
+  {
+    id: 'numes',
+    label: 'Numes AI',
+    hosts: ['numes.ai', 'www.numes.ai', 'api.numes.ai'],
+    baseUrl: 'https://api.numes.ai/api/v1',
+  },
+  {
+    id: 'coarena',
+    label: 'Coarena',
+    hosts: ['coarena.ai', 'www.coarena.ai', 'api.coarena.ai'],
+    baseUrl: 'https://coarena.ai/api/v1',
+  },
+  {
+    id: 'dahl',
+    label: 'Dahl Inference',
+    hosts: ['inference.dahl.global', 'dahl.global', 'www.dahl.global'],
+    baseUrl: 'https://inference.dahl.global/v1',
+  },
+  {
+    id: 'xingchi',
+    label: 'Xingchi API',
+    hosts: ['xingchiapi.com', 'www.xingchiapi.com', 'api.xingchiapi.com'],
+    baseUrl: 'https://api.xingchiapi.com/v1',
+  },
+  {
+    id: 'opencode',
+    label: 'OpenCode Zen',
+    hosts: ['opencode.ai', 'www.opencode.ai'],
+    baseUrl: 'https://opencode.ai/zen/v1',
+  },
+  {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    hosts: ['openrouter.ai', 'www.openrouter.ai'],
+    baseUrl: 'https://openrouter.ai/api/v1',
+    keyPrefixes: ['sk-or-'],
+    defaultModel: 'openrouter/free',
+  },
+  {
+    id: 'groq',
+    label: 'Groq',
+    hosts: ['api.groq.com', 'console.groq.com'],
+    baseUrl: 'https://api.groq.com/openai/v1',
+    keyPrefixes: ['gsk_'],
+    defaultModel: 'openai/gpt-oss-120b',
+  },
+  {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    hosts: ['api.deepseek.com', 'platform.deepseek.com'],
+    baseUrl: 'https://api.deepseek.com/v1',
+    defaultModel: 'deepseek-flash',
+  },
+  {
+    id: 'vercel',
+    label: 'Vercel AI Gateway',
+    hosts: ['ai-gateway.vercel.sh'],
+    baseUrl: 'https://ai-gateway.vercel.sh/v1',
+    keyPrefixes: ['vck_'],
+    defaultModel: 'openai/gpt-oss-120b',
+  },
+  {
+    id: 'cerebras',
+    label: 'Cerebras',
+    hosts: ['api.cerebras.ai', 'cloud.cerebras.ai'],
+    baseUrl: 'https://api.cerebras.ai/v1',
+    keyPrefixes: ['csk-'],
+    defaultModel: 'gpt-oss-120b',
+  },
+  {
+    id: 'sambanova',
+    label: 'SambaNova',
+    hosts: ['api.sambanova.ai', 'cloud.sambanova.ai'],
+    baseUrl: 'https://api.sambanova.ai/v1',
+    defaultModel: 'gpt-oss-120b',
+  },
+  {
+    id: 'freemodel',
+    label: 'FreeModel',
+    hosts: ['freemodel.in', 'www.freemodel.in'],
+    baseUrl: 'https://freemodel.in/v1',
+    defaultModel: 'gpt-6-luna',
+  },
+  {
+    id: 'xai',
+    label: 'xAI (Grok)',
+    hosts: ['api.x.ai'],
+    baseUrl: 'https://api.x.ai/v1',
+    keyPrefixes: ['xai-'],
+  },
+  {
+    id: 'fireworks',
+    label: 'Fireworks AI',
+    hosts: ['api.fireworks.ai'],
+    baseUrl: 'https://api.fireworks.ai/inference/v1',
+    keyPrefixes: ['fw_'],
+  },
+  {
+    id: 'nvidia',
+    label: 'NVIDIA NIM',
+    hosts: ['integrate.api.nvidia.com'],
+    baseUrl: 'https://integrate.api.nvidia.com/v1',
+    keyPrefixes: ['nvapi-'],
+  },
+  {
+    id: 'together',
+    label: 'Together AI',
+    hosts: ['api.together.xyz'],
+    baseUrl: 'https://api.together.xyz/v1',
+  },
+  {
+    id: 'mistral',
+    label: 'Mistral',
+    hosts: ['api.mistral.ai'],
+    baseUrl: 'https://api.mistral.ai/v1',
+  },
+  {
+    id: 'siliconflow',
+    label: 'SiliconFlow',
+    hosts: ['api.siliconflow.cn', 'api.siliconflow.com'],
+    baseUrl: 'https://api.siliconflow.com/v1',
+    rewriteHost: false,
+  },
+];
+
+const NON_API_SEGMENTS_RE =
+  /^(docs?|documentation|dashboard|settings?|api-keys?|keys?|tokens?|console|login|signin|sign-in|signup|sign-up|register|pricing|models|overview|account|profile|billing|usage|playground|chat|apis?|home|welcome|app|en|fa|zh|ja|ko|reference|guides?|quickstart|start|intro)$/i;
+
+export function findKnownGatewayByHost(hostname: string): KnownGatewayRule | undefined {
+  const h = String(hostname || '').trim().toLowerCase();
+  if (!h) return undefined;
+  return KNOWN_GATEWAY_RULES.find((rule) => rule.hosts.includes(h));
+}
+
+export function findKnownGatewayByKeyPrefix(rawKey: string): KnownGatewayRule | undefined {
+  const clean = sanitizeApiKey(rawKey);
+  if (!clean) return undefined;
+  return KNOWN_GATEWAY_RULES.find((rule) =>
+    rule.keyPrefixes?.some((prefix) => clean.startsWith(prefix))
+  );
+}
+
+/**
+ * Returns a clear Persian explanation when a pasted host is a web-only AI workspace
+ * rather than an OpenAI-compatible Bearer API gateway.
+ */
+export function isUnsupportedWorkspaceHost(hostname: string): string | null {
+  const h = String(hostname || '').trim().toLowerCase();
+  if (h === 'quick.aws.com' || h.endsWith('.quick.aws.com')) {
+    return 'آدرس quick.aws.com یک محیط وب کاری AWS Quick است و API مستقیم سازگار با OpenAI ندارد. برای اتصال مدل‌های AWS از آدرس منطقه‌ای Amazon Bedrock یا SageMaker مانند https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1 همراه با توکن Bearer استفاده کنید.';
+  }
+  return null;
+}
+
+/**
+ * Strips common documentation/dashboard trailing path segments so pasting a site's
+ * `/docs` or `/dashboard/api-keys` URL still resolves cleanly to its API root.
+ */
+export function stripNonApiPathSegments(rawPathname: string): string {
+  const cleaned = String(rawPathname || '').replace(/\/+$/, '');
+  if (!cleaned || cleaned === '/') return '';
+  if (/(\/v\d|\/openai|\/zen|\/chat\/completions)/i.test(cleaned)) {
+    return cleaned;
+  }
+  const parts = cleaned.split('/').filter(Boolean);
+  while (parts.length > 0 && NON_API_SEGMENTS_RE.test(parts[parts.length - 1])) {
+    parts.pop();
+  }
+  return parts.length > 0 ? `/${parts.join('/')}` : '';
+}
+
+/**
+ * Normalizes a known gateway URL (or strips doc/dashboard suffixes on unknown sites).
+ * Preserves explicit `/chat/completions` and versioned paths like `/v1`, `/api/v1`, `/zen/v1`.
+ */
+export function resolveKnownGatewayUrl(parsed: URL): string {
+  const host = parsed.hostname.toLowerCase();
+  const pathname = parsed.pathname.replace(/\/+$/, '');
+  if (pathname.endsWith('/chat/completions')) {
+    parsed.pathname = pathname;
+    return parsed.toString().replace(/\/+$/, '');
+  }
+
+  const rule = findKnownGatewayByHost(host);
+  if (rule) {
+    // Keep explicit custom versioned paths (e.g. /api/v1 vs /v1) if user provided one
+    if (/(^|\/)(v\d|openai\/v\d|zen\/v\d|inference\/v\d)/i.test(pathname)) {
+      parsed.pathname = pathname;
+      return parsed.toString().replace(/\/+$/, '');
+    }
+    const target = new URL(rule.baseUrl);
+    if (rule.rewriteHost === false) {
+      target.hostname = host;
+    }
+    return target.toString().replace(/\/+$/, '');
+  }
+
+  if (host === 'api.openai.com' && (!pathname || pathname === '/' || stripNonApiPathSegments(pathname) === '')) {
+    parsed.pathname = '/v1';
+    parsed.search = '';
+    parsed.hash = '';
+    return parsed.toString().replace(/\/+$/, '');
+  }
+
+  const stripped = stripNonApiPathSegments(pathname);
+  parsed.pathname = stripped;
+  if (stripped !== pathname) {
+    parsed.search = '';
+    parsed.hash = '';
+  }
+  return parsed.toString().replace(/\/+$/, '');
+}
+
+/** Clamps parallelKeyCount to an integer in [1, 5]. */
+export function normalizeParallelKeyCount(raw: unknown, fallback = 1): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(1, Math.min(5, Math.round(num)));
+}
+
 const ZERO_WIDTH_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
 
 /**
@@ -423,6 +662,28 @@ export function normalizeAISettings(raw: Partial<AISettings> | null | undefined)
           ...(e.useForChat !== undefined ? { useForChat: Boolean(e.useForChat) } : {}),
           ...(e.useForRoadmap !== undefined ? { useForRoadmap: Boolean(e.useForRoadmap) } : {}),
           ...(e.useForImage !== undefined ? { useForImage: Boolean(e.useForImage) } : {}),
+          ...(Array.isArray(e.discoveredModels)
+            ? {
+                discoveredModels: e.discoveredModels
+                  .filter((m): m is string => typeof m === 'string' && Boolean(m.trim()))
+                  .map((m) => m.trim().slice(0, 140))
+                  .slice(0, 500),
+              }
+            : {}),
+          ...(Array.isArray(e.freeModels)
+            ? {
+                freeModels: e.freeModels
+                  .filter((m): m is string => typeof m === 'string' && Boolean(m.trim()))
+                  .map((m) => m.trim().slice(0, 140))
+                  .slice(0, 200),
+              }
+            : {}),
+          ...(typeof e.totalModelsCount === 'number' && Number.isFinite(e.totalModelsCount)
+            ? { totalModelsCount: Math.max(0, Math.round(e.totalModelsCount)) }
+            : {}),
+          ...(typeof e.modelsSyncedAt === 'string' && e.modelsSyncedAt.trim()
+            ? { modelsSyncedAt: e.modelsSyncedAt.trim() }
+            : {}),
         }))
     : [];
 
@@ -470,6 +731,10 @@ export function normalizeAISettings(raw: Partial<AISettings> | null | undefined)
     activeTaskProfile,
     simpleMultiMode,
     codingMultiMode,
+    parallelKeyCount: normalizeParallelKeyCount(
+      raw?.parallelKeyCount,
+      codingMultiMode === 'synthesize' ? 2 : 1
+    ),
   };
 }
 

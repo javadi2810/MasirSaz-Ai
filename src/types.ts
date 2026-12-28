@@ -53,6 +53,14 @@ export interface AIKeyEntry {
   useForRoadmap?: boolean;
   /** Whether this key is designated for image generation (can be combined with image-only) */
   useForImage?: boolean;
+  /** Full list of models discovered from the provider's /models endpoint */
+  discoveredModels?: string[];
+  /** Subset of discoveredModels explicitly advertised as free / zero-cost */
+  freeModels?: string[];
+  /** Total model count reported by the provider's /models endpoint */
+  totalModelsCount?: number;
+  /** ISO timestamp of the last model catalog sync */
+  modelsSyncedAt?: string;
 }
 
 export interface AISettings {
@@ -69,6 +77,8 @@ export interface AISettings {
   activeTaskProfile?: AITaskProfile;
   simpleMultiMode?: MultiModelMode;
   codingMultiMode?: MultiModelMode;
+  /** Number of pool keys to run in parallel in multi-key mode (1 = failover only, 2-5 = concurrent synthesis with auto-replacement) */
+  parallelKeyCount?: number;
 }
 
 export interface RepoCommit {

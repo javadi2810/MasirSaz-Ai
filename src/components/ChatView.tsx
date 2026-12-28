@@ -67,6 +67,11 @@ export function ChatView({
   const [expandedRefs, setExpandedRefs] = useState<Record<string, boolean>>({});
   const endRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const latestHistoryRef = useRef<ChatMessage[]>(project.chatHistory);
+
+  useEffect(() => {
+    latestHistoryRef.current = project.chatHistory;
+  }, [project.chatHistory]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -87,8 +92,9 @@ export function ChatView({
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
+      abortRef.current = null;
     };
-  }, []);
+  }, [project.id]);
 
   const handleStop = () => {
     if (abortRef.current) {
@@ -351,7 +357,7 @@ export function ChatView({
         aspectRatio: imgRes.aspectRatio,
       };
       const imgModelLabel = imgRes.modelUsed || imgRes.providerUsed;
-      const patched = project.chatHistory.map((m) =>
+      const patched = latestHistoryRef.current.map((m) =>
         m.id === target.id
           ? {
               ...m,

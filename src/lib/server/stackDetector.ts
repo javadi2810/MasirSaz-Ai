@@ -125,11 +125,19 @@ export function formatStackRuleForPrompt(stack: string[]): string {
   const isModernFramework = stack.some((s) =>
     ['Next.js', 'React', 'Vue', 'Nuxt', 'Svelte', 'Astro'].includes(s)
   );
+  const hasNextOrReactOrVite = stack.some((s) =>
+    ['Next.js', 'React', 'Vite'].includes(s)
+  );
 
   return [
     `استک فنی قطعی و تشخیص‌داده‌شده پروژه: ${stackList}`,
     isModernFramework
       ? `- **قانون اکید:** تمام مراحل، مسیر فایل‌ها، ساختار کامپوننت‌ها و پرامپت‌ها باید دقیقاً بر اساس همین استک (${stackList}) نوشته شوند. **اکیداً ممنوع است** که پرامپت‌ها را به HTML/CSS/JS ساده تنزل دهی یا فایل‌هایی مثل index.html/style.css جداگانه پیشنهاد بدهی.`
       : `- تمام مراحل و پرامپت‌ها باید دقیقاً با استک ${stackList} هماهنگ باشند.`,
-  ].join('\n');
+    hasNextOrReactOrVite
+      ? `- **زیرساخت کامل و قابل اجرا (ضد خطای اجرا):** در فاز ۱ / مرحله راه‌اندازی، پرامپت حتماً باید ساخت تمام فایل‌های زیرساختی پروژه را با هم بخواهد: \`.gitignore\`، \`package.json\` با اسکریپت‌های \`dev\`/\`build\`/\`start\` و تمام وابستگی‌های واقعی (بدون نسخه ساختگی)، \`tsconfig.json\`، فایل کانفیگ فریم‌ورک (\`next.config.mjs\` + \`postcss.config.mjs\` + \`app/layout.tsx\` + \`globals.css\` برای Next.js، یا \`vite.config.ts\` + \`src/vite-env.d.ts\` + \`index.html\` + \`src/main.tsx\` برای React/Vite)، سازگاری دقیق Tailwind v3 در برابر v4، و دایرکتیو \`'use client';\` در بالای کامپوننت‌های تعاملی Next.js App Router.`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
 }

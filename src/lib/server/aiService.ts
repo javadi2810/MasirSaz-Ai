@@ -1,8 +1,12 @@
 import crypto from 'node:crypto';
 import { GoogleGenAI } from '@google/genai';
 import {
+  findKnownGatewayByHost,
   isKeyEnabledForProfile,
   isKeyImageOnly,
+  isUnsupportedWorkspaceHost,
+  normalizeParallelKeyCount,
+  resolveKnownGatewayUrl,
   sanitizeApiKey,
 } from '@/lib/aiKeyConfig';
 import { validateSafePublicUrl } from './browserProbe';
@@ -26,6 +30,8 @@ export interface AIKeyPoolItem {
   apiKey: string;
   model?: string;
   baseUrl?: string;
+  discoveredModels?: string[];
+  freeModels?: string[];
   useForSimple?: boolean;
   useForCoding?: boolean;
   useForReview?: boolean;
@@ -39,11 +45,14 @@ export interface AIConfigInput {
   model?: string;
   baseUrl?: string;
   apiKey?: string;
+  discoveredModels?: string[];
+  freeModels?: string[];
   keyPool?: AIKeyPoolItem[];
   imageKeyPool?: AIKeyPoolItem[];
   hasExplicitImageKeys?: boolean;
   multiModelMode?: MultiModelMode;
   taskProfile?: AITaskProfile;
+  parallelKeyCount?: number;
 }
 
 export interface ChatAttachmentInput {
@@ -173,46 +182,12 @@ export function normalizeCustomBaseUrl(rawUrl: string): string {
     throw new Error('اتصال به آدرس‌های داخلی یا لوکال مجاز نیست.');
   }
 
-  const host = parsed.hostname.toLowerCase();
-  let pathname = parsed.pathname.replace(/\/+$/, '');
-  const isFullEndpoint = pathname.endsWith('/chat/completions');
-
-  if (!isFullEndpoint) {
-    if (host === 'cloud.sambanova.ai') {
-      parsed.hostname = 'api.sambanova.ai';
-      parsed.search = '';
-      parsed.hash = '';
-      pathname = '/v1';
-    } else if (
-      (host === 'freemodel.in' || host === 'www.freemodel.in') &&
-      (!pathname || pathname === '/' || pathname.startsWith('/dashboard'))
-    ) {
-      parsed.hostname = 'freemodel.in';
-      parsed.search = '';
-      parsed.hash = '';
-      pathname = '/v1';
-    } else if (host === 'api.groq.com' && (!pathname || pathname === '/')) {
-      pathname = '/openai/v1';
-    } else if (host === 'api.groq.com' && pathname === '/openai') {
-      pathname = '/openai/v1';
-    } else if (host === 'openrouter.ai' && (!pathname || pathname === '/')) {
-      pathname = '/api/v1';
-    } else if (host === 'openrouter.ai' && pathname === '/api') {
-      pathname = '/api/v1';
-    } else if (
-      (host === 'api.deepseek.com' ||
-        host === 'ai-gateway.vercel.sh' ||
-        host === 'api.cerebras.ai' ||
-        host === 'api.sambanova.ai' ||
-        host === 'api.openai.com') &&
-      (!pathname || pathname === '/')
-    ) {
-      pathname = '/v1';
-    }
+  const workspaceError = isUnsupportedWorkspaceHost(parsed.hostname);
+  if (workspaceError) {
+    throw new Error(workspaceError);
   }
 
-  parsed.pathname = pathname;
-  return parsed.toString().replace(/\/+$/, '');
+  return resolveKnownGatewayUrl(parsed);
 }
 
 function validateCustomBaseUrl(rawUrl?: string): string {
@@ -221,6 +196,21 @@ function validateCustomBaseUrl(rawUrl?: string): string {
     throw new Error('لطفاً آدرس Base URL سرویس هوش مصنوعی دلخواه را وارد کنید.');
   }
   return normalizeCustomBaseUrl(cleaned);
+}
+
+function sanitizeStringList(raw: unknown, maxItems: number, maxLen = 160): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const clean = item.trim().slice(0, maxLen);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= maxItems) break;
+  }
+  return out;
 }
 
 function sanitizeKeyPoolArray(rawPool: unknown, maxItems = 500): AIKeyPoolItem[] {
@@ -239,6 +229,8 @@ function sanitizeKeyPoolArray(rawPool: unknown, maxItems = 500): AIKeyPoolItem[]
     if (!allowed.includes(provider)) continue;
     const apiKey = sanitizeApiKey(String(obj.apiKey || ''));
     if (!apiKey) continue;
+    const discoveredModels = sanitizeStringList(obj.discoveredModels, 500);
+    const freeModels = sanitizeStringList(obj.freeModels, 200);
     out.push({
       id: typeof obj.id === 'string' ? obj.id.slice(0, 60) : undefined,
       label: typeof obj.label === 'string' ? obj.label.slice(0, 80) : undefined,
@@ -246,6 +238,8 @@ function sanitizeKeyPoolArray(rawPool: unknown, maxItems = 500): AIKeyPoolItem[]
       apiKey,
       model: typeof obj.model === 'string' ? obj.model.trim().slice(0, 120) : undefined,
       baseUrl: typeof obj.baseUrl === 'string' ? obj.baseUrl.trim().slice(0, 240) : undefined,
+      ...(discoveredModels.length > 0 ? { discoveredModels } : {}),
+      ...(freeModels.length > 0 ? { freeModels } : {}),
       useForSimple: obj.useForSimple !== false,
       useForCoding: obj.useForCoding !== false,
       ...(obj.useForReview !== undefined ? { useForReview: Boolean(obj.useForReview) } : {}),
@@ -329,16 +323,27 @@ export function extractAIConfigFromRequest(
       ? rawProfile
       : undefined;
 
+  const parallelKeyCount =
+    bodyConfig?.parallelKeyCount !== undefined
+      ? normalizeParallelKeyCount(bodyConfig.parallelKeyCount, multiModelMode === 'synthesize' ? 2 : 1)
+      : undefined;
+
+  const discoveredModels = sanitizeStringList(bodyConfig?.discoveredModels, 500);
+  const freeModels = sanitizeStringList(bodyConfig?.freeModels, 200);
+
   return {
     provider,
     model,
     baseUrl,
     apiKey,
+    ...(discoveredModels.length > 0 ? { discoveredModels } : {}),
+    ...(freeModels.length > 0 ? { freeModels } : {}),
     keyPool,
     ...(imageKeyPool.length > 0 ? { imageKeyPool } : {}),
     hasExplicitImageKeys,
     multiModelMode,
     taskProfile,
+    ...(parallelKeyCount !== undefined ? { parallelKeyCount } : {}),
   };
 }
 
@@ -1181,102 +1186,46 @@ export async function runSingleAIText(params: {
     await validateSafePublicUrl(base);
   }
   const endpoint = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
-  const model = config.model?.trim() || (
-    base.includes('api.groq.com')
-      ? 'openai/gpt-oss-120b'
-      : base.includes('openrouter.ai')
-      ? 'openrouter/free'
-      : base.includes('api.deepseek.com')
-      ? 'deepseek-flash'
-      : base.includes('ai-gateway.vercel.sh')
-      ? 'openai/gpt-oss-120b'
-      : base.includes('api.cerebras.ai')
-      ? 'gpt-oss-120b'
-      : base.includes('api.sambanova.ai')
-      ? 'gpt-oss-120b'
-      : base.includes('freemodel.in')
-      ? 'gpt-6-luna'
-      : OPENAI_DEFAULT_MODEL
-  );
+  const knownPresetModel = base.includes('api.groq.com')
+    ? 'openai/gpt-oss-120b'
+    : base.includes('openrouter.ai')
+    ? 'openrouter/free'
+    : base.includes('api.deepseek.com')
+    ? 'deepseek-flash'
+    : base.includes('ai-gateway.vercel.sh')
+    ? 'openai/gpt-oss-120b'
+    : base.includes('api.cerebras.ai')
+    ? 'gpt-oss-120b'
+    : base.includes('api.sambanova.ai')
+    ? 'gpt-oss-120b'
+    : base.includes('freemodel.in')
+    ? 'gpt-6-luna'
+    : base.includes('api.openai.com')
+    ? OPENAI_DEFAULT_MODEL
+    : '';
 
-  // Auto-upgrade retired/deprecated default models & provide safe per-provider fallbacks
-  const modelCandidates: string[] = (() => {
-    const out: string[] = [];
-    const add = (m: string) => {
-      if (m && !out.includes(m)) out.push(m);
-    };
-    const lower = model.toLowerCase();
-    if (base.includes('api.groq.com')) {
-      if (lower === 'llama-3.3-70b-versatile' || lower === 'llama-3.1-8b-instant') {
-        add('openai/gpt-oss-120b');
-        add('openai/gpt-oss-20b');
-        add('qwen/qwen3.8-27b');
-      } else {
-        add(model);
-        add('openai/gpt-oss-120b');
-        add('openai/gpt-oss-20b');
-        add('qwen/qwen3.8-27b');
-      }
-      return out;
-    }
-    if (base.includes('openrouter.ai')) {
-      if (lower === 'google/gemini-2.0-flash-exp:free') {
-        add('openrouter/free');
-      } else {
-        add(model);
-        add('openrouter/free');
-      }
-      return out;
-    }
-    if (base.includes('api.deepseek.com')) {
-      if (lower === 'deepseek-chat' || lower === 'deepseek-reasoner') {
-        add('deepseek-flash');
-        add('deepseek-v4-pro');
-        add(model);
-      } else {
-        add(model);
-        add('deepseek-flash');
-        add('deepseek-v4-pro');
-      }
-      return out;
-    }
-    if (base.includes('ai-gateway.vercel.sh')) {
-      add(model);
-      add('openai/gpt-oss-120b');
-      add('google/gemini-3.5-flash-lite');
-      return out;
-    }
-    if (base.includes('api.cerebras.ai')) {
-      add(model);
-      add('gpt-oss-120b');
-      add('qwen-3.8-27b');
-      add('inkling-2-small');
-      return out;
-    }
-    if (base.includes('api.sambanova.ai')) {
-      add(model);
-      add('gpt-oss-120b');
-      add('gemma-4-31B-it');
-      add('GLM-5.3');
-      return out;
-    }
-    if (base.includes('freemodel.in')) {
-      add(model);
-      add('gpt-6-luna');
-      add('deepseek-v4-flash');
-      add('glm-5.3-flash');
-      return out;
-    }
-    if (base.includes('api.openai.com')) {
-      add(model);
-      add('gpt-6-luna');
-      add('gpt-5.4-mini');
-      add('gpt-6.1-sol');
-      return out;
-    }
-    add(model);
-    return out;
-  })();
+  let discoveredCustomModels: string[] = [];
+  const hasSavedQueue =
+    (Array.isArray(config.discoveredModels) && config.discoveredModels.length > 0) ||
+    (Array.isArray(config.freeModels) && config.freeModels.length > 0);
+  if (!config.model?.trim() && !knownPresetModel && !hasSavedQueue && config.provider === 'custom') {
+    discoveredCustomModels = await discoverOpenAICompatibleModels(base, apiKey, 5_000);
+  }
+  const model =
+    config.model?.trim() ||
+    config.freeModels?.[0] ||
+    config.discoveredModels?.[0] ||
+    knownPresetModel ||
+    discoveredCustomModels[0] ||
+    OPENAI_DEFAULT_MODEL;
+
+  const modelCandidates = buildQueuedModelsForCandidate({
+    baseUrl: base,
+    primaryModel: model,
+    freeModels: config.freeModels,
+    discoveredModels: config.discoveredModels,
+    liveDiscovered: discoveredCustomModels,
+  });
 
   const openAIMessages = normalizedMessages.map((m) => {
     const images = m.attachments.filter((a) => a.kind === 'image' && a.data);
@@ -1328,7 +1277,8 @@ export async function runSingleAIText(params: {
   const callOpenAICompatible = async (
     candidateModel: string,
     useJsonFormat: boolean,
-    forceTextOnly = false
+    forceTextOnly = false,
+    reqTimeoutMs = timeoutMs
   ) => {
     const res = await fetch(endpoint, {
       method: 'POST',
@@ -1337,7 +1287,7 @@ export async function runSingleAIText(params: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`,
       },
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(reqTimeoutMs),
       body: JSON.stringify({
         model: candidateModel,
         messages: [
@@ -1354,53 +1304,106 @@ export async function runSingleAIText(params: {
     return { res, data };
   };
 
+  // Order queued models by per-model health so cooled-down models move behind fresh ones automatically.
+  const orderedModelCandidates = orderCandidatesByHealth(
+    modelCandidates.map((m) => ({
+      model: m,
+      cfg: { ...config, baseUrl: base, model: m, keyPool: undefined },
+    }))
+  );
+  const maxModelHops = Math.min(orderedModelCandidates.length, 30);
+  const hasMultipleModels = maxModelHops > 1;
+  const perModelTimeout = hasMultipleModels ? Math.min(timeoutMs, 45_000) : timeoutMs;
+
   let lastModelErr: unknown = null;
-  for (let i = 0; i < modelCandidates.length; i++) {
-    const candidateModel = modelCandidates[i];
-    for (let attempt = 0; attempt < 3; attempt++) {
+  for (let i = 0; i < maxModelHops; i++) {
+    const { model: candidateModel, cfg: modelCfg } = orderedModelCandidates[i];
+    const maxRetriesForModel = hasMultipleModels ? 1 : 3;
+    for (let attempt = 0; attempt < maxRetriesForModel; attempt++) {
       let useTextOnlyFallback = false;
-      let { res, data } = await callOpenAICompatible(candidateModel, Boolean(jsonMode), false);
-      if (!res.ok && hasAnyImageBlock && (res.status === 400 || res.status === 422)) {
-        const msg = extractErrorMessageFromJson(data, '').toLowerCase();
-        if (
-          msg.includes('image') ||
-          msg.includes('vision') ||
-          msg.includes('multimodal') ||
-          msg.includes('content must be a string') ||
-          msg.includes('must be string') ||
-          msg.includes('image_url') ||
-          msg.includes('array')
-        ) {
-          useTextOnlyFallback = true;
-          ({ res, data } = await callOpenAICompatible(candidateModel, Boolean(jsonMode), true));
+      let res: Response;
+      let data: {
+        choices?: Array<{ message?: { content?: string } }>;
+        error?: unknown;
+      };
+      try {
+        ({ res, data } = await callOpenAICompatible(
+          candidateModel,
+          Boolean(jsonMode),
+          false,
+          perModelTimeout
+        ));
+        if (!res.ok && hasAnyImageBlock && (res.status === 400 || res.status === 422)) {
+          const msg = extractErrorMessageFromJson(data, '').toLowerCase();
+          if (
+            msg.includes('image') ||
+            msg.includes('vision') ||
+            msg.includes('multimodal') ||
+            msg.includes('content must be a string') ||
+            msg.includes('must be string') ||
+            msg.includes('image_url') ||
+            msg.includes('array')
+          ) {
+            useTextOnlyFallback = true;
+            ({ res, data } = await callOpenAICompatible(
+              candidateModel,
+              Boolean(jsonMode),
+              true,
+              perModelTimeout
+            ));
+          }
         }
-      }
-      if (!res.ok && jsonMode && (res.status === 400 || res.status === 422)) {
-        const msg = extractErrorMessageFromJson(data, '').toLowerCase();
-        if (
-          msg.includes('response_format') ||
-          msg.includes('json_object') ||
-          msg.includes('json mode') ||
-          msg.includes('structured') ||
-          msg.includes('not supported')
-        ) {
-          ({ res, data } = await callOpenAICompatible(candidateModel, false, useTextOnlyFallback));
+        if (!res.ok && jsonMode && (res.status === 400 || res.status === 422)) {
+          const msg = extractErrorMessageFromJson(data, '').toLowerCase();
+          if (
+            msg.includes('response_format') ||
+            msg.includes('json_object') ||
+            msg.includes('json mode') ||
+            msg.includes('structured') ||
+            msg.includes('not supported')
+          ) {
+            ({ res, data } = await callOpenAICompatible(
+              candidateModel,
+              false,
+              useTextOnlyFallback,
+              perModelTimeout
+            ));
+          }
         }
+      } catch (fetchErr) {
+        lastModelErr = formatProviderError(config.provider, candidateModel, fetchErr);
+        markCandidateCooldown(modelCfg, fetchErr, 15_000);
+        if (i < maxModelHops - 1) {
+          break;
+        }
+        throw lastModelErr;
       }
 
       if (res.ok) {
         const text = data.choices?.[0]?.message?.content?.trim();
-        if (!text) throw new Error('پاسخ خالی از سرویس هوش مصنوعی دریافت شد.');
+        if (!text) {
+          lastModelErr = new Error('پاسخ خالی از سرویس هوش مصنوعی دریافت شد.');
+          markCandidateCooldown(modelCfg, lastModelErr, 10_000);
+          if (i < maxModelHops - 1) {
+            break;
+          }
+          throw lastModelErr;
+        }
+        clearCandidateCooldown(modelCfg);
         return text;
       }
 
       const rawMsg = extractErrorMessageFromJson(data, `خطا در ارتباط با سرویس هوش مصنوعی (${res.status})`);
-      const lowerErr = rawMsg.toLowerCase();
       const wrapped = Object.assign(new Error(`${res.status} ${rawMsg}`), { statusCode: res.status });
       lastModelErr = formatProviderError(config.provider, candidateModel, wrapped);
 
+      // Invalid API key: abort this key immediately so the pool moves straight to the next key.
+      if (res.status === 401) {
+        throw lastModelErr;
+      }
+
       if (
-        attempt < 2 &&
+        attempt < maxRetriesForModel - 1 &&
         (res.status === 429 || res.status === 503 || res.status === 502 || res.status === 504) &&
         !isHardQuotaOrBillingError(wrapped)
       ) {
@@ -1409,17 +1412,16 @@ export async function runSingleAIText(params: {
         continue;
       }
 
-      const isModelError =
-        res.status === 404 ||
-        lowerErr.includes('decommission') ||
-        lowerErr.includes('deprecated') ||
-        lowerErr.includes('model_not_found') ||
-        lowerErr.includes('no endpoints found') ||
-        lowerErr.includes('does not exist') ||
-        lowerErr.includes('invalid model') ||
-        (res.status === 400 && lowerErr.includes('model'));
+      // Cool down this specific (key, model) and immediately try the next model in this key's queue.
+      const modelTtl =
+        res.status === 402 || res.status === 404 || isHardQuotaOrBillingError(wrapped)
+          ? 2 * 60 * 1000
+          : res.status === 429
+          ? 25 * 1000
+          : 15 * 1000;
+      markCandidateCooldown(modelCfg, wrapped, modelTtl);
 
-      if (isModelError && i < modelCandidates.length - 1) {
+      if (i < maxModelHops - 1) {
         break;
       }
       throw lastModelErr;
@@ -1429,6 +1431,96 @@ export async function runSingleAIText(params: {
   throw lastModelErr instanceof Error
     ? lastModelErr
     : new Error('پاسخ معتبری از سرویس هوش مصنوعی دریافت نشد.');
+}
+
+/**
+ * Builds the full failover queue of models for a single API key:
+ * 1) active/selected model (with retired-default auto-upgrade for presets)
+ * 2) saved free working models (so zero-cost quota is used first)
+ * 3) saved discovered models (full 94/100+ catalog in order)
+ * 4) provider preset fallbacks & live discovered models
+ */
+export function buildQueuedModelsForCandidate(params: {
+  baseUrl: string;
+  primaryModel: string;
+  freeModels?: string[];
+  discoveredModels?: string[];
+  liveDiscovered?: string[];
+}): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const add = (m?: string) => {
+    const clean = String(m || '').trim();
+    if (!clean || seen.has(clean)) return;
+    seen.add(clean);
+    out.push(clean);
+  };
+
+  const base = params.baseUrl.toLowerCase();
+  const model = params.primaryModel.trim();
+  const lower = model.toLowerCase();
+
+  if (base.includes('api.groq.com')) {
+    if (lower === 'llama-3.3-70b-versatile' || lower === 'llama-3.1-8b-instant') {
+      add('openai/gpt-oss-120b');
+      add('openai/gpt-oss-20b');
+      add('qwen/qwen3.8-27b');
+    } else {
+      add(model);
+      add('openai/gpt-oss-120b');
+      add('openai/gpt-oss-20b');
+      add('qwen/qwen3.8-27b');
+    }
+  } else if (base.includes('openrouter.ai')) {
+    if (lower === 'google/gemini-2.0-flash-exp:free') {
+      add('openrouter/free');
+    } else {
+      add(model);
+      add('openrouter/free');
+    }
+  } else if (base.includes('api.deepseek.com')) {
+    if (lower === 'deepseek-chat' || lower === 'deepseek-reasoner') {
+      add('deepseek-flash');
+      add('deepseek-v4-pro');
+      add(model);
+    } else {
+      add(model);
+      add('deepseek-flash');
+      add('deepseek-v4-pro');
+    }
+  } else if (base.includes('ai-gateway.vercel.sh')) {
+    add(model);
+    add('openai/gpt-oss-120b');
+    add('google/gemini-3.5-flash-lite');
+  } else if (base.includes('api.cerebras.ai')) {
+    add(model);
+    add('gpt-oss-120b');
+    add('qwen-3.8-27b');
+    add('inkling-2-small');
+  } else if (base.includes('api.sambanova.ai')) {
+    add(model);
+    add('gpt-oss-120b');
+    add('gemma-4-31B-it');
+    add('GLM-5.3');
+  } else if (base.includes('freemodel.in')) {
+    add(model);
+    add('gpt-6-luna');
+    add('deepseek-v4-flash');
+    add('glm-5.3-flash');
+  } else if (base.includes('api.openai.com')) {
+    add(model);
+    add('gpt-6-luna');
+    add('gpt-5.4-mini');
+    add('gpt-6.1-sol');
+  } else {
+    add(model);
+  }
+
+  for (const fm of params.freeModels || []) add(fm);
+  for (const dm of params.discoveredModels || []) add(dm);
+  for (const lm of params.liveDiscovered || []) add(lm);
+
+  return out;
 }
 
 export function buildProviderCandidates(config: AIConfigInput): Array<{ label: string; cfg: AIConfigInput }> {
@@ -1487,6 +1579,8 @@ export function buildProviderCandidates(config: AIConfigInput): Array<{ label: s
         apiKey: item.apiKey,
         model: item.model,
         baseUrl: item.baseUrl,
+        ...(item.discoveredModels?.length ? { discoveredModels: item.discoveredModels } : {}),
+        ...(item.freeModels?.length ? { freeModels: item.freeModels } : {}),
       }
     );
   };
@@ -1583,13 +1677,18 @@ export async function runAITextWithMeta(params: {
     throw new Error('هیچ کلید هوش مصنوعی فعالی برای پاسخ متنی تنظیم نشده است.');
   }
   const attempts: AIAttemptTrace[] = [];
+  const requestedParallel =
+    params.config.parallelKeyCount !== undefined
+      ? normalizeParallelKeyCount(params.config.parallelKeyCount, 2)
+      : 3;
   const useCouncil =
     params.allowCouncil === true &&
     params.config.multiModelMode === 'synthesize' &&
+    requestedParallel >= 2 &&
     candidates.length >= 2;
 
   if (useCouncil) {
-    const targetSuccesses = Math.min(3, candidates.length);
+    const targetSuccesses = Math.min(requestedParallel, candidates.length);
     const successes: Array<{ label: string; cfg: AIConfigInput; text: string }> = [];
     let cursor = 0;
     const draftTimeout = Math.max(params.timeoutMs ?? 90_000, 90_000);
@@ -1705,6 +1804,804 @@ export async function runAIText(params: {
 }): Promise<string> {
   const res = await runAITextWithMeta(params);
   return res.text;
+}
+
+const NON_CHAT_MODEL_RE =
+  /(embed|rerank|whisper|transcribe|tts|speech|dall-e|imagen|flux|stable-diffusion|moderation|babbage|davinci|omni-moderation|audio-preview|realtime)/i;
+
+const FREE_MODEL_ID_RE = /(:free$|-free$|\/free$|\bfree\b)/i;
+
+export interface DiscoveredModelEntry {
+  id: string;
+  isFree?: boolean;
+  pricing?: { prompt?: string | number; completion?: string | number };
+  cost?: {
+    input?: string | number;
+    output?: string | number;
+    text?: { input?: { price?: string | number }; output?: { price?: string | number } };
+  };
+  free?: boolean;
+  is_free?: boolean;
+  tier?: string;
+  access?: string;
+  chatBaseUrl?: string;
+}
+
+function isZeroPrice(val: unknown): boolean {
+  if (val === 0) return true;
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (!trimmed) return false;
+    const n = Number(trimmed);
+    return Number.isFinite(n) && n === 0;
+  }
+  return false;
+}
+
+/** Returns true when a model object explicitly advertises zero cost or a free-tier ID. */
+export function isFreeDiscoveredModel(entry: DiscoveredModelEntry): boolean {
+  if (entry.isFree === true || entry.free === true || entry.is_free === true) return true;
+  if (String(entry.tier || '').toLowerCase() === 'free') return true;
+  if (String(entry.access || '').toLowerCase() === 'free') return true;
+  if (FREE_MODEL_ID_RE.test(entry.id)) return true;
+  if (
+    entry.pricing &&
+    isZeroPrice(entry.pricing.prompt) &&
+    isZeroPrice(entry.pricing.completion)
+  ) {
+    return true;
+  }
+  if (
+    entry.cost?.text?.input &&
+    entry.cost?.text?.output &&
+    isZeroPrice(entry.cost.text.input.price) &&
+    isZeroPrice(entry.cost.text.output.price)
+  ) {
+    return true;
+  }
+  if (entry.cost && isZeroPrice(entry.cost.input) && isZeroPrice(entry.cost.output)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Ranks discovered models with explicit free / zero-cost chat models strictly FIRST
+ * so accounts without a paid plan connect automatically without hitting 402 errors.
+ */
+export function rankDiscoveredModels(
+  entries: DiscoveredModelEntry[],
+  maxCount = 12
+): string[] {
+  const deduped = new Map<string, DiscoveredModelEntry>();
+  for (const raw of entries) {
+    const id = String(raw.id || '').trim();
+    if (!id) continue;
+    if (!deduped.has(id)) deduped.set(id, { ...raw, id });
+  }
+  const all = [...deduped.values()];
+  const chatOnly = all.filter((e) => !NON_CHAT_MODEL_RE.test(e.id));
+  const pool = chatOnly.length > 0 ? chatOnly : all;
+
+  const score = (e: DiscoveredModelEntry): [number, number] => {
+    const l = e.id.toLowerCase();
+    const free = isFreeDiscoveredModel(e);
+    const speedRank =
+      (l.includes('flash') && !l.includes('image')) || l.includes('mini') || l.includes('lite')
+        ? 0
+        : l.includes('deepseek') || l.includes('mimo') || l.includes('qwen') || l.includes('gemini') || l.includes('kimi') || l.includes('glm')
+        ? 1
+        : l.includes('gpt-') || l.includes('claude') || l.includes('llama') || l.includes('mistral')
+        ? 2
+        : 5;
+    if (free) return [0, speedRank];
+    if (l.includes('flash') && !l.includes('image')) return [1, speedRank];
+    if (l.includes('mini') || l.includes('small') || l.includes('nano') || l.includes('lite')) return [2, speedRank];
+    if (l.includes('gpt-') || l.includes('gemini') || l.includes('claude') || l.includes('deepseek')) return [3, speedRank];
+    if (l.includes('llama') || l.includes('qwen') || l.includes('mistral') || l.includes('glm')) return [4, speedRank];
+    return [10, speedRank];
+  };
+
+  return [...pool]
+    .sort((a, b) => {
+      const [sa1, sa2] = score(a);
+      const [sb1, sb2] = score(b);
+      return sa1 !== sb1 ? sa1 - sb1 : sa2 - sb2;
+    })
+    .slice(0, maxCount)
+    .map((e) => e.id);
+}
+
+interface DiscoveryResult {
+  models: string[];
+  freeModels: string[];
+  totalCount: number;
+  alternateBaseUrls: string[];
+  statusCode?: number;
+}
+
+const MAX_DISCOVERED_MODELS = 500;
+
+async function discoverOpenAICompatibleModelsWithMeta(
+  baseUrl: string,
+  apiKey: string,
+  timeoutMs = 7_000
+): Promise<DiscoveryResult> {
+  const root = baseUrl.replace(/\/chat\/completions\/?$/i, '').replace(/\/+$/, '');
+  try {
+    const headers: Record<string, string> = {};
+    if (apiKey.trim()) {
+      headers.Authorization = `Bearer ${apiKey.trim()}`;
+    }
+    const res = await fetch(`${root}/models`, {
+      method: 'GET',
+      redirect: 'manual',
+      headers,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) {
+      return {
+        models: [],
+        freeModels: [],
+        totalCount: 0,
+        alternateBaseUrls: [],
+        statusCode: res.status,
+      };
+    }
+    const json = (await res.json().catch(() => null)) as unknown;
+
+    const rawList: Array<Record<string, unknown>> = [];
+    if (Array.isArray(json)) {
+      for (const item of json) {
+        if (item && typeof item === 'object') rawList.push(item as Record<string, unknown>);
+      }
+    } else if (json && typeof json === 'object') {
+      const obj = json as { data?: unknown; models?: unknown };
+      const arr = Array.isArray(obj.data) ? obj.data : Array.isArray(obj.models) ? obj.models : [];
+      for (const item of arr) {
+        if (item && typeof item === 'object') rawList.push(item as Record<string, unknown>);
+      }
+    }
+
+    const entries: DiscoveredModelEntry[] = [];
+    const altUrls = new Set<string>();
+    const freeIds = new Set<string>();
+    for (const item of rawList) {
+      const id =
+        typeof item.id === 'string'
+          ? item.id.trim()
+          : typeof item.name === 'string'
+          ? item.name.trim()
+          : '';
+      if (!id) continue;
+      const apiMeta = item.api as Record<string, { base_url?: unknown }> | undefined;
+      const chatBase = apiMeta?.['chat-completions']?.base_url;
+      if (typeof chatBase === 'string' && /^https:\/\//i.test(chatBase)) {
+        altUrls.add(chatBase.trim().replace(/\/+$/, ''));
+      }
+      const entry: DiscoveredModelEntry = {
+        id,
+        free: item.free === true || item.free_tier === true,
+        is_free: item.is_free === true,
+        isFree: item.isFree === true,
+        tier: typeof item.tier === 'string' ? item.tier : undefined,
+        access: typeof item.access === 'string' ? item.access : undefined,
+        pricing:
+          item.pricing && typeof item.pricing === 'object'
+            ? (item.pricing as DiscoveredModelEntry['pricing'])
+            : undefined,
+        cost:
+          item.cost && typeof item.cost === 'object'
+            ? (item.cost as DiscoveredModelEntry['cost'])
+            : undefined,
+      };
+      if (isFreeDiscoveredModel(entry)) {
+        freeIds.add(id);
+      }
+      entries.push(entry);
+    }
+
+    const rankedAll = rankDiscoveredModels(entries, MAX_DISCOVERED_MODELS);
+    const freeModels = rankedAll.filter((id) => freeIds.has(id));
+    return {
+      models: rankedAll,
+      freeModels,
+      totalCount: entries.length,
+      alternateBaseUrls: [...altUrls],
+      statusCode: res.status,
+    };
+  } catch {
+    return { models: [], freeModels: [], totalCount: 0, alternateBaseUrls: [] };
+  }
+}
+
+async function discoverOpenAICompatibleModels(
+  baseUrl: string,
+  apiKey: string,
+  timeoutMs = 6_000
+): Promise<string[]> {
+  const res = await discoverOpenAICompatibleModelsWithMeta(baseUrl, apiKey, timeoutMs);
+  return res.models.slice(0, 12);
+}
+
+export interface SyncProviderModelsResult {
+  ok: true;
+  baseUrlUsed: string;
+  models: string[];
+  freeModels: string[];
+  totalCount: number;
+}
+
+/**
+ * Fetches the full list of models from a custom OpenAI-compatible gateway's /models endpoint
+ * without sending any billable chat completion requests.
+ */
+export async function syncCustomProviderModels(
+  config: AIConfigInput
+): Promise<SyncProviderModelsResult> {
+  if (config.provider !== 'custom' && config.provider !== 'openai') {
+    throw new Error('همگام‌سازی خودکار فهرست مدل‌ها برای سرویس‌های سازگار با OpenAI در دسترس است.');
+  }
+  const apiKey = config.apiKey?.trim() || '';
+  if (!apiKey) {
+    throw new Error('کلید API وارد نشده است.');
+  }
+  const rawBaseUrl =
+    config.provider === 'openai'
+      ? 'https://api.openai.com/v1'
+      : (config.baseUrl || '').trim();
+  if (!rawBaseUrl) {
+    throw new Error('آدرس Base URL وارد نشده است.');
+  }
+
+  const baseCandidates =
+    config.provider === 'openai'
+      ? ['https://api.openai.com/v1']
+      : buildCustomBaseUrlCandidates(rawBaseUrl);
+  let lastStatus: number | undefined;
+  let lastCandidate = baseCandidates[0];
+
+  for (let cIdx = 0; cIdx < baseCandidates.length; cIdx += 1) {
+    const candidate = baseCandidates[cIdx];
+    lastCandidate = candidate;
+    try {
+      await validateSafePublicUrl(candidate);
+    } catch (ssrfErr) {
+      if (cIdx === 0) throw ssrfErr;
+      continue;
+    }
+
+    const discovery = await discoverOpenAICompatibleModelsWithMeta(candidate, apiKey, 9_000);
+    if (discovery.models.length > 0) {
+      return {
+        ok: true,
+        baseUrlUsed: candidate,
+        models: discovery.models,
+        freeModels: discovery.freeModels,
+        totalCount: discovery.totalCount || discovery.models.length,
+      };
+    }
+    if (discovery.statusCode) {
+      lastStatus = discovery.statusCode;
+      if (discovery.statusCode === 401 || discovery.statusCode === 403) {
+        if (/\/v1(\/|$)/i.test(candidate) || cIdx === baseCandidates.length - 1) {
+          throw new Error(
+            `کلید API توسط سرویس در ${candidate} رد شد (کد ${discovery.statusCode}). کلید را بررسی کنید.`
+          );
+        }
+      }
+    }
+  }
+
+  if (lastStatus) {
+    throw new Error(
+      `فهرست مدل‌ها از ${lastCandidate}/models دریافت نشد (کد ${lastStatus}). می‌توانید نام مدل را دستی وارد کنید.`
+    );
+  }
+  throw new Error(
+    `سرویس ${lastCandidate} فهرست مدلی در مسیر /models برنگرداند. می‌توانید نام مدل را دستی وارد کنید.`
+  );
+}
+
+export interface RemovedModelInfo {
+  id: string;
+  statusCode?: number;
+  reason: string;
+}
+
+export interface PruneModelsResult {
+  ok: true;
+  baseUrlUsed: string;
+  testedCount: number;
+  workingModels: string[];
+  rateLimitedModels: string[];
+  removedModels: RemovedModelInfo[];
+  allFailed: boolean;
+  primaryError?: string;
+}
+
+const MAX_PRUNE_MODELS_BATCH = 1000;
+const PRUNE_CONCURRENCY = 6;
+
+async function probeOpenAICompatibleModel(
+  baseUrl: string,
+  apiKey: string,
+  modelId: string,
+  timeoutMs = 9_000
+): Promise<{ status: 'working' | 'rate_limited' | 'failed'; statusCode?: number; reason?: string }> {
+  const endpoint = baseUrl.endsWith('/chat/completions')
+    ? baseUrl
+    : `${baseUrl.replace(/\/+$/, '')}/chat/completions`;
+
+  const doPost = async (withMaxTokens: boolean) => {
+    const body: Record<string, unknown> = {
+      model: modelId,
+      messages: [{ role: 'user', content: 'ok' }],
+    };
+    if (withMaxTokens) body.max_tokens = 4;
+    return fetch(endpoint, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  };
+
+  try {
+    let res = await doPost(true);
+    // Some reasoning / newer models reject `max_tokens` with 400; retry once without it
+    if (res.status === 400) {
+      const firstBody = await res.json().catch(() => null);
+      const msg = extractErrorMessageFromJson(firstBody, '').toLowerCase();
+      if (msg.includes('max_tokens') || msg.includes('max_completion_tokens')) {
+        res = await doPost(false);
+      } else {
+        return {
+          status: 'failed',
+          statusCode: 400,
+          reason: extractErrorMessageFromJson(firstBody, 'HTTP 400').slice(0, 120),
+        };
+      }
+    }
+
+    if (res.status === 429) {
+      return { status: 'rate_limited', statusCode: 429, reason: 'HTTP 429 (محدودیت موقت)' };
+    }
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => null);
+      const errText = extractErrorMessageFromJson(errBody, `HTTP ${res.status}`);
+      return {
+        status: 'failed',
+        statusCode: res.status,
+        reason: `HTTP ${res.status}: ${errText}`.slice(0, 140),
+      };
+    }
+
+    const data = (await res.json().catch(() => null)) as {
+      choices?: Array<{ message?: { content?: unknown }; text?: unknown }>;
+    } | null;
+    if (data && Array.isArray(data.choices) && data.choices.length > 0) {
+      return { status: 'working', statusCode: res.status };
+    }
+    return { status: 'failed', statusCode: res.status, reason: 'پاسخ خالی از مدل' };
+  } catch (err) {
+    const isTimeout = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+    return {
+      status: 'failed',
+      reason: isTimeout ? 'زمان پاسخ تمام شد (Timeout)' : err instanceof Error ? err.message.slice(0, 100) : 'خطای شبکه',
+    };
+  }
+}
+
+/**
+ * Probes models for any OpenAI-compatible gateway (or OpenAI) in bounded parallel batches,
+ * returning only working (+ temporarily rate-limited) models so broken/402/404 entries can be pruned.
+ */
+export async function pruneWorkingModels(
+  config: AIConfigInput,
+  requestedModels?: string[]
+): Promise<PruneModelsResult> {
+  if (config.provider !== 'custom' && config.provider !== 'openai') {
+    const single = await testAIConnectionWithDetails(config);
+    const activeModel = single.modelUsed || config.model?.trim() || '';
+    return {
+      ok: true,
+      baseUrlUsed: single.baseUrlUsed || '',
+      testedCount: 1,
+      workingModels: activeModel ? [activeModel] : [],
+      rateLimitedModels: [],
+      removedModels: [],
+      allFailed: false,
+    };
+  }
+
+  const apiKey = config.apiKey?.trim() || '';
+  if (!apiKey) {
+    throw new Error('کلید API وارد نشده است.');
+  }
+
+  const rawBaseUrl =
+    config.provider === 'openai'
+      ? 'https://api.openai.com/v1'
+      : (config.baseUrl || '').trim();
+  if (!rawBaseUrl) {
+    throw new Error('آدرس Base URL وارد نشده است.');
+  }
+
+  let baseUrlUsed =
+    config.provider === 'openai'
+      ? 'https://api.openai.com/v1'
+      : buildCustomBaseUrlCandidates(rawBaseUrl)[0];
+  await validateSafePublicUrl(baseUrlUsed);
+
+  let candidates: string[] = Array.isArray(requestedModels)
+    ? [...new Set(requestedModels.map((m) => String(m || '').trim()).filter(Boolean))]
+    : [];
+
+  if (candidates.length === 0) {
+    const synced = await syncCustomProviderModels(config);
+    baseUrlUsed = synced.baseUrlUsed;
+    candidates = synced.models;
+  }
+
+  if (candidates.length === 0) {
+    throw new Error('مدلی برای تست پیدا نشد.');
+  }
+
+  candidates = candidates.slice(0, MAX_PRUNE_MODELS_BATCH);
+  const workingModels: string[] = [];
+  const rateLimitedModels: string[] = [];
+  const removedModels: RemovedModelInfo[] = [];
+  let sawInvalidKeyAuth = false;
+  let invalidKeyMsg = '';
+
+  for (let start = 0; start < candidates.length; start += PRUNE_CONCURRENCY) {
+    const wave = candidates.slice(start, start + PRUNE_CONCURRENCY);
+    const results = await Promise.all(
+      wave.map(async (modelId) => ({
+        modelId,
+        outcome: await probeOpenAICompatibleModel(baseUrlUsed, apiKey, modelId),
+      }))
+    );
+
+    let waveAll401 = results.length > 0;
+    for (const { modelId, outcome } of results) {
+      if (outcome.status === 'working') {
+        workingModels.push(modelId);
+        waveAll401 = false;
+      } else if (outcome.status === 'rate_limited') {
+        rateLimitedModels.push(modelId);
+        waveAll401 = false;
+      } else {
+        if (outcome.statusCode !== 401) waveAll401 = false;
+        removedModels.push({
+          id: modelId,
+          ...(outcome.statusCode ? { statusCode: outcome.statusCode } : {}),
+          reason: outcome.reason || 'پاسخ ناموفق',
+        });
+        if (outcome.statusCode === 401 && !invalidKeyMsg) {
+          invalidKeyMsg = outcome.reason || 'کلید API نامعتبر است (401).';
+        }
+      }
+    }
+
+    // Abort early if the very first wave returned 401 on every single model
+    if (start === 0 && waveAll401) {
+      sawInvalidKeyAuth = true;
+      break;
+    }
+  }
+
+  if (sawInvalidKeyAuth) {
+    throw new Error(`کلید API توسط سرویس در ${baseUrlUsed} رد شد (401). ${invalidKeyMsg}`);
+  }
+
+  const allFailed = workingModels.length === 0 && rateLimitedModels.length === 0;
+  const primaryError = allFailed
+    ? removedModels[0]?.reason || 'هیچ‌کدام از مدل‌ها پاسخ معتبری ندادند.'
+    : undefined;
+
+  return {
+    ok: true,
+    baseUrlUsed,
+    testedCount: workingModels.length + rateLimitedModels.length + removedModels.length,
+    workingModels,
+    rateLimitedModels,
+    removedModels,
+    allFailed,
+    ...(primaryError ? { primaryError } : {}),
+  };
+}
+
+export class AIConnectionTestError extends Error {
+  suggestedModels?: string[];
+  discoveredModels?: string[];
+  freeModels?: string[];
+  totalModelsCount?: number;
+  baseUrlUsed?: string;
+  constructor(
+    message: string,
+    suggestedModels?: string[],
+    meta?: {
+      discoveredModels?: string[];
+      freeModels?: string[];
+      totalModelsCount?: number;
+      baseUrlUsed?: string;
+    }
+  ) {
+    super(message);
+    this.name = 'AIConnectionTestError';
+    if (suggestedModels && suggestedModels.length > 0) {
+      this.suggestedModels = suggestedModels;
+    }
+    if (meta?.discoveredModels && meta.discoveredModels.length > 0) {
+      this.discoveredModels = meta.discoveredModels;
+    }
+    if (meta?.freeModels && meta.freeModels.length > 0) {
+      this.freeModels = meta.freeModels;
+    }
+    if (meta?.totalModelsCount && meta.totalModelsCount > 0) {
+      this.totalModelsCount = meta.totalModelsCount;
+    }
+    if (meta?.baseUrlUsed) {
+      this.baseUrlUsed = meta.baseUrlUsed;
+    }
+  }
+}
+
+function buildCustomBaseUrlCandidates(rawUrl: string): string[] {
+  const normalized = validateCustomBaseUrl(rawUrl);
+  const out = [normalized];
+  const push = (candidate: string) => {
+    const clean = candidate.replace(/\/+$/, '');
+    if (clean && !out.includes(clean)) out.push(clean);
+  };
+  try {
+    const parsed = new URL(normalized);
+    const pathname = parsed.pathname.replace(/\/+$/, '');
+    const host = parsed.hostname.toLowerCase();
+    const isKnown = Boolean(findKnownGatewayByHost(host));
+    if (
+      !pathname.endsWith('/chat/completions') &&
+      !pathname.endsWith('/v1') &&
+      !pathname.includes('/v1beta') &&
+      !pathname.includes('/v2') &&
+      !pathname.includes('/openai')
+    ) {
+      push(`${parsed.origin}${pathname}/v1`);
+      push(`${parsed.origin}${pathname}/api/v1`);
+    }
+    if (!isKnown && !pathname.endsWith('/chat/completions')) {
+      push(`${parsed.origin}/v1`);
+      push(`${parsed.origin}/api/v1`);
+      if (
+        !host.startsWith('api.') &&
+        !host.startsWith('inference.') &&
+        !host.startsWith('ai-gateway.') &&
+        !host.startsWith('integrate.')
+      ) {
+        const bareHost = host.replace(/^www\./, '');
+        push(`${parsed.protocol}//api.${bareHost}/v1`);
+        push(`${parsed.protocol}//api.${bareHost}/api/v1`);
+      }
+    }
+  } catch {
+    // Keep primary normalized URL only
+  }
+  return out.slice(0, 5);
+}
+
+export interface AIConnectionTestResult {
+  ok: true;
+  reply: string;
+  provider: AIProvider;
+  modelUsed?: string;
+  baseUrlUsed?: string;
+  discoveredModels?: string[];
+  freeModels?: string[];
+  totalModelsCount?: number;
+}
+
+/**
+ * Tests a single AI provider/key/URL configuration.
+ * For custom OpenAI-compatible URLs, automatically probes `/v1` when omitted and
+ * queries `/models` returning the FULL discovered catalog while prioritizing free/zero-cost chat models first.
+ */
+export async function testAIConnectionWithDetails(
+  config: AIConfigInput
+): Promise<AIConnectionTestResult> {
+  const systemInstruction = 'تو یک دستیار فنی هستی. فقط یک جمله کوتاه فارسی بنویس که اتصال برقرار است.';
+  const messages: ChatMessageInput[] = [{ role: 'user', content: 'تست اتصال' }];
+
+  if (config.provider !== 'custom') {
+    const reply = await runAIText({
+      config,
+      systemInstruction,
+      messages,
+      timeoutMs: 20_000,
+      disableFallback: true,
+    });
+    return {
+      ok: true,
+      reply,
+      provider: config.provider,
+      ...(config.model?.trim() ? { modelUsed: config.model.trim() } : {}),
+    };
+  }
+
+  const apiKey = config.apiKey?.trim();
+  if (!apiKey) {
+    throw new Error('کلید API سرویس هوش مصنوعی دلخواه وارد نشده است.');
+  }
+  const rawBaseUrl = (config.baseUrl || '').trim();
+  if (!rawBaseUrl) {
+    throw new Error('آدرس Base URL سرویس هوش مصنوعی دلخواه وارد نشده است.');
+  }
+  const baseCandidates = buildCustomBaseUrlCandidates(rawBaseUrl);
+  let lastErr: unknown = null;
+  let lastDiscoveredModels: string[] = [];
+  let lastFreeModels: string[] = [];
+  let lastTotalModelsCount = 0;
+  let lastBaseUrlUsed: string | undefined;
+  let sawPaymentError = false;
+
+  const rememberDiscovery = (discovery: DiscoveryResult, candidateUrl: string) => {
+    if (discovery.models.length > 0) {
+      lastDiscoveredModels = discovery.models;
+      lastFreeModels = discovery.freeModels;
+      lastTotalModelsCount = discovery.totalCount || discovery.models.length;
+      lastBaseUrlUsed = candidateUrl;
+    }
+  };
+
+  for (let cIdx = 0; cIdx < baseCandidates.length; cIdx += 1) {
+    const baseUrlCandidate = baseCandidates[cIdx];
+    const isPrimaryCandidate = cIdx === 0;
+    try {
+      await validateSafePublicUrl(baseUrlCandidate);
+    } catch (ssrfErr) {
+      if (isPrimaryCandidate) throw ssrfErr;
+      continue;
+    }
+
+    const modelsToTry: string[] = [];
+    const addModel = (m: string) => {
+      const clean = m.trim();
+      if (clean && !modelsToTry.includes(clean)) modelsToTry.push(clean);
+    };
+
+    if (config.model?.trim()) {
+      addModel(config.model);
+    }
+
+    const hasHardcodedDefault =
+      baseUrlCandidate.includes('api.groq.com') ||
+      baseUrlCandidate.includes('openrouter.ai') ||
+      baseUrlCandidate.includes('api.deepseek.com') ||
+      baseUrlCandidate.includes('ai-gateway.vercel.sh') ||
+      baseUrlCandidate.includes('api.cerebras.ai') ||
+      baseUrlCandidate.includes('api.sambanova.ai') ||
+      baseUrlCandidate.includes('freemodel.in') ||
+      baseUrlCandidate.includes('api.openai.com');
+
+    let fetchedDiscoveryForBase = false;
+    if (!config.model?.trim() && !hasHardcodedDefault) {
+      fetchedDiscoveryForBase = true;
+      const discovery = await discoverOpenAICompatibleModelsWithMeta(baseUrlCandidate, apiKey);
+      rememberDiscovery(discovery, baseUrlCandidate);
+      for (const m of discovery.models) addModel(m);
+      for (const altUrl of discovery.alternateBaseUrls) {
+        if (!baseCandidates.includes(altUrl) && baseCandidates.length < 7) {
+          baseCandidates.push(altUrl);
+        }
+      }
+    }
+
+    if (modelsToTry.length === 0) {
+      modelsToTry.push('');
+    }
+
+    let shouldTryNextBaseUrl = false;
+    const maxAttemptsForBase = Math.min(modelsToTry.length, 10);
+    for (let i = 0; i < Math.min(modelsToTry.length, maxAttemptsForBase); i += 1) {
+      const candidateModel = modelsToTry[i];
+      try {
+        const reply = await runSingleAIText({
+          config: {
+            provider: 'custom',
+            apiKey,
+            baseUrl: baseUrlCandidate,
+            ...(candidateModel ? { model: candidateModel } : {}),
+          },
+          systemInstruction,
+          messages,
+          timeoutMs: 18_000,
+        });
+        // Also fetch the full /models catalog on success if not yet fetched so all models (e.g. 94) are stored
+        if (!fetchedDiscoveryForBase) {
+          fetchedDiscoveryForBase = true;
+          const discovery = await discoverOpenAICompatibleModelsWithMeta(baseUrlCandidate, apiKey, 5_000);
+          rememberDiscovery(discovery, baseUrlCandidate);
+        }
+        return {
+          ok: true,
+          reply,
+          provider: 'custom',
+          ...(candidateModel ? { modelUsed: candidateModel } : {}),
+          baseUrlUsed: baseUrlCandidate,
+          ...(lastDiscoveredModels.length > 0
+            ? {
+                discoveredModels: lastDiscoveredModels,
+                freeModels: lastFreeModels,
+                totalModelsCount: lastTotalModelsCount,
+              }
+            : {}),
+        };
+      } catch (err) {
+        lastErr = err;
+        lastBaseUrlUsed = baseUrlCandidate;
+        const details = extractSdkErrorDetails(err);
+        if (details.statusCode === 402) {
+          sawPaymentError = true;
+        }
+        if (
+          details.statusCode === 401 ||
+          details.statusCode === 403 ||
+          details.combinedLower.includes('invalid api key') ||
+          details.combinedLower.includes('api_key_invalid') ||
+          details.combinedLower.includes('incorrect api key')
+        ) {
+          if (hasHardcodedDefault || /\/v1(\/|$)/i.test(baseUrlCandidate) || cIdx === baseCandidates.length - 1) {
+            if (lastDiscoveredModels.length > 0) {
+              throw new AIConnectionTestError(
+                err instanceof Error ? err.message : 'کلید API نامعتبر است.',
+                lastDiscoveredModels.slice(0, 12),
+                {
+                  discoveredModels: lastDiscoveredModels,
+                  freeModels: lastFreeModels,
+                  totalModelsCount: lastTotalModelsCount,
+                  baseUrlUsed: baseUrlCandidate,
+                }
+              );
+            }
+            throw err;
+          }
+          shouldTryNextBaseUrl = true;
+          break;
+        }
+        if (!fetchedDiscoveryForBase && i === Math.min(modelsToTry.length, maxAttemptsForBase) - 1) {
+          fetchedDiscoveryForBase = true;
+          const discovery = await discoverOpenAICompatibleModelsWithMeta(baseUrlCandidate, apiKey);
+          rememberDiscovery(discovery, baseUrlCandidate);
+          for (const m of discovery.models) addModel(m);
+        }
+      }
+    }
+    if (shouldTryNextBaseUrl) continue;
+  }
+
+  let message =
+    lastErr instanceof Error
+      ? lastErr.message
+      : 'اتصال به سرویس هوش مصنوعی دلخواه برقرار نشد.';
+
+  if (sawPaymentError && rawBaseUrl.toLowerCase().includes('tokenharbor.ai')) {
+    const countNote = lastTotalModelsCount > 0 ? ` (${lastTotalModelsCount} مدل از سرویس کشف و ذخیره شد)` : '';
+    message = `${message} راهنما: کلید Token Harbor شما معتبر است${countNote}، اما مدل‌های رایگان به‌صورت پیش‌فرض خاموش‌اند؛ در داشبورد tokenharbor.ai گزینه Free tier را فعال کنید یا یکی از مدل‌های لیست زیر را انتخاب و تست کنید.`;
+  } else if (sawPaymentError && lastDiscoveredModels.length > 0) {
+    message = `${message} ${lastTotalModelsCount} مدل کشف شد — یکی از مدل‌های زیر را انتخاب کرده و دوباره تست بگیرید.`;
+  }
+
+  throw new AIConnectionTestError(message, lastDiscoveredModels.slice(0, 12), {
+    discoveredModels: lastDiscoveredModels,
+    freeModels: lastFreeModels,
+    totalModelsCount: lastTotalModelsCount,
+    baseUrlUsed: lastBaseUrlUsed,
+  });
 }
 
 function repairInvalidJsonEscapes(input: string): string {

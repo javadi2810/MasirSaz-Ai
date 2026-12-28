@@ -21,6 +21,30 @@ import {
   readFilesAsAttachments,
 } from '@/lib/attachments';
 import { useAIMode } from '@/components/settings/AIModeContext';
+import {
+  InlinePoolKeyCard,
+  type InlinePoolCardState,
+} from '@/components/settings/InlinePoolKeyCard';
+import {
+  InlinePruneCard,
+  type InlinePruneCardState,
+  type PruneKeyReport,
+} from '@/components/settings/InlinePruneCard';
+import {
+  pruneProviderModelsApi,
+  syncProviderModelsApi,
+  testAIConnectionApi,
+} from '@/lib/api';
+import {
+  normalizeDetectedBaseUrl,
+  parsePoolKeyFromChatMessage,
+  parsePrunePoolCommand,
+  removeKeyFromPool,
+  upsertKeyInPool,
+  type PoolPruneTarget,
+} from '@/lib/chatKeyPoolParser';
+import type { PersonalAIProvider } from '@/lib/aiKeyConfig';
+import { runChunkedModelPrune } from '@/lib/modelPruneClient';
 
 export interface ComposerModeOption {
   id: string;
@@ -34,15 +58,22 @@ const DEFAULT_MODE_OPTIONS: ComposerModeOption[] = [
   {
     id: 'failover',
     shortLabel: 'تک AI',
-    title: 'یک هوش مصنوعی (سریع)',
-    desc: 'پاسخ سریع طبق اولویت تنظیمات، با جایگزینی خودکار در صورت خطا',
+    title: '۱ کلید (جایگزینی خودکار)',
+    desc: 'پاسخ سریع از یک کلید؛ با خوردن به لیمیت، کلید بعدی فوری جایگزین می‌شود',
     icon: 'fast',
   },
   {
-    id: 'synthesize',
-    shortLabel: 'چند AI',
-    title: 'چند هوش مصنوعی همزمان',
-    desc: 'مشارکت همزمان مدل‌های تیک‌خورده و ادغام بهترین پاسخ',
+    id: 'parallel-2',
+    shortLabel: '۲ AI همزمان',
+    title: '۲ کلید همزمان + جایگزینی',
+    desc: 'اجرای همزمان ۲ کلید فعال، ادغام بهترین پاسخ و جایگزینی خودکار هنگام لیمیت',
+    icon: 'multi',
+  },
+  {
+    id: 'parallel-3',
+    shortLabel: '۳ AI همزمان',
+    title: '۳ کلید همزمان + جایگزینی',
+    desc: 'اجرای همزمان تا ۳ کلید فعال، ادغام بهترین پاسخ و جایگزینی خودکار هنگام لیمیت',
     icon: 'multi',
   },
 ];
@@ -126,13 +157,16 @@ export function UnifiedAIComposer({
 }: UnifiedAIComposerProps) {
   const ctx = useAIMode();
   const effectiveSettings = explicitSettings || ctx.settings;
+  const applySettings = explicitOnChangeSettings || ctx.onChangeSettings;
   const options = modeOptions && modeOptions.length > 0 ? modeOptions : DEFAULT_MODE_OPTIONS;
 
   const activeModeId: string =
     selectedMode !== undefined
       ? selectedMode
       : effectiveSettings?.multiModelMode === 'synthesize'
-      ? 'synthesize'
+      ? (effectiveSettings.parallelKeyCount || 2) >= 3
+        ? 'parallel-3'
+        : 'parallel-2'
       : 'failover';
 
   const activeModeMeta = options.find((o) => o.id === activeModeId) || options[0];
@@ -141,12 +175,21 @@ export function UnifiedAIComposer({
   const [modeOpen, setModeOpen] = useState(false);
   const [listening, setListening] = useState(false);
   const [voiceNote, setVoiceNote] = useState('');
+  const [poolCard, setPoolCard] = useState<InlinePoolCardState | null>(null);
+  const [pruneCard, setPruneCard] = useState<InlinePruneCardState | null>(null);
 
   const rootRef = useRef<HTMLFormElement | null>(null);
   const internalRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+  const latestSettingsRef = useRef<AISettings | null>(effectiveSettings);
+  const activePoolTestIdRef = useRef<number>(0);
+  const pruneUndoSettingsRef = useRef<AISettings | null>(null);
   const textareaRef = externalRef || internalRef;
+
+  useEffect(() => {
+    latestSettingsRef.current = effectiveSettings;
+  }, [effectiveSettings]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -182,13 +225,16 @@ export function UnifiedAIComposer({
       onSelectMode(id);
       return;
     }
-    const nextMulti: MultiModelMode = id === 'synthesize' ? 'synthesize' : 'failover';
-    if (explicitOnChangeSettings && effectiveSettings) {
-      explicitOnChangeSettings({
+    const isParallel = id === 'parallel-2' || id === 'parallel-3' || id === 'synthesize';
+    const nextMulti: MultiModelMode = isParallel ? 'synthesize' : 'failover';
+    const nextCount = id === 'parallel-3' ? 3 : id === 'parallel-2' ? 2 : isParallel ? Math.max(2, effectiveSettings?.parallelKeyCount || 2) : 1;
+    if (applySettings && effectiveSettings) {
+      applySettings({
         ...effectiveSettings,
         multiModelMode: nextMulti,
         simpleMultiMode: nextMulti,
         codingMultiMode: nextMulti,
+        parallelKeyCount: nextCount,
       });
     } else {
       ctx.onChangeMode(nextMulti);
@@ -278,15 +324,510 @@ export function UnifiedAIComposer({
 
   const hasPlusAction = Boolean(plusMenuContent || onAddAttachments);
 
+  const runPoolKeyTest = async (entry: {
+    id: string;
+    provider: PersonalAIProvider;
+    apiKey: string;
+    baseUrl: string;
+    model: string;
+    label: string;
+    isDuplicate: boolean;
+  }) => {
+    const testSeq = ++activePoolTestIdRef.current;
+    setPoolCard({
+      kind: 'entry',
+      entryId: entry.id,
+      provider: entry.provider,
+      apiKey: entry.apiKey,
+      baseUrl: entry.baseUrl,
+      model: entry.model,
+      label: entry.label,
+      isDuplicate: entry.isDuplicate,
+      status: 'testing',
+    });
+
+    const currentSettings = latestSettingsRef.current;
+    if (!currentSettings) return;
+
+    const syntheticConfig: AISettings = {
+      ...currentSettings,
+      provider: entry.provider,
+      apiKey: entry.apiKey,
+      baseUrl: entry.provider === 'custom' ? entry.baseUrl : '',
+      model: entry.model,
+      keyPool: [],
+    };
+
+    try {
+      const res = await testAIConnectionApi(syntheticConfig);
+      if (activePoolTestIdRef.current !== testSeq) return;
+
+      const resolvedModel = (res.modelUsed || entry.model || '').trim();
+      const resolvedUrl =
+        entry.provider === 'custom' ? (res.baseUrlUsed || entry.baseUrl || '').trim() : '';
+      const discoveredModels =
+        Array.isArray(res.discoveredModels) && res.discoveredModels.length > 0
+          ? res.discoveredModels
+          : undefined;
+      const freeModels =
+        Array.isArray(res.freeModels) && res.freeModels.length > 0
+          ? res.freeModels
+          : undefined;
+      const totalModelsCount =
+        typeof res.totalModelsCount === 'number' && res.totalModelsCount > 0
+          ? res.totalModelsCount
+          : discoveredModels?.length;
+
+      const latest = latestSettingsRef.current;
+      if (
+        latest &&
+        applySettings &&
+        (resolvedModel !== entry.model ||
+          resolvedUrl !== entry.baseUrl ||
+          Boolean(discoveredModels))
+      ) {
+        const { nextSettings } = upsertKeyInPool(latest, {
+          id: entry.id,
+          provider: entry.provider,
+          apiKey: entry.apiKey,
+          baseUrl: resolvedUrl,
+          model: resolvedModel,
+          label: entry.label,
+          ...(discoveredModels
+            ? {
+                discoveredModels,
+                freeModels: freeModels || [],
+                totalModelsCount,
+                modelsSyncedAt: new Date().toISOString(),
+              }
+            : {}),
+        });
+        latestSettingsRef.current = nextSettings;
+        applySettings(nextSettings);
+      }
+
+      setPoolCard({
+        kind: 'entry',
+        entryId: entry.id,
+        provider: entry.provider,
+        apiKey: entry.apiKey,
+        baseUrl: resolvedUrl || entry.baseUrl,
+        model: resolvedModel || entry.model,
+        label: entry.label,
+        isDuplicate: entry.isDuplicate,
+        status: 'connected',
+        reply: res.reply,
+        modelUsed: resolvedModel || undefined,
+        baseUrlUsed: resolvedUrl || undefined,
+        discoveredModels,
+        freeModels,
+        totalModelsCount,
+      });
+    } catch (err) {
+      if (activePoolTestIdRef.current !== testSeq) return;
+      const typedErr = err as {
+        suggestedModels?: string[];
+        discoveredModels?: string[];
+        freeModels?: string[];
+        totalModelsCount?: number;
+        baseUrlUsed?: string;
+      } | null;
+      const errorMessage =
+        err instanceof Error && err.message
+          ? err.message
+          : 'اتصال به این سرویس‌دهنده برقرار نشد. آدرس Base URL و مدل را بررسی کنید.';
+      const suggestedModels = typedErr?.suggestedModels;
+      const discoveredModels =
+        Array.isArray(typedErr?.discoveredModels) && typedErr.discoveredModels.length > 0
+          ? typedErr.discoveredModels
+          : undefined;
+      const freeModels =
+        Array.isArray(typedErr?.freeModels) && typedErr.freeModels.length > 0
+          ? typedErr.freeModels
+          : undefined;
+      const totalModelsCount =
+        typeof typedErr?.totalModelsCount === 'number' && typedErr.totalModelsCount > 0
+          ? typedErr.totalModelsCount
+          : discoveredModels?.length;
+      const resolvedUrl =
+        entry.provider === 'custom'
+          ? (typedErr?.baseUrlUsed || entry.baseUrl || '').trim()
+          : '';
+
+      const latest = latestSettingsRef.current;
+      if (latest && applySettings && (discoveredModels || (resolvedUrl && resolvedUrl !== entry.baseUrl))) {
+        const { nextSettings } = upsertKeyInPool(latest, {
+          id: entry.id,
+          provider: entry.provider,
+          apiKey: entry.apiKey,
+          baseUrl: resolvedUrl,
+          model: entry.model,
+          label: entry.label,
+          ...(discoveredModels
+            ? {
+                discoveredModels,
+                freeModels: freeModels || [],
+                totalModelsCount,
+                modelsSyncedAt: new Date().toISOString(),
+              }
+            : {}),
+        });
+        latestSettingsRef.current = nextSettings;
+        applySettings(nextSettings);
+      }
+
+      setPoolCard({
+        kind: 'entry',
+        entryId: entry.id,
+        provider: entry.provider,
+        apiKey: entry.apiKey,
+        baseUrl: resolvedUrl || entry.baseUrl,
+        model: entry.model,
+        label: entry.label,
+        isDuplicate: entry.isDuplicate,
+        status: 'failed',
+        errorMessage,
+        suggestedModels:
+          Array.isArray(suggestedModels) && suggestedModels.length > 0
+            ? suggestedModels
+            : undefined,
+        discoveredModels,
+        freeModels,
+        totalModelsCount,
+      });
+    }
+  };
+
+  const runPoolPrune = async (target: PoolPruneTarget) => {
+    const startSettings = latestSettingsRef.current;
+    if (!startSettings || !applySettings) return;
+    const enabledPool = (startSettings.keyPool || []).filter(
+      (k) => k.enabled !== false && Boolean(k.apiKey?.trim())
+    );
+    if (enabledPool.length === 0) {
+      setPruneCard({
+        status: 'empty',
+        progressText: 'ابتدا حداقل یک کلید API به استخر اضافه کنید تا مدل‌ها یا کلیدها بررسی شوند.',
+        reports: [],
+        canUndo: false,
+      });
+      return;
+    }
+
+    pruneUndoSettingsRef.current = startSettings;
+    setPoolCard(null);
+    setPruneCard({
+      status: 'running',
+      progressText: `در حال بررسی ${enabledPool.length.toLocaleString('fa-IR')} کلید در استخر...`,
+      reports: [],
+      canUndo: false,
+    });
+
+    const reports: PruneKeyReport[] = [];
+    let workingPool = [...(startSettings.keyPool || [])];
+    let totalKept = 0;
+    let totalRemovedModels = 0;
+    let totalRemovedKeys = 0;
+
+    for (let idx = 0; idx < enabledPool.length; idx += 1) {
+      const entry = enabledPool[idx];
+      setPruneCard({
+        status: 'running',
+        progressText: `بررسی «${entry.label}» (${(idx + 1).toLocaleString('fa-IR')} از ${enabledPool.length.toLocaleString('fa-IR')})...`,
+        reports: [...reports],
+        canUndo: false,
+      });
+
+      const syntheticConfig: AISettings = {
+        ...startSettings,
+        provider: entry.provider,
+        apiKey: entry.apiKey,
+        baseUrl: entry.provider === 'custom' ? entry.baseUrl : '',
+        model: entry.model,
+        keyPool: [],
+      };
+
+      try {
+        const supportsCatalog = entry.provider === 'custom' || entry.provider === 'openai';
+        if (target !== 'keys' && supportsCatalog) {
+          let candidateModels = entry.discoveredModels || [];
+          let candidateFreeModels = entry.freeModels || [];
+          let resolvedBaseUrl = entry.baseUrl;
+          if (candidateModels.length === 0) {
+            const synced = await syncProviderModelsApi(syntheticConfig);
+            candidateModels = synced.models;
+            candidateFreeModels = synced.freeModels || [];
+            resolvedBaseUrl = synced.baseUrlUsed || entry.baseUrl;
+          }
+
+          const pruneConfig: AISettings = {
+            ...syntheticConfig,
+            baseUrl: entry.provider === 'custom' ? resolvedBaseUrl : '',
+          };
+          const res = await runChunkedModelPrune({
+            models: candidateModels,
+            freeModels: candidateFreeModels,
+            chunkSize: 12,
+            probeChunk: (chunk) => pruneProviderModelsApi(pruneConfig, chunk),
+            onProgress: (p) => {
+              setPruneCard({
+                status: 'running',
+                progressText: `بررسی «${entry.label}» (${(idx + 1).toLocaleString('fa-IR')} از ${enabledPool.length.toLocaleString('fa-IR')}): ${p.tested.toLocaleString('fa-IR')} از ${p.total.toLocaleString('fa-IR')} مدل (${p.working.toLocaleString('fa-IR')} سالم · ${p.rateLimited.toLocaleString('fa-IR')} محدودیت موقت · ${p.removed.toLocaleString('fa-IR')} خراب)...`,
+                reports: [...reports],
+                canUndo: false,
+              });
+            },
+          });
+
+          if (res.allFailed) {
+            if (target === 'both') {
+              workingPool = workingPool.filter((k) => k.id !== entry.id);
+              totalRemovedKeys += 1;
+              reports.push({
+                entryId: entry.id,
+                label: entry.label,
+                testedCount: res.testedCount,
+                keptModels: [],
+                rateLimitedCount: 0,
+                removedModelsCount: res.removedModels.length,
+                keyRemoved: true,
+              });
+            } else {
+              reports.push({
+                entryId: entry.id,
+                label: entry.label,
+                testedCount: res.testedCount,
+                keptModels: [],
+                rateLimitedCount: 0,
+                removedModelsCount: res.removedModels.length,
+                error: `هیچ‌کدام از ${res.testedCount.toLocaleString('fa-IR')} مدل کار نکرد (${res.primaryError || 'خطا'}). فهرست حفظ شد.`,
+              });
+            }
+            continue;
+          }
+
+          const keptModels = res.keptModels;
+          const keptSet = new Set(keptModels);
+          const nextFreeModels = res.keptFreeModels;
+          const nextActiveModel = keptSet.has(entry.model)
+            ? entry.model
+            : res.workingModels[0] || keptModels[0] || entry.model;
+
+          workingPool = workingPool.map((k) =>
+            k.id === entry.id
+              ? {
+                  ...k,
+                  baseUrl: entry.provider === 'custom' ? res.baseUrlUsed || resolvedBaseUrl : '',
+                  model: nextActiveModel,
+                  discoveredModels: keptModels,
+                  freeModels: nextFreeModels,
+                  totalModelsCount: keptModels.length,
+                  modelsSyncedAt: new Date().toISOString(),
+                }
+              : k
+          );
+          totalKept += keptModels.length;
+          totalRemovedModels += res.removedModels.length;
+          reports.push({
+            entryId: entry.id,
+            label: entry.label,
+            testedCount: res.testedCount,
+            keptModels,
+            rateLimitedCount: res.rateLimitedModels.length,
+            removedModelsCount: res.removedModels.length,
+          });
+        } else {
+          // Test single key connectivity directly
+          const testRes = await testAIConnectionApi(syntheticConfig);
+          const activeModel = testRes.modelUsed || entry.model;
+          workingPool = workingPool.map((k) =>
+            k.id === entry.id
+              ? {
+                  ...k,
+                  model: activeModel,
+                  ...(entry.provider === 'custom' && testRes.baseUrlUsed
+                    ? { baseUrl: testRes.baseUrlUsed }
+                    : {}),
+                }
+              : k
+          );
+          totalKept += activeModel ? 1 : 0;
+          reports.push({
+            entryId: entry.id,
+            label: entry.label,
+            testedCount: 1,
+            keptModels: activeModel ? [activeModel] : ['متصل'],
+            rateLimitedCount: 0,
+            removedModelsCount: 0,
+          });
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'خطای ارتباط با سرویس';
+        if (target === 'keys' || target === 'both') {
+          workingPool = workingPool.filter((k) => k.id !== entry.id);
+          totalRemovedKeys += 1;
+          reports.push({
+            entryId: entry.id,
+            label: entry.label,
+            testedCount: 1,
+            keptModels: [],
+            rateLimitedCount: 0,
+            removedModelsCount: 0,
+            keyRemoved: true,
+          });
+        } else {
+          reports.push({
+            entryId: entry.id,
+            label: entry.label,
+            testedCount: 0,
+            keptModels: [],
+            rateLimitedCount: 0,
+            removedModelsCount: 0,
+            error: msg,
+          });
+        }
+      }
+    }
+
+    const nextSettings: AISettings = {
+      ...startSettings,
+      keyPool: workingPool,
+    };
+    latestSettingsRef.current = nextSettings;
+    applySettings(nextSettings);
+
+    const summaryParts: string[] = [];
+    if (totalKept > 0) summaryParts.push(`${totalKept.toLocaleString('fa-IR')} مدل سالم نگه داشته شد`);
+    if (totalRemovedModels > 0) summaryParts.push(`${totalRemovedModels.toLocaleString('fa-IR')} مدل خراب حذف شد`);
+    if (totalRemovedKeys > 0) summaryParts.push(`${totalRemovedKeys.toLocaleString('fa-IR')} کلید خراب حذف شد`);
+    const hasChanges = totalRemovedModels > 0 || totalRemovedKeys > 0;
+
+    setPruneCard({
+      status: 'done',
+      progressText:
+        summaryParts.length > 0
+          ? summaryParts.join(' · ')
+          : 'بررسی انجام شد؛ تغییری اعمال نشد.',
+      reports,
+      canUndo: hasChanges && Boolean(pruneUndoSettingsRef.current),
+    });
+  };
+
+  const handleComposerSubmit = () => {
+    setPlusOpen(false);
+    setModeOpen(false);
+
+    const parsed = parsePoolKeyFromChatMessage(value);
+    const currentSettings = latestSettingsRef.current;
+
+    if (parsed && currentSettings && applySettings) {
+      if (parsed.kind === 'error') {
+        setPoolCard({ kind: 'error', message: parsed.message });
+        return;
+      }
+
+      const { nextSettings, entry, isDuplicate } = upsertKeyInPool(currentSettings, {
+        provider: parsed.provider,
+        apiKey: parsed.apiKey,
+        baseUrl: parsed.baseUrl,
+        model: parsed.model,
+        label: parsed.label,
+        useForImage: parsed.useForImage ? true : undefined,
+        imageOnly: parsed.imageOnly,
+      });
+      latestSettingsRef.current = nextSettings;
+      applySettings(nextSettings);
+      onChange('');
+      setPruneCard(null);
+
+      void runPoolKeyTest({
+        id: entry.id,
+        provider: entry.provider as PersonalAIProvider,
+        apiKey: entry.apiKey,
+        baseUrl: entry.baseUrl || '',
+        model: entry.model || '',
+        label: entry.label,
+        isDuplicate,
+      });
+      return;
+    }
+
+    const pruneCmd = parsePrunePoolCommand(value);
+    if (pruneCmd && currentSettings && applySettings) {
+      onChange('');
+      void runPoolPrune(pruneCmd.target);
+      return;
+    }
+
+    onSubmit();
+  };
+
+  const handleRetryPoolCard = (updated: {
+    provider: PersonalAIProvider;
+    baseUrl: string;
+    model: string;
+    label: string;
+  }) => {
+    if (!poolCard || poolCard.kind !== 'entry') return;
+    const currentSettings = latestSettingsRef.current;
+    if (!currentSettings || !applySettings) return;
+
+    const rawUrl = updated.provider === 'custom' ? updated.baseUrl.trim() : '';
+    if (rawUrl && /^http:\/\//i.test(rawUrl)) {
+      setPoolCard({
+        ...poolCard,
+        provider: updated.provider,
+        baseUrl: rawUrl,
+        model: updated.model,
+        label: updated.label,
+        status: 'failed',
+        errorMessage: 'برای امنیت، آدرس Base URL سرویس هوش مصنوعی باید با https:// شروع شود.',
+      });
+      return;
+    }
+    const cleanUrl = rawUrl ? normalizeDetectedBaseUrl(rawUrl) : '';
+
+    const { nextSettings, entry } = upsertKeyInPool(currentSettings, {
+      id: poolCard.entryId,
+      provider: updated.provider,
+      apiKey: poolCard.apiKey,
+      baseUrl: cleanUrl,
+      model: updated.model,
+      label: updated.label || poolCard.label,
+    });
+    latestSettingsRef.current = nextSettings;
+    applySettings(nextSettings);
+
+    void runPoolKeyTest({
+      id: entry.id,
+      provider: entry.provider as PersonalAIProvider,
+      apiKey: entry.apiKey,
+      baseUrl: entry.baseUrl || '',
+      model: entry.model || '',
+      label: entry.label,
+      isDuplicate: true,
+    });
+  };
+
+  const handleDeletePoolCard = () => {
+    if (!poolCard || poolCard.kind !== 'entry') return;
+    activePoolTestIdRef.current += 1;
+    const currentSettings = latestSettingsRef.current;
+    if (currentSettings && applySettings) {
+      const nextSettings = removeKeyFromPool(currentSettings, poolCard.entryId);
+      latestSettingsRef.current = nextSettings;
+      applySettings(nextSettings);
+    }
+    setPoolCard(null);
+  };
+
   return (
     <form
       ref={rootRef}
       onSubmit={(e) => {
         e.preventDefault();
         if (!canSubmit) return;
-        setPlusOpen(false);
-        setModeOpen(false);
-        onSubmit();
+        handleComposerSubmit();
       }}
       className={`relative ${className}`}
     >
@@ -373,6 +914,50 @@ export function UnifiedAIComposer({
         </div>
       )}
 
+      {poolCard && (
+        <InlinePoolKeyCard
+          item={poolCard}
+          darkSurface={darkSurface}
+          onRetry={handleRetryPoolCard}
+          onDelete={handleDeletePoolCard}
+          onDismiss={() => setPoolCard(null)}
+        />
+      )}
+
+      {pruneCard && (
+        <InlinePruneCard
+          item={pruneCard}
+          darkSurface={darkSurface}
+          onUndo={() => {
+            if (pruneUndoSettingsRef.current && applySettings) {
+              latestSettingsRef.current = pruneUndoSettingsRef.current;
+              applySettings(pruneUndoSettingsRef.current);
+              pruneUndoSettingsRef.current = null;
+              setPruneCard(null);
+            }
+          }}
+          onRemoveKey={(entryId) => {
+            const current = latestSettingsRef.current;
+            if (current && applySettings) {
+              const nextSettings = removeKeyFromPool(current, entryId);
+              latestSettingsRef.current = nextSettings;
+              applySettings(nextSettings);
+            }
+            setPruneCard((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    reports: prev.reports.map((r) =>
+                      r.entryId === entryId ? { ...r, keyRemoved: true, error: undefined } : r
+                    ),
+                  }
+                : null
+            );
+          }}
+          onDismiss={() => setPruneCard(null)}
+        />
+      )}
+
       {voiceNote && (
         <div className="mb-1.5 px-2 text-[10.5px] text-amber-500">{voiceNote}</div>
       )}
@@ -391,9 +976,7 @@ export function UnifiedAIComposer({
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault();
               if (canSubmit) {
-                setPlusOpen(false);
-                setModeOpen(false);
-                onSubmit();
+                handleComposerSubmit();
               }
             }
           }}
