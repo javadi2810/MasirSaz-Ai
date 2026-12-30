@@ -101,13 +101,13 @@ export const AppSidebar = memo(function AppSidebar({
             type="button"
             onClick={onToggleCodeEditor}
             title="تبدیل نوار پیمایش به AI Code Editor (شبیه VS Code با قابلیت تغییر اندازه)"
-            className={`inline-flex items-center gap-1.5 min-h-[34px] sm:min-h-[28px] px-2.5 rounded-md border text-[11px] font-medium shrink-0 cursor-pointer transition-colors duration-200 whitespace-nowrap ${
+            className={`inline-flex items-center gap-1.5 h-11 sm:h-7 px-2.5 rounded-md border text-[11px] font-medium shrink-0 cursor-pointer transition-colors duration-200 whitespace-nowrap ${
               codeEditorOpen
                 ? 'bg-zinc-900 dark:bg-zinc-100 border-zinc-900 dark:border-zinc-100 text-white dark:text-[#09090b]'
-                : 'bg-zinc-50 dark:bg-white/[0.04] border-zinc-200 dark:border-white/[0.1] text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/[0.08] hover:text-zinc-950 dark:hover:text-zinc-100'
+                : 'bg-zinc-50 dark:bg-white/[0.04] border-zinc-200 dark:border-white/[0.1] text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/[0.08] hover:text-zinc-950 dark:hover:text-zinc-50'
             }`}
           >
-            <Code2 className="w-3.5 h-3.5" />
+            <Code2 className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
             <span>کد ادیتور</span>
           </button>
         </div>
@@ -115,7 +115,7 @@ export const AppSidebar = memo(function AppSidebar({
           type="button"
           onClick={onCloseMobileMenu}
           aria-label="بستن منو"
-          className="lg:hidden inline-flex items-center justify-center w-10 h-10 -ml-1 rounded-lg text-zinc-500 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-white/[0.05] transition-colors duration-200 cursor-pointer"
+          className="lg:hidden inline-flex items-center justify-center w-11 h-11 -ml-1.5 rounded-lg text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-zinc-50 hover:bg-zinc-100 dark:hover:bg-white/[0.06] transition-colors duration-200 cursor-pointer"
         >
           <X className="w-5 h-5" />
         </button>
@@ -128,7 +128,7 @@ export const AppSidebar = memo(function AppSidebar({
             <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 whitespace-nowrap">
               پروژه‌های من
             </span>
-            <span className="text-[11px] font-mono tabular-nums text-zinc-400 dark:text-zinc-500">
+            <span className="text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
               · {projects.length}
             </span>
             {projects.some((p) => Boolean(p.repoId)) && (
@@ -138,9 +138,9 @@ export const AppSidebar = memo(function AppSidebar({
                 disabled={checkingAllRepos}
                 title="بررسی تغییرات جدید در گیت‌هاب برای همه پروژه‌ها"
                 aria-label="بررسی تغییرات جدید گیت‌هاب"
-                className="p-1 rounded-md text-zinc-400 dark:text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 disabled:opacity-50 transition-colors duration-200 cursor-pointer shrink-0"
+                className="inline-flex items-center justify-center w-11 h-11 sm:w-6 sm:h-6 -my-3 sm:my-0 rounded-md text-zinc-500 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 disabled:opacity-50 transition-colors duration-200 cursor-pointer shrink-0"
               >
-                <RefreshCw className={`w-3 h-3 ${checkingAllRepos ? 'animate-spin' : ''}`} />
+                <RefreshCw className={`w-3.5 h-3.5 sm:w-3 sm:h-3 ${checkingAllRepos ? 'animate-spin' : ''}`} />
               </button>
             )}
           </div>
@@ -149,7 +149,7 @@ export const AppSidebar = memo(function AppSidebar({
               type="button"
               onClick={onOpenProjectSwitcher}
               title="مشاهده و جست‌وجوی همه ریپازیتوری‌ها"
-              className="relative inline-flex items-center gap-1 min-h-[32px] sm:min-h-[26px] px-2 rounded-md border border-zinc-200 dark:border-white/[0.08] text-[11px] font-medium text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-white/[0.05] cursor-pointer whitespace-nowrap shrink-0 transition-colors duration-200"
+              className="relative inline-flex items-center justify-center gap-1 h-11 sm:h-7 px-3 sm:px-2 rounded-md border border-zinc-200 dark:border-white/[0.09] text-[11px] font-medium text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-zinc-50 hover:bg-zinc-100 dark:hover:bg-white/[0.06] cursor-pointer whitespace-nowrap shrink-0 transition-colors duration-200"
             >
               <span>همه</span>
               {anyRepoNeedsPull && (
@@ -162,7 +162,7 @@ export const AppSidebar = memo(function AppSidebar({
             <button
               type="button"
               onClick={onOpenNewProject}
-              className="inline-flex items-center gap-1 min-h-[32px] sm:min-h-[26px] px-2 rounded-md border border-zinc-200 dark:border-white/[0.08] text-[11px] font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/[0.05] cursor-pointer whitespace-nowrap shrink-0 transition-colors duration-200"
+              className="inline-flex items-center justify-center gap-1 h-11 sm:h-7 px-3 sm:px-2 rounded-md border border-zinc-200 dark:border-white/[0.09] text-[11px] font-medium text-zinc-800 dark:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-white/[0.06] cursor-pointer whitespace-nowrap shrink-0 transition-colors duration-200"
             >
               <Plus className="w-3 h-3" />
               <span>جدید</span>
@@ -236,7 +236,7 @@ export const AppSidebar = memo(function AppSidebar({
                     {repoLabel && (
                       <span
                         dir="ltr"
-                        className="block text-[10px] font-mono text-zinc-400 dark:text-zinc-500 truncate text-right"
+                        className="block text-[10.5px] font-mono text-zinc-500 dark:text-zinc-400 truncate text-right"
                       >
                         {repoLabel}
                       </span>
@@ -270,7 +270,7 @@ export const AppSidebar = memo(function AppSidebar({
                           : 'کلون مخزن'
                       }
                       aria-label={`Pull ${p.name}`}
-                      className="p-1.5 rounded-md disabled:opacity-45 cursor-pointer transition-colors duration-200 text-zinc-500 hover:text-emerald-600 dark:text-zinc-400 dark:hover:text-emerald-400 hover:bg-zinc-200/60 dark:hover:bg-white/[0.06]"
+                      className="inline-flex items-center justify-center w-11 h-11 sm:w-7 sm:h-7 rounded-md disabled:opacity-45 cursor-pointer transition-colors duration-200 text-zinc-500 hover:text-emerald-700 dark:text-zinc-400 dark:hover:text-emerald-400 hover:bg-zinc-200/60 dark:hover:bg-white/[0.06]"
                     >
                       {isPullingThis ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -287,7 +287,7 @@ export const AppSidebar = memo(function AppSidebar({
                     }}
                     title="حذف سریع پروژه"
                     aria-label={`حذف ${p.name}`}
-                    className="p-1.5 rounded-md text-zinc-400 hover:text-red-500 hover:bg-red-500/10 cursor-pointer transition-colors duration-200"
+                    className="inline-flex items-center justify-center w-11 h-11 sm:w-7 sm:h-7 rounded-md text-zinc-500 dark:text-zinc-400 hover:text-red-500 dark:hover:text-red-400 hover:bg-red-500/10 cursor-pointer transition-colors duration-200"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -318,11 +318,11 @@ export const AppSidebar = memo(function AppSidebar({
                   onSelectTab(item.id);
                   onCloseMobileMenu();
                 }}
-                className="flex-1 min-w-0 flex items-center gap-2.5 px-2 py-2 sm:py-1.5 text-[13.5px] cursor-pointer whitespace-nowrap text-right"
+                className="flex-1 min-w-0 flex items-center gap-2.5 px-2 py-2.5 sm:py-1.5 text-[13.5px] cursor-pointer whitespace-nowrap text-right"
               >
                 <Icon
                   className={`w-[17px] h-[17px] shrink-0 transition-colors duration-200 ${
-                    active ? 'text-emerald-600 dark:text-emerald-400' : 'text-zinc-400 dark:text-zinc-500'
+                    active ? 'text-emerald-700 dark:text-emerald-400' : 'text-zinc-500 dark:text-zinc-400'
                   }`}
                 />
                 <span className="truncate">{item.label}</span>
@@ -350,7 +350,7 @@ export const AppSidebar = memo(function AppSidebar({
               style={{ width: `${stats.percent}%` }}
             />
           </div>
-          <div className="text-[11px] text-zinc-400 dark:text-zinc-500 tabular-nums">
+          <div className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
             {stats.done} از {stats.total} مرحله تکمیل شده
           </div>
         </div>

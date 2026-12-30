@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Award,
@@ -75,6 +75,7 @@ interface ReviewViewProps {
     backendSectionId?: string;
   }) => void;
   onGoToRepo: () => void;
+  requestedSubTab?: { tab: ReviewSubTab; nonce: number } | null;
 }
 
 type IssueFilter = 'all' | 'open' | 'critical' | 'resolved';
@@ -122,14 +123,23 @@ export function ReviewView({
   onOpenIssueChat,
   onRunInCodeEditor,
   onGoToRepo,
+  requestedSubTab = null,
 }: ReviewViewProps) {
-  const [subTab, setSubTab] = useState<ReviewSubTab>('architecture');
+  const [subTab, setSubTab] = useState<ReviewSubTab>(
+    () => requestedSubTab?.tab || 'architecture'
+  );
   const [filter, setFilter] = useState<IssueFilter>('all');
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>(() => {
     const firstOpen = project.review?.issues?.find((i) => i.status === 'open')?.id;
     return firstOpen ? { [firstOpen]: true } : {};
   });
+
+  useEffect(() => {
+    if (requestedSubTab?.tab) {
+      setSubTab(requestedSubTab.tab);
+    }
+  }, [requestedSubTab]);
 
   const review = project.review || { critique: null, issues: [] };
   const critique = review.critique;

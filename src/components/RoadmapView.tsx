@@ -9,6 +9,7 @@ import {
   Download,
   FileJson,
   Loader2,
+  MoreHorizontal,
   Plus,
   Printer,
   RefreshCw,
@@ -121,7 +122,27 @@ export function RoadmapView({
     return first ? { [first]: true } : {};
   });
   const [requirementsOpen, setRequirementsOpen] = useState(true);
+  const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const mobileToolsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!mobileToolsOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (mobileToolsRef.current && !mobileToolsRef.current.contains(e.target as Node)) {
+        setMobileToolsOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileToolsOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [mobileToolsOpen]);
 
   const ideaItems = useMemo(() => {
     return normalizeIdeaNumbers(project.ideaItems || []).sort(
@@ -275,15 +296,130 @@ export function RoadmapView({
         onScrollToStage={handleScrollToStage}
       />
 
-      {/* Action toolbar: PDF, JSON export/import, Markdown, GitHub sync, New phase */}
+      {/* Action toolbar: single clean row on mobile + full inline row on desktop */}
       <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2">
-        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto">
+        {/* Mobile: flush single-row toolbar (zero ragged wrapping) */}
+        <div className="flex sm:hidden items-center gap-2 w-full">
           <button
             type="button"
             onClick={onAddPhase}
-            className={`${
-              project.repoId ? '' : 'col-span-2 sm:col-span-1 '
-            }inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-4 rounded-lg bg-zinc-900 dark:bg-zinc-100 hover:bg-zinc-800 dark:hover:bg-white text-xs font-semibold text-white dark:text-[#09090b] transition-colors duration-200 cursor-pointer whitespace-nowrap`}
+            className="flex-1 min-w-0 inline-flex items-center justify-center gap-1.5 h-11 px-4 rounded-lg bg-zinc-900 dark:bg-zinc-100 hover:bg-zinc-800 dark:hover:bg-white text-[13px] font-semibold text-white dark:text-[#09090b] transition-colors duration-200 cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4 shrink-0" />
+            <span>فاز جدید</span>
+          </button>
+
+          {project.repoId ? (
+            <button
+              type="button"
+              disabled={syncingAfterPull}
+              onClick={onSyncAfterPull}
+              className="h-11 px-3.5 shrink-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-zinc-200 dark:border-white/[0.1] bg-white dark:bg-[#101012] text-xs font-medium text-zinc-800 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-white/[0.06] disabled:opacity-50 transition-colors duration-200 cursor-pointer whitespace-nowrap"
+            >
+              {syncingAfterPull ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+              ) : (
+                <RefreshCw className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 shrink-0" />
+              )}
+              <span>همگامی</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => exportRoadmapPdf(project)}
+              className="h-11 px-3.5 shrink-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-zinc-200 dark:border-white/[0.1] bg-white dark:bg-[#101012] text-xs font-medium text-zinc-800 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-white/[0.06] transition-colors duration-200 cursor-pointer whitespace-nowrap"
+            >
+              <Printer className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 shrink-0" />
+              <span>PDF</span>
+            </button>
+          )}
+
+          <div ref={mobileToolsRef} className="relative shrink-0">
+            <button
+              type="button"
+              aria-expanded={mobileToolsOpen}
+              aria-haspopup="menu"
+              aria-label="خروجی‌ها و ابزارهای نقشه راه"
+              onClick={() => setMobileToolsOpen((v) => !v)}
+              className={`h-11 w-11 inline-flex items-center justify-center rounded-lg border transition-colors duration-200 cursor-pointer ${
+                mobileToolsOpen
+                  ? 'border-zinc-400 dark:border-white/25 bg-zinc-100 dark:bg-white/[0.08] text-zinc-950 dark:text-zinc-50'
+                  : 'border-zinc-200 dark:border-white/[0.1] bg-white dark:bg-[#101012] text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-white/[0.06]'
+              }`}
+            >
+              <MoreHorizontal className="w-4 h-4" />
+            </button>
+
+            {mobileToolsOpen && (
+              <div
+                role="menu"
+                className="animate-modal-in absolute left-0 top-[calc(100%+6px)] z-40 w-52 rounded-xl border border-zinc-200 dark:border-white/[0.1] bg-white dark:bg-[#141417] shadow-2xl py-1 overflow-hidden divide-y divide-zinc-100 dark:divide-white/[0.06]"
+              >
+                <div className="py-0.5">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMobileToolsOpen(false);
+                      exportRoadmapPdf(project);
+                    }}
+                    className="w-full min-h-[44px] px-3.5 flex items-center gap-2.5 text-xs font-medium text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/[0.06] cursor-pointer text-right"
+                  >
+                    <Printer className="w-4 h-4 text-zinc-500 dark:text-zinc-400 shrink-0" />
+                    <span>خروجی PDF کامل</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMobileToolsOpen(false);
+                      handleDownloadMarkdown();
+                    }}
+                    className="w-full min-h-[44px] px-3.5 flex items-center gap-2.5 text-xs font-medium text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/[0.06] cursor-pointer text-right"
+                  >
+                    <Download className="w-4 h-4 text-zinc-500 dark:text-zinc-400 shrink-0" />
+                    <span>دانلود Markdown</span>
+                  </button>
+                </div>
+                <div className="py-0.5">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMobileToolsOpen(false);
+                      exportRoadmapJson(project);
+                    }}
+                    className="w-full min-h-[44px] px-3.5 flex items-center gap-2.5 text-xs font-medium text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/[0.06] cursor-pointer text-right"
+                  >
+                    <FileJson className="w-4 h-4 text-zinc-500 dark:text-zinc-400 shrink-0" />
+                    <span>دانلود JSON</span>
+                  </button>
+                  {onImportRoadmap && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMobileToolsOpen(false);
+                        fileInputRef.current?.click();
+                      }}
+                      className="w-full min-h-[44px] px-3.5 flex items-center gap-2.5 text-xs font-medium text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/[0.06] cursor-pointer text-right"
+                    >
+                      <Upload className="w-4 h-4 text-zinc-500 dark:text-zinc-400 shrink-0" />
+                      <span>آپلود JSON</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Desktop: full inline toolbar */}
+        <div className="hidden sm:flex sm:flex-wrap items-center gap-2 w-auto">
+          <button
+            type="button"
+            onClick={onAddPhase}
+            className="inline-flex items-center justify-center gap-1.5 min-h-[36px] px-4 rounded-lg bg-zinc-900 dark:bg-zinc-100 hover:bg-zinc-800 dark:hover:bg-white text-xs font-semibold text-white dark:text-[#09090b] transition-colors duration-200 cursor-pointer whitespace-nowrap"
           >
             <Plus className="w-4 h-4 shrink-0" />
             <span>فاز جدید</span>
@@ -291,7 +427,7 @@ export function RoadmapView({
           <button
             type="button"
             onClick={() => exportRoadmapPdf(project)}
-            className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-3.5 rounded-lg border border-zinc-200 dark:border-white/[0.09] bg-white dark:bg-[#101012] text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-white/[0.05] transition-colors duration-200 cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 min-h-[36px] px-3.5 rounded-lg border border-zinc-200 dark:border-white/[0.09] bg-white dark:bg-[#101012] text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-white/[0.05] transition-colors duration-200 cursor-pointer whitespace-nowrap"
           >
             <Printer className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
             <span>خروجی PDF کامل</span>
@@ -299,7 +435,7 @@ export function RoadmapView({
           <button
             type="button"
             onClick={() => exportRoadmapJson(project)}
-            className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-3.5 rounded-lg border border-zinc-200 dark:border-white/[0.09] bg-white dark:bg-[#101012] text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-white/[0.05] transition-colors duration-200 cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 min-h-[36px] px-3.5 rounded-lg border border-zinc-200 dark:border-white/[0.09] bg-white dark:bg-[#101012] text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-white/[0.05] transition-colors duration-200 cursor-pointer whitespace-nowrap"
           >
             <FileJson className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
             <span>دانلود JSON</span>
@@ -308,33 +444,10 @@ export function RoadmapView({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-3.5 rounded-lg border border-zinc-200 dark:border-white/[0.09] bg-white dark:bg-[#101012] text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-white/[0.05] transition-colors duration-200 cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[36px] px-3.5 rounded-lg border border-zinc-200 dark:border-white/[0.09] bg-white dark:bg-[#101012] text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-white/[0.05] transition-colors duration-200 cursor-pointer whitespace-nowrap"
             >
               <Upload className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
               <span>آپلود JSON</span>
-            </button>
-          ) : null}
-          <button
-            type="button"
-            onClick={handleDownloadMarkdown}
-            className="sm:hidden inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-lg border border-zinc-200 dark:border-white/[0.09] bg-white dark:bg-[#101012] text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-white/[0.05] transition-colors duration-200 cursor-pointer whitespace-nowrap"
-          >
-            <Download className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-            <span>Markdown</span>
-          </button>
-          {project.repoId ? (
-            <button
-              type="button"
-              disabled={syncingAfterPull}
-              onClick={onSyncAfterPull}
-              className="sm:hidden inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-lg border border-zinc-200 dark:border-white/[0.09] bg-white dark:bg-[#101012] text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-white/[0.05] disabled:opacity-50 transition-colors duration-200 cursor-pointer whitespace-nowrap"
-            >
-              {syncingAfterPull ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-              ) : (
-                <RefreshCw className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-              )}
-              <span>تیک از گیت‌هاب</span>
             </button>
           ) : null}
         </div>

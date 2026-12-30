@@ -109,6 +109,10 @@ export function MasirSazApp() {
   } = useProjectManager({ showToast });
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('roadmap');
+  const [requestedReviewSubTab, setRequestedReviewSubTab] = useState<{
+    tab: 'architecture' | 'design' | 'browser' | 'backend' | 'monetization';
+    nonce: number;
+  } | null>(null);
   const [aiSettings, setAISettings] = useState<AISettings>(() => ({ ...DEFAULT_AI_SETTINGS }));
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
 
@@ -2065,6 +2069,14 @@ export function MasirSazApp() {
   const handleCloseMobileMenu = useCallback(() => setMobileMenuOpen(false), [setMobileMenuOpen]);
   const handleOpenMobileMenu = useCallback(() => setMobileMenuOpen(true), [setMobileMenuOpen]);
   const handleOpenLogin = useCallback(() => openAuthModal('login'), [openAuthModal]);
+  const handleOpenCodeEditor = useCallback(
+    () => setCodeEditorOpen(true),
+    [setCodeEditorOpen]
+  );
+  const handleOpenBrowserTest = useCallback(() => {
+    setRequestedReviewSubTab({ tab: 'browser', nonce: Date.now() });
+    setActiveTab('review');
+  }, []);
   const handleToggleTheme = useCallback(
     () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')),
     []
@@ -2163,8 +2175,11 @@ export function MasirSazApp() {
           repoSyncStatuses={repoSyncStatuses}
           authUser={authUser}
           quickPulling={quickPulling}
+          codeEditorOpen={codeEditorOpen}
           onOpenMobileMenu={handleOpenMobileMenu}
           onOpenSiteGuide={openSiteGuideModal}
+          onOpenCodeEditor={handleOpenCodeEditor}
+          onOpenBrowserTest={handleOpenBrowserTest}
           onLogout={handleLogoutStable}
           onOpenLogin={handleOpenLogin}
           onQuickPull={handleQuickPullStable}
@@ -2284,6 +2299,7 @@ export function MasirSazApp() {
                 key={boundId}
                 project={activeProject}
                 settings={aiSettings}
+                requestedSubTab={requestedReviewSubTab}
                 reviewLoading={reviewLoading}
                 reviewError={reviewError}
                 auditLoading={auditLoading}
@@ -2781,7 +2797,8 @@ export function MasirSazApp() {
         open={siteGuideOpen}
         onClose={() => setSiteGuideOpen(false)}
         onNavigateTab={(tab) => setActiveTab(tab)}
-        onOpenCodeEditor={() => setCodeEditorOpen(true)}
+        onOpenCodeEditor={handleOpenCodeEditor}
+        onOpenBrowserTest={handleOpenBrowserTest}
       />
 
       {/* User account modal */}

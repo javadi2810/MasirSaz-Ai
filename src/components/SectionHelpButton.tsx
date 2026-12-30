@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { HelpCircle, X } from 'lucide-react';
 import { SECTION_HELP, type SectionHelpId } from '@/lib/sectionHelp';
+import { useAnimatedModal } from '@/hooks/useAnimatedModal';
 
 interface SectionHelpButtonProps {
   sectionId: SectionHelpId;
@@ -22,32 +23,43 @@ export function SectionHelpButton({
 }: SectionHelpButtonProps) {
   const [open, setOpen] = useState(false);
   const info = SECTION_HELP[sectionId];
+  const { rendered, backdropClass, dialogClass } = useAnimatedModal(open, 150);
+  const closeRef = useRef<HTMLButtonElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
+    const focusTimer = window.setTimeout(() => {
+      closeRef.current?.focus({ preventScroll: true });
+    }, 20);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false);
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener('keydown', onKeyDown);
+      triggerRef.current?.focus({ preventScroll: true });
+    };
   }, [open]);
 
   if (!info) return null;
 
   const iconClass = size === 'sm' ? 'w-4 h-4' : 'w-3.5 h-3.5';
   const btnPadding = label
-    ? 'px-2.5 py-1.5 gap-1.5 text-xs font-medium'
+    ? 'min-h-[44px] sm:min-h-[32px] px-3 py-1.5 gap-1.5 text-xs font-medium'
     : size === 'sm'
-    ? 'p-1.5'
-    : 'p-1';
+    ? 'min-w-[44px] min-h-[44px] -m-2 sm:m-0 sm:min-w-0 sm:min-h-0 sm:p-1.5'
+    : 'min-w-[44px] min-h-[44px] -m-2.5 sm:m-0 sm:min-w-0 sm:min-h-0 sm:p-1';
 
   const toneClass = onDarkActive
-    ? 'text-emerald-700/80 dark:text-[#00d294]/80 hover:text-emerald-800 dark:hover:text-[#00d294] hover:bg-emerald-500/15 dark:hover:bg-[#00d294]/15'
-    : 'text-zinc-400 dark:text-[#a1a1aa] hover:text-emerald-700 dark:hover:text-[#00d294] hover:bg-emerald-50 dark:hover:bg-[#00d294]/10';
+    ? 'text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10'
+    : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-white/[0.06]';
 
   return (
     <>
       <button
+        ref={triggerRef}
         type="button"
         onClick={(e) => {
           e.stopPropagation();
@@ -55,63 +67,66 @@ export function SectionHelpButton({
         }}
         title={`این قسمت چیکار می‌کند؟ (${info.title})`}
         aria-label={`راهنمای بخش ${info.title}`}
-        className={`inline-flex items-center justify-center rounded-lg transition-colors cursor-pointer shrink-0 whitespace-nowrap ${btnPadding} ${toneClass} ${className}`}
+        className={`inline-flex items-center justify-center rounded-lg transition-colors duration-200 cursor-pointer shrink-0 whitespace-nowrap ${btnPadding} ${toneClass} ${className}`}
       >
         <HelpCircle className={iconClass} />
         {label && <span>{label}</span>}
       </button>
 
-      {open &&
+      {rendered &&
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="fixed inset-0 z-[80] flex items-center justify-center p-4"
+            className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-x-hidden"
             role="dialog"
             aria-modal="true"
             aria-labelledby={`help-title-${sectionId}`}
             dir="rtl"
           >
             <div
-              className="fixed inset-0 bg-black/50 backdrop-blur-[2px]"
+              className={`fixed inset-0 bg-black/60 backdrop-blur-[2px] ${backdropClass}`}
               onClick={() => setOpen(false)}
               aria-hidden="true"
             />
-            <div className="relative z-10 w-full max-w-md rounded-[20px] border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#18181b] shadow-2xl overflow-hidden">
-              <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-zinc-200 dark:border-white/[0.08]">
+            <div
+              className={`relative z-10 w-full max-w-md rounded-t-2xl sm:rounded-xl border border-zinc-200 dark:border-white/[0.1] bg-white dark:bg-[#101012] shadow-2xl overflow-hidden ${dialogClass}`}
+            >
+              <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-zinc-200 dark:border-white/[0.08]">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <HelpCircle className="w-5 h-5 text-emerald-600 dark:text-[#00d294] shrink-0" />
+                  <HelpCircle className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
                   <h2
                     id={`help-title-${sectionId}`}
-                    className="text-base font-bold text-zinc-950 dark:text-[#f4f4f5] truncate"
+                    className="text-[15px] font-semibold text-zinc-950 dark:text-zinc-50 truncate"
                   >
                     {info.title}
                   </h2>
                 </div>
                 <button
+                  ref={closeRef}
                   type="button"
                   onClick={() => setOpen(false)}
                   aria-label="بستن راهنما"
-                  className="p-1.5 -ml-1.5 rounded-xl text-zinc-500 hover:text-zinc-800 dark:text-[#a1a1aa] dark:hover:text-[#f4f4f5] hover:bg-zinc-100 dark:hover:bg-white/5 cursor-pointer shrink-0"
+                  className="inline-flex items-center justify-center w-11 h-11 sm:w-8 sm:h-8 -ml-2 sm:ml-0 rounded-lg text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-zinc-50 hover:bg-zinc-100 dark:hover:bg-white/[0.06] transition-colors duration-200 cursor-pointer shrink-0"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
-              <div className="px-5 py-4 space-y-4 text-sm">
-                <p className="text-zinc-700 dark:text-zinc-300 leading-7">
+              <div className="px-5 py-4 space-y-4 text-sm max-h-[70dvh] overflow-y-auto overflow-x-hidden">
+                <p className="text-zinc-700 dark:text-zinc-200 leading-7">
                   {info.summary}
                 </p>
 
                 {info.steps.length > 0 && (
-                  <div className="space-y-2">
-                    <div className="text-xs font-semibold text-zinc-500 dark:text-[#a1a1aa]">
+                  <div className="space-y-2 pt-3 border-t border-zinc-200 dark:border-white/[0.08]">
+                    <div className="text-xs font-semibold text-zinc-600 dark:text-zinc-400">
                       چطور از این قسمت استفاده کنم؟
                     </div>
                     <ul className="space-y-2 text-xs text-zinc-700 dark:text-zinc-300 leading-6">
                       {info.steps.map((step, i) => (
-                        <li key={i} className="flex items-start gap-2">
-                          <span className="mt-0.5 inline-flex items-center justify-center w-5 h-5 rounded-lg bg-emerald-500/10 dark:bg-[#00d294]/10 border border-emerald-500/25 dark:border-[#00d294]/30 text-emerald-700 dark:text-[#00d294] font-mono text-[11px] font-semibold shrink-0 tabular-nums">
-                            {i + 1}
+                        <li key={i} className="flex items-start gap-2.5">
+                          <span className="font-mono text-xs font-semibold text-emerald-700 dark:text-emerald-400 shrink-0 tabular-nums mt-0.5">
+                            {i + 1}.
                           </span>
                           <span>{step}</span>
                         </li>
@@ -121,8 +136,8 @@ export function SectionHelpButton({
                 )}
 
                 {info.tip && (
-                  <div className="rounded-xl bg-zinc-50 dark:bg-white/[0.03] border border-zinc-200 dark:border-white/[0.08] px-3.5 py-2.5 text-xs text-zinc-600 dark:text-[#a1a1aa] leading-6">
-                    <span className="font-semibold text-zinc-800 dark:text-[#f4f4f5]">
+                  <div className="pt-3 border-t border-zinc-200 dark:border-white/[0.08] text-xs text-zinc-600 dark:text-zinc-300 leading-6">
+                    <span className="font-semibold text-zinc-950 dark:text-zinc-50">
                       نکته:{' '}
                     </span>
                     {info.tip}
@@ -130,11 +145,11 @@ export function SectionHelpButton({
                 )}
               </div>
 
-              <div className="px-5 py-3 border-t border-zinc-200 dark:border-white/[0.08] flex justify-end bg-zinc-50/70 dark:bg-[#09090b]">
+              <div className="px-5 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] sm:pb-3 border-t border-zinc-200 dark:border-white/[0.08] flex justify-end bg-white dark:bg-[#101012]">
                 <button
                   type="button"
                   onClick={() => setOpen(false)}
-                  className="px-4 py-2 rounded-xl bg-emerald-600 dark:bg-[#00d294] hover:opacity-90 text-white dark:text-[#09090b] text-xs font-semibold cursor-pointer transition-opacity"
+                  className="min-h-[44px] sm:min-h-[36px] px-5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer transition-colors duration-200"
                 >
                   متوجه شدم
                 </button>

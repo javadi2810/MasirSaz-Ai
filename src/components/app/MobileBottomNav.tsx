@@ -44,16 +44,16 @@ export const MobileBottomNav = memo(function MobileBottomNav({
               key={tab.id}
               type="button"
               onClick={() => onSelectTab(tab.id)}
-              className={`min-h-[44px] flex flex-col items-center justify-center gap-1 text-[10.5px] transition-colors duration-200 cursor-pointer ${
+              className={`min-h-[44px] h-full flex flex-col items-center justify-center gap-1 text-[10.5px] transition-colors duration-200 cursor-pointer ${
                 isActive
-                  ? 'text-zinc-950 dark:text-zinc-100 font-semibold'
-                  : 'text-zinc-500 dark:text-zinc-500 font-medium hover:text-zinc-900 dark:hover:text-zinc-200'
+                  ? 'text-zinc-950 dark:text-zinc-50 font-semibold'
+                  : 'text-zinc-600 dark:text-zinc-400 font-medium hover:text-zinc-950 dark:hover:text-zinc-100'
               }`}
             >
               <span
                 className={`flex items-center justify-center w-9 h-7 rounded-md transition-colors duration-200 ${
                   isActive
-                    ? 'bg-zinc-100 dark:bg-white/[0.08] text-emerald-600 dark:text-emerald-400'
+                    ? 'bg-zinc-100 dark:bg-white/[0.1] text-emerald-700 dark:text-emerald-400'
                     : ''
                 }`}
               >
@@ -66,16 +66,16 @@ export const MobileBottomNav = memo(function MobileBottomNav({
         <button
           type="button"
           onClick={onOpenMobileMenu}
-          className={`min-h-[44px] flex flex-col items-center justify-center gap-1 text-[10.5px] transition-colors duration-200 cursor-pointer ${
+          className={`min-h-[44px] h-full flex flex-col items-center justify-center gap-1 text-[10.5px] transition-colors duration-200 cursor-pointer ${
             isMoreActive
-              ? 'text-zinc-950 dark:text-zinc-100 font-semibold'
-              : 'text-zinc-500 dark:text-zinc-500 font-medium hover:text-zinc-900 dark:hover:text-zinc-200'
+              ? 'text-zinc-950 dark:text-zinc-50 font-semibold'
+              : 'text-zinc-600 dark:text-zinc-400 font-medium hover:text-zinc-950 dark:hover:text-zinc-100'
           }`}
         >
           <span
             className={`flex items-center justify-center w-9 h-7 rounded-md transition-colors duration-200 ${
               isMoreActive
-                ? 'bg-zinc-100 dark:bg-white/[0.08] text-emerald-600 dark:text-emerald-400'
+                ? 'bg-zinc-100 dark:bg-white/[0.1] text-emerald-700 dark:text-emerald-400'
                 : ''
             }`}
           >
