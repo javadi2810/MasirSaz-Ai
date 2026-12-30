@@ -6,6 +6,7 @@ import {
   injectPreviewHead,
   rewriteDevServerHtmlUrls,
   rewriteDevServerJsUrls,
+  rewriteProxyLocationHeader,
 } from './previewProxyService';
 
 test('buildSafeProxyRequestHeaders strips sensitive headers and pins loopback host', () => {
@@ -89,3 +90,15 @@ test('rewriteDevServerJsUrls rewrites Vite root-relative ESM imports cleanly', (
   assert.ok(out.includes('from "/api/preview-proxy/demo/src/Ok.tsx"'));
   assert.ok(out.includes('from "https://cdn.example.com/lib.js"'));
 });
+
+test('rewriteProxyLocationHeader keeps root-relative redirects inside preview proxy without double-prefixing', () => {
+  const base = '/api/preview-proxy/demo/';
+  assert.equal(rewriteProxyLocationHeader('/dashboard?ok=1', base), '/api/preview-proxy/demo/dashboard?ok=1');
+  assert.equal(rewriteProxyLocationHeader('/api/preview-proxy/demo/login', base), '/api/preview-proxy/demo/login');
+  assert.equal(rewriteProxyLocationHeader('https://example.com/auth', base), 'https://example.com/auth');
+  assert.equal(rewriteProxyLocationHeader('//cdn.example.com/x', base), '//cdn.example.com/x');
+
+  const headers = buildSafeProxyResponseHeaders({ location: '/onboarding' }, base);
+  assert.equal(headers.location, '/api/preview-proxy/demo/onboarding');
+});
+

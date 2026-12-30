@@ -126,26 +126,22 @@ export function LaunchGuideSection({
   return (
     <section
       id="roadmap-launch-guide"
-      className={`rounded-[20px] border p-4 sm:p-6 space-y-4 ${
-        allCodeDone
-          ? 'border-emerald-500/40 bg-emerald-50/40 dark:bg-[#00d294]/[0.05]'
-          : 'border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#18181b]'
-      }`}
+      className="rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#101012] p-5 sm:p-6 space-y-4"
     >
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="space-y-1 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <Rocket className="w-4 h-4 text-emerald-600 dark:text-[#00d294] shrink-0" />
-            <h2 className="text-sm sm:text-base font-bold text-zinc-950 dark:text-[#f4f4f5]">
+            <Rocket className="w-4 h-4 text-zinc-500 dark:text-zinc-400 shrink-0" />
+            <h2 className="text-[14.5px] sm:text-[15px] font-semibold text-zinc-950 dark:text-zinc-100">
               راهنمای نهایی: اجرا، گیت‌هاب، دپلوی، بک‌اند و ذخیره عکس و فیلم
             </h2>
             {guide && (
-              <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-[#00d294] text-[11px] font-semibold">
-                {guide.readyLabel}
+              <span className="text-[11.5px] font-medium text-emerald-700 dark:text-emerald-400">
+                · {guide.readyLabel}
               </span>
             )}
           </div>
-          <p className="text-xs text-zinc-500 dark:text-[#a1a1aa] leading-6">
+          <p className="text-[12.5px] text-zinc-500 dark:text-zinc-400 leading-6">
             {allCodeDone
               ? 'تبریک! همه مراحل کدنویسی تمام شده؛ دکمه زیر کل کدهای پروژه را بررسی می‌کند و راهنمای قدم‌به‌قدم را می‌سازد.'
               : totalCount > 0
@@ -158,7 +154,7 @@ export function LaunchGuideSection({
           type="button"
           disabled={loading}
           onClick={() => void handleGenerate()}
-          className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 dark:bg-[#00d294] hover:opacity-90 disabled:opacity-50 text-xs font-semibold text-white dark:text-[#09090b] cursor-pointer whitespace-nowrap shrink-0"
+          className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-4 rounded-lg bg-zinc-900 dark:bg-zinc-100 hover:bg-zinc-800 dark:hover:bg-white disabled:opacity-50 text-xs font-semibold text-white dark:text-[#09090b] transition-colors duration-200 cursor-pointer whitespace-nowrap shrink-0"
         >
           {loading ? (
             <Loader2 className="w-3.5 h-3.5 animate-spin" />

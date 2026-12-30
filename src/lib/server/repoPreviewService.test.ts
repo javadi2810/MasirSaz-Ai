@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  extractMissingModulesFromLogs,
   extractMissingPackageVersions,
   isValidNpmPackageName,
   resolveLiveHealthCheckPort,
@@ -39,3 +40,22 @@ test('resolveLiveHealthCheckPort only returns port for running dev_server', () =
   assert.equal(resolveLiveHealthCheckPort({ status: 'running', mode: 'dev_server', port: null }), null);
   assert.equal(resolveLiveHealthCheckPort({ status: 'running', mode: 'dev_server', port: 17634 }), 17634);
 });
+
+test('extractMissingModulesFromLogs finds npm packages and skips relative/alias/builtins/unsafe names', () => {
+  const logs = [
+    "Error: Cannot find module 'lucide-react'",
+    "Module not found: Can't resolve '@radix-ui/react-dialog/dist/index'",
+    'Failed to resolve import "clsx" from "src/App.tsx"',
+    "Cannot find module './local-helper'",
+    "Cannot find module '@/lib/utils'",
+    "Cannot find module 'fs'",
+    "Cannot find module 'node:path'",
+    "Cannot find module 'bad; rm -rf /'",
+  ];
+  assert.deepEqual(extractMissingModulesFromLogs(logs), [
+    'lucide-react',
+    '@radix-ui/react-dialog',
+    'clsx',
+  ]);
+});
+

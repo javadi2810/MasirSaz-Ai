@@ -33,7 +33,7 @@ export const MobileBottomNav = memo(function MobileBottomNav({
   return (
     <nav
       aria-label="ناوبری سریع موبایل"
-      className="lg:hidden fixed inset-x-0 bottom-0 z-30 safe-bottom bg-white/95 dark:bg-[#09090b]/95 backdrop-blur-md border-t border-zinc-200 dark:border-white/[0.08]"
+      className="lg:hidden fixed inset-x-0 bottom-0 z-30 safe-bottom bg-white/95 dark:bg-[#09090b]/95 backdrop-blur-md border-t border-zinc-200/80 dark:border-white/[0.07]"
     >
       <div className="grid grid-cols-5 h-16 px-1">
         {QUICK_TABS.map((tab) => {
@@ -44,15 +44,17 @@ export const MobileBottomNav = memo(function MobileBottomNav({
               key={tab.id}
               type="button"
               onClick={() => onSelectTab(tab.id)}
-              className={`flex flex-col items-center justify-center gap-1 text-[10.5px] transition-colors cursor-pointer ${
+              className={`min-h-[44px] flex flex-col items-center justify-center gap-1 text-[10.5px] transition-colors duration-200 cursor-pointer ${
                 isActive
-                  ? 'text-emerald-600 dark:text-[#00d294] font-semibold'
-                  : 'text-zinc-500 dark:text-[#a1a1aa] font-medium hover:text-zinc-900 dark:hover:text-[#f4f4f5]'
+                  ? 'text-zinc-950 dark:text-zinc-100 font-semibold'
+                  : 'text-zinc-500 dark:text-zinc-500 font-medium hover:text-zinc-900 dark:hover:text-zinc-200'
               }`}
             >
               <span
-                className={`flex items-center justify-center w-10 h-7 rounded-full transition-colors ${
-                  isActive ? 'bg-emerald-500/12 dark:bg-[#00d294]/12' : ''
+                className={`flex items-center justify-center w-9 h-7 rounded-md transition-colors duration-200 ${
+                  isActive
+                    ? 'bg-zinc-100 dark:bg-white/[0.08] text-emerald-600 dark:text-emerald-400'
+                    : ''
                 }`}
               >
                 <Icon className="w-[18px] h-[18px]" />
@@ -64,15 +66,17 @@ export const MobileBottomNav = memo(function MobileBottomNav({
         <button
           type="button"
           onClick={onOpenMobileMenu}
-          className={`flex flex-col items-center justify-center gap-1 text-[10.5px] transition-colors cursor-pointer ${
+          className={`min-h-[44px] flex flex-col items-center justify-center gap-1 text-[10.5px] transition-colors duration-200 cursor-pointer ${
             isMoreActive
-              ? 'text-emerald-600 dark:text-[#00d294] font-semibold'
-              : 'text-zinc-500 dark:text-[#a1a1aa] font-medium hover:text-zinc-900 dark:hover:text-[#f4f4f5]'
+              ? 'text-zinc-950 dark:text-zinc-100 font-semibold'
+              : 'text-zinc-500 dark:text-zinc-500 font-medium hover:text-zinc-900 dark:hover:text-zinc-200'
           }`}
         >
           <span
-            className={`flex items-center justify-center w-10 h-7 rounded-full transition-colors ${
-              isMoreActive ? 'bg-emerald-500/12 dark:bg-[#00d294]/12' : ''
+            className={`flex items-center justify-center w-9 h-7 rounded-md transition-colors duration-200 ${
+              isMoreActive
+                ? 'bg-zinc-100 dark:bg-white/[0.08] text-emerald-600 dark:text-emerald-400'
+                : ''
             }`}
           >
             <Menu className="w-[18px] h-[18px]" />

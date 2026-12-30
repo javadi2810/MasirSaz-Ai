@@ -243,8 +243,8 @@ export function handlePreviewProxyRequest(req: ExpressRequest, res: ExpressRespo
     },
     (proxyRes) => {
       const contentType = String(proxyRes.headers['content-type'] || '').toLowerCase();
-      const headers = buildSafeProxyResponseHeaders(proxyRes.headers);
       const basePrefix = `/api/preview-proxy/${encodeURIComponent(repoId)}/`;
+      const headers = buildSafeProxyResponseHeaders(proxyRes.headers, basePrefix);
       const isHtml = contentType.includes('text/html') && req.method === 'GET';
       const isCss = contentType.includes('text/css') && req.method === 'GET';
       const isJs =

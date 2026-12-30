@@ -58,10 +58,10 @@ export function RoadmapStageCard({
   return (
     <article
       id={`roadmap-stage-${stage.id}`}
-      className={`rounded-xl border transition-colors ${
+      className={`rounded-xl border transition-colors duration-200 ${
         stage.done
-          ? 'border-[#10b981]/30 bg-emerald-50/40 dark:bg-[#10b981]/[0.05]'
-          : 'border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#18181b]'
+          ? 'border-zinc-200/60 dark:border-white/[0.05] bg-zinc-50/70 dark:bg-white/[0.02]'
+          : 'border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#101012]'
       }`}
     >
       <div className="flex items-start gap-3 p-4">
@@ -69,13 +69,13 @@ export function RoadmapStageCard({
           type="button"
           onClick={onToggleDone}
           aria-label={stage.done ? 'لغو تیک انجام‌شده' : 'تیک انجام‌شده'}
-          className={`mt-0.5 w-6 h-6 rounded-md flex items-center justify-center border transition-colors cursor-pointer shrink-0 ${
+          className={`mt-0.5 w-6 h-6 rounded-md flex items-center justify-center border transition-colors duration-200 cursor-pointer shrink-0 ${
             stage.done
-              ? 'bg-[#10b981] border-[#10b981] text-white dark:text-[#09090b]'
-              : 'border-zinc-300 dark:border-zinc-600 hover:border-[#00d294] text-transparent'
+              ? 'bg-emerald-700 dark:bg-emerald-500 border-emerald-700 dark:border-emerald-500 text-white dark:text-[#09090b]'
+              : 'border-zinc-300 dark:border-zinc-600 hover:border-emerald-500 text-transparent'
           }`}
         >
-          <Check className="w-4 h-4" />
+          <Check className="w-3.5 h-3.5" />
         </button>
 
         <div className="flex-1 min-w-0 cursor-pointer" onClick={onToggleExpand}>
@@ -168,16 +168,16 @@ export function RoadmapStageCard({
             type="button"
             onClick={onOpenRefine}
             title={`گفتگو درباره این مرحله از ${phase.title}`}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[34px] rounded-md border border-zinc-200 dark:border-white/[0.08] text-xs text-zinc-700 dark:text-[#f4f4f5] hover:border-[#00d294]/60 hover:text-emerald-600 dark:hover:text-[#00d294] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            className="inline-flex items-center justify-center gap-1 min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-[32px] px-2.5 rounded-lg border border-zinc-200 dark:border-white/[0.08] text-xs text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/[0.05] transition-colors duration-200 cursor-pointer whitespace-nowrap shrink-0"
           >
-            <MessageSquare className="w-3.5 h-3.5" />
+            <MessageSquare className="w-3.5 h-3.5 text-zinc-400" />
             <span className="hidden md:inline">چت با AI</span>
           </button>
           <button
             type="button"
             onClick={onToggleExpand}
             aria-label={isExpanded ? 'بستن جزئیات' : 'باز کردن جزئیات'}
-            className="p-2 rounded-md text-zinc-500 dark:text-[#a1a1aa] hover:bg-zinc-100 dark:hover:bg-white/[0.04] cursor-pointer"
+            className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 p-2 rounded-lg text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-white/[0.05] transition-colors duration-200 cursor-pointer"
           >
             {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
           </button>

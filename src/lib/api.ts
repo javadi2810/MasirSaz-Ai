@@ -504,7 +504,8 @@ export async function pullRepoApi(
   opts?: { confirmOverwriteLocalChanges?: boolean }
 ): Promise<{ repo: RepoSummary; tokenIgnored?: boolean; discardedLocalChanges?: boolean }> {
   const { headers, skippedInvalidToken } = buildRepoHeaders(settings);
-  const res = await fetchWithTimeout(
+  const res = await fetchWithRepoRestore(
+    repoId,
     `/api/repos/${encodeURIComponent(repoId)}/pull`,
     {
       method: 'POST',
@@ -643,14 +644,18 @@ export async function fetchRepoPreviewApi(repoId: string): Promise<{ preview: Pr
 
 export async function controlRepoPreviewApi(
   repoId: string,
-  action: 'start' | 'stop' | 'check',
+  action: 'start' | 'stop' | 'check' | 'repair' | 'build',
   mode?: 'static' | 'dev_server'
 ): Promise<{ preview: PreviewSnapshot }> {
-  const res = await fetch(`/api/repos/${encodeURIComponent(repoId)}/preview`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action, mode }),
-  });
+  const res = await fetchWithRepoRestore(
+    repoId,
+    `/api/repos/${encodeURIComponent(repoId)}/preview`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, mode }),
+    }
+  );
   return parseResponse(res);
 }
 

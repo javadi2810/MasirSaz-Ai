@@ -4,6 +4,7 @@ import {
   buildProviderCandidates,
   buildQueuedModelsForCandidate,
   clearCandidateCooldown,
+  computeModelRetryBudget,
   extractSdkErrorDetails,
   formatProviderError,
   isFreeDiscoveredModel,
@@ -614,4 +615,25 @@ test('buildQueuedModelsForCandidate auto-upgrades retired Groq/OpenRouter defaul
   assert.equal(orQueue[0], 'openrouter/free');
   assert.equal(orQueue[1], 'deepseek/r1:free');
 });
+
+test('computeModelRetryBudget keeps single-model timeout and bounds large model queues', () => {
+  assert.deepEqual(computeModelRetryBudget(1, 60_000), {
+    maxModelHops: 1,
+    perModelTimeoutMs: 60_000,
+    keyBudgetMs: 60_000,
+  });
+
+  assert.deepEqual(computeModelRetryBudget(94, 60_000), {
+    maxModelHops: 6,
+    perModelTimeoutMs: 18_000,
+    keyBudgetMs: 35_000,
+  });
+
+  assert.deepEqual(computeModelRetryBudget(10, 12_000), {
+    maxModelHops: 6,
+    perModelTimeoutMs: 12_000,
+    keyBudgetMs: 12_000,
+  });
+});
+
 

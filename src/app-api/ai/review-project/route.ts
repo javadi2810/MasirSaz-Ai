@@ -72,7 +72,7 @@ export async function POST(req: NextRequest) {
           autoSync: false,
         }),
         auditRepoCode(repoId).catch(() => null),
-        getRepoWorkingTreeChanges(repoId).catch(() => ({
+        getRepoWorkingTreeChanges(repoId, { skipHeadHash: true }).catch(() => ({
           modifiedFiles: [] as Array<{ path: string; status: string }>,
           isGitRepo: false,
         })),
@@ -209,6 +209,7 @@ export async function POST(req: NextRequest) {
       messages: [{ role: 'user', content: userPrompt }],
       jsonMode: true,
       allowCouncil: true,
+      timeoutMs: 55_000,
     });
 
     const parsed = parseJsonFromAI<{

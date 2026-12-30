@@ -46,33 +46,30 @@ export const ActiveRepoBar = memo(function ActiveRepoBar({
       <button
         type="button"
         onClick={onToggleExpanded}
-        className="sm:hidden w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#18181b] text-xs cursor-pointer"
+        className="sm:hidden w-full min-h-[44px] flex items-center justify-between gap-2 px-3.5 rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#101012] text-xs cursor-pointer transition-colors duration-200"
       >
         <div className="flex items-center gap-2 min-w-0">
-          <span
-            className={`w-2 h-2 rounded-full shrink-0 ${
-              activeVerifiedSynced
-                ? 'bg-emerald-500 dark:bg-[#00d294]'
-                : 'bg-zinc-400 dark:bg-zinc-500'
-            }`}
-          />
-          <span className="text-zinc-500 dark:text-[#a1a1aa] shrink-0">مخزن فعال:</span>
+          <span className="text-zinc-500 dark:text-zinc-400 shrink-0">مخزن فعال:</span>
           <span
             dir="ltr"
-            className="font-mono font-semibold text-zinc-900 dark:text-[#f4f4f5] truncate"
+            className={`font-mono font-medium truncate ${
+              activeVerifiedSynced
+                ? 'text-emerald-700 dark:text-emerald-400'
+                : 'text-zinc-900 dark:text-zinc-100'
+            }`}
           >
             {activeProject.repoMeta ? activeProject.repoMeta.repo : activeProject.name}
           </span>
         </div>
-        <div className="flex items-center gap-1.5 shrink-0 text-zinc-500 dark:text-[#a1a1aa]">
-          <span className="text-[10.5px] tabular-nums">({projects.length})</span>
+        <div className="flex items-center gap-1.5 shrink-0 text-zinc-500 dark:text-zinc-400">
+          <span className="text-[11px] font-mono tabular-nums">{projects.length}</span>
           {expanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
         </div>
       </button>
 
       <div className={`${expanded ? 'block' : 'hidden'} sm:block`}>
-        <div className="flex items-center gap-2 overflow-x-auto snap-x pb-1 -mx-1 px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          <span className="hidden sm:inline text-[11px] font-medium text-zinc-500 dark:text-[#a1a1aa] whitespace-nowrap shrink-0">
+        <div className="flex items-center gap-1.5 overflow-x-auto snap-x pb-1 -mx-1 px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <span className="hidden sm:inline text-[11px] font-medium text-zinc-500 dark:text-zinc-400 whitespace-nowrap shrink-0 ml-1">
             ریپازیتوری فعال:
           </span>
           {projects.map((p) => {
@@ -100,27 +97,27 @@ export const ActiveRepoBar = memo(function ActiveRepoBar({
                   onSelectProject(p);
                   onCollapse();
                 }}
-                className={`snap-start inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                className={`snap-start inline-flex items-center gap-1.5 min-h-[40px] sm:min-h-[30px] px-2.5 rounded-lg border text-[11.5px] font-medium whitespace-nowrap shrink-0 transition-colors duration-200 cursor-pointer ${
                   isCurrent
-                    ? 'bg-emerald-50 dark:bg-[#00d294]/[0.12] border-emerald-500/40 dark:border-[#00d294]/40 text-emerald-800 dark:text-[#00d294]'
-                    : 'bg-white dark:bg-[#18181b] border-zinc-200 dark:border-white/[0.08] text-zinc-600 dark:text-[#a1a1aa] hover:text-zinc-900 dark:hover:text-[#f4f4f5]'
+                    ? 'bg-zinc-100 dark:bg-white/[0.07] border-zinc-300 dark:border-white/[0.14] text-zinc-950 dark:text-zinc-100'
+                    : 'bg-white dark:bg-[#101012] border-zinc-200 dark:border-white/[0.07] text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-white/[0.03]'
                 }`}
               >
                 <span
-                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  dir="ltr"
+                  className={`font-mono max-w-[140px] truncate ${
                     isVerifiedSynced
-                      ? 'bg-emerald-500 dark:bg-[#00d294]'
+                      ? 'text-emerald-700 dark:text-emerald-400'
                       : isOutOfSync
-                      ? 'bg-zinc-400 dark:bg-zinc-500'
-                      : 'bg-zinc-300 dark:bg-zinc-600'
+                      ? 'text-amber-700 dark:text-amber-300'
+                      : ''
                   }`}
-                />
-                <span dir="ltr" className="font-mono max-w-[140px] truncate">
+                >
                   {label}
                 </span>
                 {p.repoMeta?.fileCount ? (
-                  <span className="text-[10px] opacity-70 tabular-nums">
-                    ({p.repoMeta.fileCount})
+                  <span className="text-[10.5px] text-zinc-400 dark:text-zinc-500 tabular-nums">
+                    {p.repoMeta.fileCount}
                   </span>
                 ) : null}
               </button>

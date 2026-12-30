@@ -93,7 +93,8 @@ export function InlineSplitPreviewPane({
       if (
         snap &&
         snap.status !== 'running' &&
-        (snap.detection.staticRoot !== null || snap.detection.recommendedMode === 'static') &&
+        snap.detection.recommendedMode === 'static' &&
+        snap.detection.staticRoot !== null &&
         autoStartedForRef.current !== repoId
       ) {
         autoStartedForRef.current = repoId;

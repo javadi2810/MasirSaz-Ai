@@ -830,6 +830,7 @@ function buildGitEnv(githubToken) {
     ...process.env,
     GIT_TERMINAL_PROMPT: "0",
     GIT_ASKPASS: "echo",
+    GIT_LFS_SKIP_SMUDGE: "1",
     LC_ALL: "C"
   };
   if (githubToken && githubToken.trim()) {
@@ -916,7 +917,7 @@ async function runReadOnlyGit(args, opts = {}) {
 async function cloneIntoDir(url, targetDir, githubToken) {
   try {
     await runReadOnlyGit(
-      ["clone", "--depth", "20", "--single-branch", "--", url, targetDir],
+      ["-c", "core.compression=1", "clone", "--depth", "1", "--single-branch", "--no-tags", "--", url, targetDir],
       { githubToken, timeoutMs: 75e3 }
     );
     return { tokenIgnored: false };
@@ -927,7 +928,7 @@ async function cloneIntoDir(url, targetDir, githubToken) {
       });
       try {
         await runReadOnlyGit(
-          ["clone", "--depth", "20", "--single-branch", "--", url, targetDir],
+          ["-c", "core.compression=1", "clone", "--depth", "1", "--single-branch", "--no-tags", "--", url, targetDir],
           { timeoutMs: 75e3 }
         );
         return { tokenIgnored: true };
@@ -954,8 +955,22 @@ async function listWorkingTreeModifiedFiles(repoDir) {
   const hasGit = await hasGitDirectory(repoDir);
   if (!hasGit) return [];
   const raw = await runReadOnlyGit(
-    ["-c", "core.quotepath=false", "status", "--porcelain", "-uall"],
-    { cwd: repoDir, timeoutMs: 1e4 }
+    [
+      "-c",
+      "core.quotepath=false",
+      "status",
+      "--porcelain",
+      "-uall",
+      "--",
+      ".",
+      ":(exclude)node_modules",
+      ":(exclude).next",
+      ":(exclude)dist",
+      ":(exclude)out",
+      ":(exclude)build",
+      ":(exclude).turbo"
+    ],
+    { cwd: repoDir, timeoutMs: 8e3 }
   ).catch(() => "");
   const files = [];
   for (const line of raw.split("\n")) {
@@ -978,57 +993,75 @@ async function listWorkingTreeModifiedFiles(repoDir) {
   return files;
 }
 async function pullOrResetReadOnlyClone(repoDir, githubToken, opts) {
-  if (!opts?.forceReset) {
+  if (!opts?.forceReset && !opts?.skipDirtyCheck) {
     const dirtyFiles = await listWorkingTreeModifiedFiles(repoDir);
     if (dirtyFiles.length > 0) {
       throw new LocalChangesProtectedError(opts?.repoId || path3.basename(repoDir), dirtyFiles);
     }
   }
-  const forceSyncToRemote = async (token) => {
+  const fastSyncToRemote = async (token) => {
     const branch = await runReadOnlyGit(["rev-parse", "--abbrev-ref", "HEAD"], {
       cwd: repoDir,
       timeoutMs: 8e3
     }).catch(() => "HEAD");
+    const localSha = await runReadOnlyGit(["rev-parse", "HEAD"], {
+      cwd: repoDir,
+      timeoutMs: 6e3
+    }).catch(() => "");
     await runReadOnlyGit(
-      ["fetch", "--depth", "20", "origin", branch === "HEAD" ? "HEAD" : branch],
+      ["-c", "core.compression=1", "fetch", "--depth", "1", "--no-tags", "origin", branch === "HEAD" ? "HEAD" : branch],
       {
         cwd: repoDir,
-        githubToken: token
+        githubToken: token,
+        timeoutMs: 3e4
       }
     );
+    const fetchSha = await runReadOnlyGit(["rev-parse", "FETCH_HEAD"], {
+      cwd: repoDir,
+      timeoutMs: 6e3
+    }).catch(() => "");
+    if (!opts?.forceReset && localSha && fetchSha && localSha.trim() === fetchSha.trim()) {
+      return;
+    }
     await runReadOnlyGit(["reset", "--hard", "FETCH_HEAD"], {
       cwd: repoDir,
       timeoutMs: 15e3
     });
-    await runReadOnlyGit(["clean", "-fd", "-e", ".masirsaz-meta.json"], {
-      cwd: repoDir,
-      timeoutMs: 15e3
-    }).catch((err) => {
+    await runReadOnlyGit(
+      [
+        "clean",
+        "-fd",
+        "-e",
+        ".masirsaz-meta.json",
+        "-e",
+        "node_modules",
+        "-e",
+        ".next",
+        "-e",
+        "dist",
+        "-e",
+        "out",
+        "-e",
+        "build",
+        "-e",
+        ".turbo"
+      ],
+      {
+        cwd: repoDir,
+        timeoutMs: 12e3
+      }
+    ).catch((err) => {
       console.warn("[gitService] caught error:", err);
     });
   };
   const attempt = async (token) => {
-    if (opts?.forceReset) {
-      await forceSyncToRemote(token);
-      return;
-    }
-    try {
-      await runReadOnlyGit(["pull", "--ff-only", "--no-edit"], {
-        cwd: repoDir,
-        githubToken: token
-      });
-    } catch (err) {
-      const raw = getRawGitErrorText(err);
-      if (raw.includes("not possible to fast-forward") || raw.includes("divergent branches") || raw.includes("fatal: refusing to merge unrelated") || raw.includes("couldn't find remote ref")) {
-        const dirtyFiles = await listWorkingTreeModifiedFiles(repoDir);
-        if (dirtyFiles.length > 0) {
-          throw new LocalChangesProtectedError(opts?.repoId || path3.basename(repoDir), dirtyFiles);
-        }
-        await forceSyncToRemote(token);
-        return;
+    if (!opts?.forceReset && !opts?.skipDirtyCheck) {
+      const dirtyFiles = await listWorkingTreeModifiedFiles(repoDir);
+      if (dirtyFiles.length > 0) {
+        throw new LocalChangesProtectedError(opts?.repoId || path3.basename(repoDir), dirtyFiles);
       }
-      throw err;
     }
+    await fastSyncToRemote(token);
   };
   try {
     await attempt(githubToken);
@@ -1225,7 +1258,7 @@ async function pullExistingRepoDetailed(repoId, githubToken, opts) {
   return withRepoLock(path3.basename(repoDir), async () => {
     const meta = await readStoredRepoMeta(repoDir);
     if (!meta) {
-      throw new Error("\u0627\u06CC\u0646 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F. \u0644\u0637\u0641\u0627\u064B \u062F\u0648\u0628\u0627\u0631\u0647 \u06A9\u0644\u0648\u0646 \u06A9\u0646\u06CC\u062F.");
+      throw new RepoNotFoundOnDiskError(repoId);
     }
     if (meta.mode === "local_scratch" || meta.isLocalScratch) {
       throw new Error("\u0627\u06CC\u0646 \u067E\u0631\u0648\u0698\u0647 \u0628\u0647\u200C\u0635\u0648\u0631\u062A \u0645\u062D\u0644\u06CC \u0633\u0627\u062E\u062A\u0647 \u0634\u062F\u0647 \u0648 \u0647\u0646\u0648\u0632 \u0628\u0647 \u06AF\u06CC\u062A\u200C\u0647\u0627\u0628 \u0645\u062A\u0635\u0644 \u0646\u06CC\u0633\u062A.");
@@ -1233,7 +1266,7 @@ async function pullExistingRepoDetailed(repoId, githubToken, opts) {
     const parsed = parseAndValidateGitHubUrl(meta.url);
     const hasGitDir2 = await hasGitDirectory(repoDir);
     const gitAvailable = await isGitBinaryAvailable();
-    if (!gitAvailable || meta.mode === "github_api" || !hasGitDir2) {
+    if (!gitAvailable || !hasGitDir2) {
       const { summary: summary2, tokenIgnored: tokenIgnored2 } = await syncViaGitHubArchiveAtomically(
         { id: meta.id, url: parsed.url, owner: meta.owner, repo: meta.repo },
         repoDir,
@@ -1246,6 +1279,7 @@ async function pullExistingRepoDetailed(repoId, githubToken, opts) {
     try {
       const pullRes = await pullOrResetReadOnlyClone(repoDir, githubToken, {
         forceReset: opts?.forceReset,
+        skipDirtyCheck: opts?.skipDirtyCheck,
         repoId: meta.id
       });
       tokenIgnored = pullRes.tokenIgnored;
@@ -2091,10 +2125,25 @@ async function buildRepoContext(repoId, opts = {}) {
     if (Date.now() - prevSync > AUTO_SYNC_INTERVAL_MS) {
       lastAutoSyncAt.set(repoId, Date.now());
       try {
-        const dirtyRaw = hasGitDir2 ? await runReadOnlyGit(["status", "--porcelain", "-uall"], {
-          cwd: repoDir,
-          timeoutMs: 8e3
-        }).catch((err) => {
+        const dirtyRaw = hasGitDir2 ? await runReadOnlyGit(
+          [
+            "status",
+            "--porcelain",
+            "-uall",
+            "--",
+            ".",
+            ":(exclude)node_modules",
+            ":(exclude).next",
+            ":(exclude)dist",
+            ":(exclude)out",
+            ":(exclude)build",
+            ":(exclude).turbo"
+          ],
+          {
+            cwd: repoDir,
+            timeoutMs: 6e3
+          }
+        ).catch((err) => {
           console.warn(`[gitService] git status check failed for ${repoId}:`, err instanceof Error ? err.message : err);
           return "";
         }) : "";
@@ -3678,6 +3727,20 @@ function validateCustomBaseUrl(rawUrl) {
   }
   return normalizeCustomBaseUrl(cleaned);
 }
+function sanitizeStringList(raw, maxItems, maxLen = 160) {
+  if (!Array.isArray(raw)) return [];
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const clean = item.trim().slice(0, maxLen);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
 function sanitizeKeyPoolArray(rawPool, maxItems = 500) {
   if (!Array.isArray(rawPool)) return [];
   const allowed = [
@@ -3694,6 +3757,8 @@ function sanitizeKeyPoolArray(rawPool, maxItems = 500) {
     if (!allowed.includes(provider)) continue;
     const apiKey = sanitizeApiKey(String(obj.apiKey || ""));
     if (!apiKey) continue;
+    const discoveredModels = sanitizeStringList(obj.discoveredModels, 500);
+    const freeModels = sanitizeStringList(obj.freeModels, 200);
     out.push({
       id: typeof obj.id === "string" ? obj.id.slice(0, 60) : void 0,
       label: typeof obj.label === "string" ? obj.label.slice(0, 80) : void 0,
@@ -3701,6 +3766,8 @@ function sanitizeKeyPoolArray(rawPool, maxItems = 500) {
       apiKey,
       model: typeof obj.model === "string" ? obj.model.trim().slice(0, 120) : void 0,
       baseUrl: typeof obj.baseUrl === "string" ? obj.baseUrl.trim().slice(0, 240) : void 0,
+      ...discoveredModels.length > 0 ? { discoveredModels } : {},
+      ...freeModels.length > 0 ? { freeModels } : {},
       useForSimple: obj.useForSimple !== false,
       useForCoding: obj.useForCoding !== false,
       ...obj.useForReview !== void 0 ? { useForReview: Boolean(obj.useForReview) } : {},
@@ -3751,11 +3818,15 @@ function extractAIConfigFromRequest(headers, bodyConfig) {
   const rawProfile = String(bodyConfig?.taskProfile || headers["x-ai-task-profile"] || "").trim();
   const taskProfile = rawProfile === "simple" || rawProfile === "coding" || rawProfile === "review" || rawProfile === "chat" || rawProfile === "roadmap" || rawProfile === "image" ? rawProfile : void 0;
   const parallelKeyCount = bodyConfig?.parallelKeyCount !== void 0 ? normalizeParallelKeyCount(bodyConfig.parallelKeyCount, multiModelMode === "synthesize" ? 2 : 1) : void 0;
+  const discoveredModels = sanitizeStringList(bodyConfig?.discoveredModels, 500);
+  const freeModels = sanitizeStringList(bodyConfig?.freeModels, 200);
   return {
     provider,
     model,
     baseUrl,
     apiKey,
+    ...discoveredModels.length > 0 ? { discoveredModels } : {},
+    ...freeModels.length > 0 ? { freeModels } : {},
     keyPool,
     ...imageKeyPool.length > 0 ? { imageKeyPool } : {},
     hasExplicitImageKeys,
@@ -4294,90 +4365,18 @@ ${[text, mediaNote].filter(Boolean).join("\n")}`;
   const endpoint = base.endsWith("/chat/completions") ? base : `${base}/chat/completions`;
   const knownPresetModel = base.includes("api.groq.com") ? "openai/gpt-oss-120b" : base.includes("openrouter.ai") ? "openrouter/free" : base.includes("api.deepseek.com") ? "deepseek-flash" : base.includes("ai-gateway.vercel.sh") ? "openai/gpt-oss-120b" : base.includes("api.cerebras.ai") ? "gpt-oss-120b" : base.includes("api.sambanova.ai") ? "gpt-oss-120b" : base.includes("freemodel.in") ? "gpt-6-luna" : base.includes("api.openai.com") ? OPENAI_DEFAULT_MODEL : "";
   let discoveredCustomModels = [];
-  if (!config.model?.trim() && !knownPresetModel && config.provider === "custom") {
+  const hasSavedQueue = Array.isArray(config.discoveredModels) && config.discoveredModels.length > 0 || Array.isArray(config.freeModels) && config.freeModels.length > 0;
+  if (!config.model?.trim() && !knownPresetModel && !hasSavedQueue && config.provider === "custom") {
     discoveredCustomModels = await discoverOpenAICompatibleModels(base, apiKey, 5e3);
   }
-  const model = config.model?.trim() || knownPresetModel || discoveredCustomModels[0] || OPENAI_DEFAULT_MODEL;
-  const modelCandidates = (() => {
-    const out = [];
-    const add = (m) => {
-      if (m && !out.includes(m)) out.push(m);
-    };
-    const lower = model.toLowerCase();
-    if (base.includes("api.groq.com")) {
-      if (lower === "llama-3.3-70b-versatile" || lower === "llama-3.1-8b-instant") {
-        add("openai/gpt-oss-120b");
-        add("openai/gpt-oss-20b");
-        add("qwen/qwen3.8-27b");
-      } else {
-        add(model);
-        add("openai/gpt-oss-120b");
-        add("openai/gpt-oss-20b");
-        add("qwen/qwen3.8-27b");
-      }
-      return out;
-    }
-    if (base.includes("openrouter.ai")) {
-      if (lower === "google/gemini-2.0-flash-exp:free") {
-        add("openrouter/free");
-      } else {
-        add(model);
-        add("openrouter/free");
-      }
-      return out;
-    }
-    if (base.includes("api.deepseek.com")) {
-      if (lower === "deepseek-chat" || lower === "deepseek-reasoner") {
-        add("deepseek-flash");
-        add("deepseek-v4-pro");
-        add(model);
-      } else {
-        add(model);
-        add("deepseek-flash");
-        add("deepseek-v4-pro");
-      }
-      return out;
-    }
-    if (base.includes("ai-gateway.vercel.sh")) {
-      add(model);
-      add("openai/gpt-oss-120b");
-      add("google/gemini-3.5-flash-lite");
-      return out;
-    }
-    if (base.includes("api.cerebras.ai")) {
-      add(model);
-      add("gpt-oss-120b");
-      add("qwen-3.8-27b");
-      add("inkling-2-small");
-      return out;
-    }
-    if (base.includes("api.sambanova.ai")) {
-      add(model);
-      add("gpt-oss-120b");
-      add("gemma-4-31B-it");
-      add("GLM-5.3");
-      return out;
-    }
-    if (base.includes("freemodel.in")) {
-      add(model);
-      add("gpt-6-luna");
-      add("deepseek-v4-flash");
-      add("glm-5.3-flash");
-      return out;
-    }
-    if (base.includes("api.openai.com")) {
-      add(model);
-      add("gpt-6-luna");
-      add("gpt-5.4-mini");
-      add("gpt-6.1-sol");
-      return out;
-    }
-    add(model);
-    for (const dm of discoveredCustomModels) {
-      add(dm);
-    }
-    return out;
-  })();
+  const model = config.model?.trim() || config.freeModels?.[0] || config.discoveredModels?.[0] || knownPresetModel || discoveredCustomModels[0] || OPENAI_DEFAULT_MODEL;
+  const modelCandidates = buildQueuedModelsForCandidate({
+    baseUrl: base,
+    primaryModel: model,
+    freeModels: config.freeModels,
+    discoveredModels: config.discoveredModels,
+    liveDiscovered: discoveredCustomModels
+  });
   const openAIMessages = normalizedMessages.map((m) => {
     const images = m.attachments.filter((a) => a.kind === "image" && a.data);
     const pdfNotes = m.attachments.filter((a) => a.kind === "pdf").map((a) => `[\u0641\u0627\u06CC\u0644 PDF \u067E\u06CC\u0648\u0633\u062A\u200C\u0634\u062F\u0647: ${a.name} \u2014 \u0628\u0631\u0627\u06CC \u062E\u0648\u0627\u0646\u062F\u0646 \u0645\u0633\u062A\u0642\u06CC\u0645 PDF \u0627\u0632 Gemini \u06CC\u0627 Claude \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u06A9\u0646\u06CC\u062F.]`).join("\n");
@@ -4408,7 +4407,7 @@ ${[text, mediaNote].filter(Boolean).join("\n")}`;
   const hasAnyImageBlock = normalizedMessages.some(
     (m) => m.role === "user" && m.attachments.some((a) => a.kind === "image" && a.data)
   );
-  const callOpenAICompatible = async (candidateModel, useJsonFormat, forceTextOnly = false) => {
+  const callOpenAICompatible = async (candidateModel, useJsonFormat, forceTextOnly = false, reqTimeoutMs = timeoutMs) => {
     const res = await fetch(endpoint, {
       method: "POST",
       redirect: "manual",
@@ -4416,7 +4415,7 @@ ${[text, mediaNote].filter(Boolean).join("\n")}`;
         "Content-Type": "application/json",
         Authorization: `Bearer ${apiKey}`
       },
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(reqTimeoutMs),
       body: JSON.stringify({
         model: candidateModel,
         messages: [
@@ -4429,47 +4428,183 @@ ${[text, mediaNote].filter(Boolean).join("\n")}`;
     const data = await res.json().catch(() => ({}));
     return { res, data };
   };
+  const orderedModelCandidates = orderCandidatesByHealth(
+    modelCandidates.map((m) => ({
+      model: m,
+      cfg: { ...config, baseUrl: base, model: m, keyPool: void 0 }
+    }))
+  );
+  const budget = computeModelRetryBudget(orderedModelCandidates.length, timeoutMs);
+  const { maxModelHops, perModelTimeoutMs, keyBudgetMs } = budget;
+  const hasMultipleModels = maxModelHops > 1;
+  const keyStartedAt = Date.now();
   let lastModelErr = null;
-  for (let i = 0; i < modelCandidates.length; i++) {
-    const candidateModel = modelCandidates[i];
-    for (let attempt = 0; attempt < 3; attempt++) {
+  for (let i = 0; i < maxModelHops; i++) {
+    const remainingKeyMs = keyBudgetMs - (Date.now() - keyStartedAt);
+    if (i > 0 && remainingKeyMs < 3500) {
+      break;
+    }
+    const callTimeoutMs = Math.max(3500, Math.min(perModelTimeoutMs, remainingKeyMs));
+    const { model: candidateModel, cfg: modelCfg } = orderedModelCandidates[i];
+    const maxRetriesForModel = hasMultipleModels ? 1 : 2;
+    for (let attempt = 0; attempt < maxRetriesForModel; attempt++) {
       let useTextOnlyFallback = false;
-      let { res, data } = await callOpenAICompatible(candidateModel, Boolean(jsonMode), false);
-      if (!res.ok && hasAnyImageBlock && (res.status === 400 || res.status === 422)) {
-        const msg = extractErrorMessageFromJson(data, "").toLowerCase();
-        if (msg.includes("image") || msg.includes("vision") || msg.includes("multimodal") || msg.includes("content must be a string") || msg.includes("must be string") || msg.includes("image_url") || msg.includes("array")) {
-          useTextOnlyFallback = true;
-          ({ res, data } = await callOpenAICompatible(candidateModel, Boolean(jsonMode), true));
+      let res;
+      let data;
+      try {
+        ({ res, data } = await callOpenAICompatible(
+          candidateModel,
+          Boolean(jsonMode),
+          false,
+          callTimeoutMs
+        ));
+        if (!res.ok && hasAnyImageBlock && (res.status === 400 || res.status === 422)) {
+          const msg = extractErrorMessageFromJson(data, "").toLowerCase();
+          if (msg.includes("image") || msg.includes("vision") || msg.includes("multimodal") || msg.includes("content must be a string") || msg.includes("must be string") || msg.includes("image_url") || msg.includes("array")) {
+            useTextOnlyFallback = true;
+            ({ res, data } = await callOpenAICompatible(
+              candidateModel,
+              Boolean(jsonMode),
+              true,
+              callTimeoutMs
+            ));
+          }
         }
-      }
-      if (!res.ok && jsonMode && (res.status === 400 || res.status === 422)) {
-        const msg = extractErrorMessageFromJson(data, "").toLowerCase();
-        if (msg.includes("response_format") || msg.includes("json_object") || msg.includes("json mode") || msg.includes("structured") || msg.includes("not supported")) {
-          ({ res, data } = await callOpenAICompatible(candidateModel, false, useTextOnlyFallback));
+        if (!res.ok && jsonMode && (res.status === 400 || res.status === 422)) {
+          const msg = extractErrorMessageFromJson(data, "").toLowerCase();
+          if (msg.includes("response_format") || msg.includes("json_object") || msg.includes("json mode") || msg.includes("structured") || msg.includes("not supported")) {
+            ({ res, data } = await callOpenAICompatible(
+              candidateModel,
+              false,
+              useTextOnlyFallback,
+              callTimeoutMs
+            ));
+          }
         }
+      } catch (fetchErr) {
+        lastModelErr = formatProviderError(config.provider, candidateModel, fetchErr);
+        markCandidateCooldown(modelCfg, fetchErr, 6e4);
+        if (i < maxModelHops - 1) {
+          break;
+        }
+        throw lastModelErr;
       }
       if (res.ok) {
         const text = data.choices?.[0]?.message?.content?.trim();
-        if (!text) throw new Error("\u067E\u0627\u0633\u062E \u062E\u0627\u0644\u06CC \u0627\u0632 \u0633\u0631\u0648\u06CC\u0633 \u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC \u062F\u0631\u06CC\u0627\u0641\u062A \u0634\u062F.");
+        if (!text) {
+          lastModelErr = new Error("\u067E\u0627\u0633\u062E \u062E\u0627\u0644\u06CC \u0627\u0632 \u0633\u0631\u0648\u06CC\u0633 \u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC \u062F\u0631\u06CC\u0627\u0641\u062A \u0634\u062F.");
+          markCandidateCooldown(modelCfg, lastModelErr, 3e4);
+          if (i < maxModelHops - 1) {
+            break;
+          }
+          throw lastModelErr;
+        }
+        clearCandidateCooldown(modelCfg);
         return text;
       }
       const rawMsg = extractErrorMessageFromJson(data, `\u062E\u0637\u0627 \u062F\u0631 \u0627\u0631\u062A\u0628\u0627\u0637 \u0628\u0627 \u0633\u0631\u0648\u06CC\u0633 \u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC (${res.status})`);
-      const lowerErr = rawMsg.toLowerCase();
       const wrapped = Object.assign(new Error(`${res.status} ${rawMsg}`), { statusCode: res.status });
       lastModelErr = formatProviderError(config.provider, candidateModel, wrapped);
-      if (attempt < 2 && (res.status === 429 || res.status === 503 || res.status === 502 || res.status === 504) && !isHardQuotaOrBillingError(wrapped)) {
+      if (res.status === 401) {
+        throw lastModelErr;
+      }
+      if (attempt < maxRetriesForModel - 1 && (res.status === 429 || res.status === 503 || res.status === 502 || res.status === 504) && !isHardQuotaOrBillingError(wrapped)) {
         const waitMs = parseRetryAfterMs(res.headers.get("retry-after")) || 1200 * (attempt + 1);
         await sleepMs(waitMs);
         continue;
       }
-      const isModelError = res.status === 404 || lowerErr.includes("decommission") || lowerErr.includes("deprecated") || lowerErr.includes("model_not_found") || lowerErr.includes("no endpoints found") || lowerErr.includes("does not exist") || lowerErr.includes("invalid model") || res.status === 400 && lowerErr.includes("model");
-      if (isModelError && i < modelCandidates.length - 1) {
+      const modelTtl = res.status === 402 || res.status === 404 || isHardQuotaOrBillingError(wrapped) ? 10 * 60 * 1e3 : res.status === 429 ? 45 * 1e3 : 45 * 1e3;
+      markCandidateCooldown(modelCfg, wrapped, modelTtl);
+      if (i < maxModelHops - 1) {
         break;
       }
       throw lastModelErr;
     }
   }
   throw lastModelErr instanceof Error ? lastModelErr : new Error("\u067E\u0627\u0633\u062E \u0645\u0639\u062A\u0628\u0631\u06CC \u0627\u0632 \u0633\u0631\u0648\u06CC\u0633 \u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC \u062F\u0631\u06CC\u0627\u0641\u062A \u0646\u0634\u062F.");
+}
+function computeModelRetryBudget(totalModels, overallTimeoutMs) {
+  const safeTotal = Math.max(1, Math.floor(totalModels));
+  const safeTimeout = Math.max(5e3, overallTimeoutMs);
+  const maxModelHops = Math.min(safeTotal, 6);
+  const hasMultiple = maxModelHops > 1;
+  return {
+    maxModelHops,
+    perModelTimeoutMs: hasMultiple ? Math.min(safeTimeout, 18e3) : safeTimeout,
+    keyBudgetMs: hasMultiple ? Math.min(safeTimeout, 35e3) : safeTimeout
+  };
+}
+function buildQueuedModelsForCandidate(params) {
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  const add = (m) => {
+    const clean = String(m || "").trim();
+    if (!clean || seen.has(clean)) return;
+    seen.add(clean);
+    out.push(clean);
+  };
+  const base = params.baseUrl.toLowerCase();
+  const model = params.primaryModel.trim();
+  const lower = model.toLowerCase();
+  if (base.includes("api.groq.com")) {
+    if (lower === "llama-3.3-70b-versatile" || lower === "llama-3.1-8b-instant") {
+      add("openai/gpt-oss-120b");
+      add("openai/gpt-oss-20b");
+      add("qwen/qwen3.8-27b");
+    } else {
+      add(model);
+      add("openai/gpt-oss-120b");
+      add("openai/gpt-oss-20b");
+      add("qwen/qwen3.8-27b");
+    }
+  } else if (base.includes("openrouter.ai")) {
+    if (lower === "google/gemini-2.0-flash-exp:free") {
+      add("openrouter/free");
+    } else {
+      add(model);
+      add("openrouter/free");
+    }
+  } else if (base.includes("api.deepseek.com")) {
+    if (lower === "deepseek-chat" || lower === "deepseek-reasoner") {
+      add("deepseek-flash");
+      add("deepseek-v4-pro");
+      add(model);
+    } else {
+      add(model);
+      add("deepseek-flash");
+      add("deepseek-v4-pro");
+    }
+  } else if (base.includes("ai-gateway.vercel.sh")) {
+    add(model);
+    add("openai/gpt-oss-120b");
+    add("google/gemini-3.5-flash-lite");
+  } else if (base.includes("api.cerebras.ai")) {
+    add(model);
+    add("gpt-oss-120b");
+    add("qwen-3.8-27b");
+    add("inkling-2-small");
+  } else if (base.includes("api.sambanova.ai")) {
+    add(model);
+    add("gpt-oss-120b");
+    add("gemma-4-31B-it");
+    add("GLM-5.3");
+  } else if (base.includes("freemodel.in")) {
+    add(model);
+    add("gpt-6-luna");
+    add("deepseek-v4-flash");
+    add("glm-5.3-flash");
+  } else if (base.includes("api.openai.com")) {
+    add(model);
+    add("gpt-6-luna");
+    add("gpt-5.4-mini");
+    add("gpt-6.1-sol");
+  } else {
+    add(model);
+  }
+  for (const fm of params.freeModels || []) add(fm);
+  for (const dm of params.discoveredModels || []) add(dm);
+  for (const lm of params.liveDiscovered || []) add(lm);
+  return out;
 }
 function buildProviderCandidates(config) {
   const candidates = [];
@@ -4513,7 +4648,9 @@ function buildProviderCandidates(config) {
         provider: item.provider,
         apiKey: item.apiKey,
         model: item.model,
-        baseUrl: item.baseUrl
+        baseUrl: item.baseUrl,
+        ...item.discoveredModels?.length ? { discoveredModels: item.discoveredModels } : {},
+        ...item.freeModels?.length ? { freeModels: item.freeModels } : {}
       }
     );
   };
@@ -4578,11 +4715,18 @@ async function runAITextWithMeta(params) {
     const targetSuccesses = Math.min(requestedParallel, candidates.length);
     const successes = [];
     let cursor = 0;
-    const draftTimeout = Math.max(params.timeoutMs ?? 9e4, 9e4);
-    while (successes.length < targetSuccesses && cursor < candidates.length) {
+    const councilStartedAt = Date.now();
+    const councilDraftBudgetMs = 55e3;
+    const draftTimeout = Math.min(params.timeoutMs ?? 45e3, 38e3);
+    while (successes.length < targetSuccesses && cursor < candidates.length && Date.now() - councilStartedAt < councilDraftBudgetMs) {
+      const remainingBudget = councilDraftBudgetMs - (Date.now() - councilStartedAt);
+      if (successes.length > 0 && remainingBudget < 8e3) {
+        break;
+      }
       const needed = targetSuccesses - successes.length;
       const batch = candidates.slice(cursor, cursor + needed);
       cursor += batch.length;
+      const batchTimeout = Math.max(8e3, Math.min(draftTimeout, remainingBudget));
       const settled = await Promise.allSettled(
         batch.map(
           (entry) => runSingleAIText({
@@ -4590,7 +4734,7 @@ async function runAITextWithMeta(params) {
             systemInstruction: params.systemInstruction,
             messages: params.messages,
             jsonMode: params.jsonMode,
-            timeoutMs: draftTimeout
+            timeoutMs: batchTimeout
           }).then((text) => ({ label: entry.label, cfg: entry.cfg, text }))
         )
       );
@@ -4615,28 +4759,30 @@ async function runAITextWithMeta(params) {
         params.jsonMode ? "\u062E\u0631\u0648\u062C\u06CC \u0646\u0647\u0627\u06CC\u06CC \u0628\u0627\u06CC\u062F \u062F\u0642\u06CC\u0642\u0627\u064B \u0647\u0645\u0627\u0646 \u0633\u0627\u062E\u062A\u0627\u0631 JSON \u062E\u0648\u0627\u0633\u062A\u0647\u200C\u0634\u062F\u0647 \u0648 \u06A9\u0627\u0645\u0644\u0627\u064B \u0645\u0639\u062A\u0628\u0631 \u0628\u0627\u0634\u062F (\u0628\u062F\u0648\u0646 \u0647\u06CC\u0686 \u0645\u062A\u0646 \u0627\u0636\u0627\u0641\u0647\u200C\u0627\u06CC \u0628\u06CC\u0631\u0648\u0646 \u0627\u0632 JSON)." : "\u062E\u0631\u0648\u062C\u06CC \u0646\u0647\u0627\u06CC\u06CC \u0631\u0627 \u062A\u0645\u06CC\u0632\u060C \u062F\u0642\u06CC\u0642 \u0648 \u0628\u0647 \u0641\u0627\u0631\u0633\u06CC \u0631\u0648\u0627\u0646 \u0628\u0646\u0648\u06CC\u0633 \u0648 \u0627\u0634\u0627\u0631\u0647 \u06A9\u0646 \u0686\u0646\u062F \u062F\u06CC\u062F\u06AF\u0627\u0647 \u062A\u0631\u06A9\u06CC\u0628 \u0634\u062F\u0647\u200C\u0627\u0646\u062F.",
         ...successes.map((s, idx) => `
 === \u062F\u06CC\u062F\u06AF\u0627\u0647 ${idx + 1} (${s.label}) ===
-${s.text.slice(0, 32e3)}`)
+${s.text.slice(0, 24e3)}`)
       ].join("\n");
-      try {
-        const synthesized = await runSingleAIText({
-          config: successes[0].cfg,
-          systemInstruction: params.systemInstruction,
-          messages: [{ role: "user", content: synthesisPrompt }],
-          jsonMode: params.jsonMode,
-          timeoutMs: Math.max(params.timeoutMs ?? 9e4, 9e4)
-        });
-        return {
-          text: synthesized,
-          modelsUsed: successes.map((s) => s.label),
-          attempts
-        };
-      } catch {
-        return {
-          text: successes[0].text,
-          modelsUsed: [successes[0].label],
-          attempts
-        };
+      for (const synthCandidate of successes) {
+        try {
+          const synthesized = await runSingleAIText({
+            config: synthCandidate.cfg,
+            systemInstruction: params.systemInstruction,
+            messages: [{ role: "user", content: synthesisPrompt }],
+            jsonMode: params.jsonMode,
+            timeoutMs: 28e3
+          });
+          return {
+            text: synthesized,
+            modelsUsed: successes.map((s) => s.label),
+            attempts
+          };
+        } catch {
+        }
       }
+      return {
+        text: successes[0].text,
+        modelsUsed: [successes[0].label],
+        attempts
+      };
     }
     if (successes.length === 1) {
       return {
@@ -4647,6 +4793,7 @@ ${s.text.slice(0, 32e3)}`)
     }
   }
   let lastErr = null;
+  const perKeyFailoverTimeout = candidates.length > 1 ? Math.min(params.timeoutMs ?? 6e4, 35e3) : params.timeoutMs;
   for (const entry of candidates) {
     try {
       const text = await runSingleAIText({
@@ -4654,7 +4801,7 @@ ${s.text.slice(0, 32e3)}`)
         systemInstruction: params.systemInstruction,
         messages: params.messages,
         jsonMode: params.jsonMode,
-        timeoutMs: params.timeoutMs
+        timeoutMs: perKeyFailoverTimeout
       });
       clearCandidateCooldown(entry.cfg);
       attempts.push({ label: entry.label, ok: true });
@@ -4860,7 +5007,7 @@ async function syncCustomProviderModels(config) {
     `\u0633\u0631\u0648\u06CC\u0633 ${lastCandidate} \u0641\u0647\u0631\u0633\u062A \u0645\u062F\u0644\u06CC \u062F\u0631 \u0645\u0633\u06CC\u0631 /models \u0628\u0631\u0646\u06AF\u0631\u062F\u0627\u0646\u062F. \u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u06CC\u062F \u0646\u0627\u0645 \u0645\u062F\u0644 \u0631\u0627 \u062F\u0633\u062A\u06CC \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F.`
   );
 }
-var MAX_PRUNE_MODELS_BATCH = 150;
+var MAX_PRUNE_MODELS_BATCH = 1e3;
 var PRUNE_CONCURRENCY = 6;
 async function probeOpenAICompatibleModel(baseUrl, apiKey, modelId, timeoutMs = 9e3) {
   const endpoint = baseUrl.endsWith("/chat/completions") ? baseUrl : `${baseUrl.replace(/\/+$/, "")}/chat/completions`;
@@ -6225,10 +6372,14 @@ function formatStackRuleForPrompt(stack) {
   const isModernFramework = stack.some(
     (s) => ["Next.js", "React", "Vue", "Nuxt", "Svelte", "Astro"].includes(s)
   );
+  const hasNextOrReactOrVite = stack.some(
+    (s) => ["Next.js", "React", "Vite"].includes(s)
+  );
   return [
     `\u0627\u0633\u062A\u06A9 \u0641\u0646\u06CC \u0642\u0637\u0639\u06CC \u0648 \u062A\u0634\u062E\u06CC\u0635\u200C\u062F\u0627\u062F\u0647\u200C\u0634\u062F\u0647 \u067E\u0631\u0648\u0698\u0647: ${stackList}`,
-    isModernFramework ? `- **\u0642\u0627\u0646\u0648\u0646 \u0627\u06A9\u06CC\u062F:** \u062A\u0645\u0627\u0645 \u0645\u0631\u0627\u062D\u0644\u060C \u0645\u0633\u06CC\u0631 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u060C \u0633\u0627\u062E\u062A\u0627\u0631 \u06A9\u0627\u0645\u067E\u0648\u0646\u0646\u062A\u200C\u0647\u0627 \u0648 \u067E\u0631\u0627\u0645\u067E\u062A\u200C\u0647\u0627 \u0628\u0627\u06CC\u062F \u062F\u0642\u06CC\u0642\u0627\u064B \u0628\u0631 \u0627\u0633\u0627\u0633 \u0647\u0645\u06CC\u0646 \u0627\u0633\u062A\u06A9 (${stackList}) \u0646\u0648\u0634\u062A\u0647 \u0634\u0648\u0646\u062F. **\u0627\u06A9\u06CC\u062F\u0627\u064B \u0645\u0645\u0646\u0648\u0639 \u0627\u0633\u062A** \u06A9\u0647 \u067E\u0631\u0627\u0645\u067E\u062A\u200C\u0647\u0627 \u0631\u0627 \u0628\u0647 HTML/CSS/JS \u0633\u0627\u062F\u0647 \u062A\u0646\u0632\u0644 \u062F\u0647\u06CC \u06CC\u0627 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC\u06CC \u0645\u062B\u0644 index.html/style.css \u062C\u062F\u0627\u06AF\u0627\u0646\u0647 \u067E\u06CC\u0634\u0646\u0647\u0627\u062F \u0628\u062F\u0647\u06CC.` : `- \u062A\u0645\u0627\u0645 \u0645\u0631\u0627\u062D\u0644 \u0648 \u067E\u0631\u0627\u0645\u067E\u062A\u200C\u0647\u0627 \u0628\u0627\u06CC\u062F \u062F\u0642\u06CC\u0642\u0627\u064B \u0628\u0627 \u0627\u0633\u062A\u06A9 ${stackList} \u0647\u0645\u0627\u0647\u0646\u06AF \u0628\u0627\u0634\u0646\u062F.`
-  ].join("\n");
+    isModernFramework ? `- **\u0642\u0627\u0646\u0648\u0646 \u0627\u06A9\u06CC\u062F:** \u062A\u0645\u0627\u0645 \u0645\u0631\u0627\u062D\u0644\u060C \u0645\u0633\u06CC\u0631 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u060C \u0633\u0627\u062E\u062A\u0627\u0631 \u06A9\u0627\u0645\u067E\u0648\u0646\u0646\u062A\u200C\u0647\u0627 \u0648 \u067E\u0631\u0627\u0645\u067E\u062A\u200C\u0647\u0627 \u0628\u0627\u06CC\u062F \u062F\u0642\u06CC\u0642\u0627\u064B \u0628\u0631 \u0627\u0633\u0627\u0633 \u0647\u0645\u06CC\u0646 \u0627\u0633\u062A\u06A9 (${stackList}) \u0646\u0648\u0634\u062A\u0647 \u0634\u0648\u0646\u062F. **\u0627\u06A9\u06CC\u062F\u0627\u064B \u0645\u0645\u0646\u0648\u0639 \u0627\u0633\u062A** \u06A9\u0647 \u067E\u0631\u0627\u0645\u067E\u062A\u200C\u0647\u0627 \u0631\u0627 \u0628\u0647 HTML/CSS/JS \u0633\u0627\u062F\u0647 \u062A\u0646\u0632\u0644 \u062F\u0647\u06CC \u06CC\u0627 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC\u06CC \u0645\u062B\u0644 index.html/style.css \u062C\u062F\u0627\u06AF\u0627\u0646\u0647 \u067E\u06CC\u0634\u0646\u0647\u0627\u062F \u0628\u062F\u0647\u06CC.` : `- \u062A\u0645\u0627\u0645 \u0645\u0631\u0627\u062D\u0644 \u0648 \u067E\u0631\u0627\u0645\u067E\u062A\u200C\u0647\u0627 \u0628\u0627\u06CC\u062F \u062F\u0642\u06CC\u0642\u0627\u064B \u0628\u0627 \u0627\u0633\u062A\u06A9 ${stackList} \u0647\u0645\u0627\u0647\u0646\u06AF \u0628\u0627\u0634\u0646\u062F.`,
+    hasNextOrReactOrVite ? `- **\u0632\u06CC\u0631\u0633\u0627\u062E\u062A \u06A9\u0627\u0645\u0644 \u0648 \u0642\u0627\u0628\u0644 \u0627\u062C\u0631\u0627 (\u0636\u062F \u062E\u0637\u0627\u06CC \u0627\u062C\u0631\u0627):** \u062F\u0631 \u0641\u0627\u0632 \u06F1 / \u0645\u0631\u062D\u0644\u0647 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC\u060C \u067E\u0631\u0627\u0645\u067E\u062A \u062D\u062A\u0645\u0627\u064B \u0628\u0627\u06CC\u062F \u0633\u0627\u062E\u062A \u062A\u0645\u0627\u0645 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0632\u06CC\u0631\u0633\u0627\u062E\u062A\u06CC \u067E\u0631\u0648\u0698\u0647 \u0631\u0627 \u0628\u0627 \u0647\u0645 \u0628\u062E\u0648\u0627\u0647\u062F: \`.gitignore\`\u060C \`package.json\` \u0628\u0627 \u0627\u0633\u06A9\u0631\u06CC\u067E\u062A\u200C\u0647\u0627\u06CC \`dev\`/\`build\`/\`start\` \u0648 \u062A\u0645\u0627\u0645 \u0648\u0627\u0628\u0633\u062A\u06AF\u06CC\u200C\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC (\u0628\u062F\u0648\u0646 \u0646\u0633\u062E\u0647 \u0633\u0627\u062E\u062A\u06AF\u06CC)\u060C \`tsconfig.json\`\u060C \u0641\u0627\u06CC\u0644 \u06A9\u0627\u0646\u0641\u06CC\u06AF \u0641\u0631\u06CC\u0645\u200C\u0648\u0631\u06A9 (\`next.config.mjs\` + \`postcss.config.mjs\` + \`app/layout.tsx\` + \`globals.css\` \u0628\u0631\u0627\u06CC Next.js\u060C \u06CC\u0627 \`vite.config.ts\` + \`src/vite-env.d.ts\` + \`index.html\` + \`src/main.tsx\` \u0628\u0631\u0627\u06CC React/Vite)\u060C \u0633\u0627\u0632\u06AF\u0627\u0631\u06CC \u062F\u0642\u06CC\u0642 Tailwind v3 \u062F\u0631 \u0628\u0631\u0627\u0628\u0631 v4\u060C \u0648 \u062F\u0627\u06CC\u0631\u06A9\u062A\u06CC\u0648 \`'use client';\` \u062F\u0631 \u0628\u0627\u0644\u0627\u06CC \u06A9\u0627\u0645\u067E\u0648\u0646\u0646\u062A\u200C\u0647\u0627\u06CC \u062A\u0639\u0627\u0645\u0644\u06CC Next.js App Router.` : ""
+  ].filter(Boolean).join("\n");
 }
 
 // src/app-api/ai/backend-chat/route.ts
@@ -8783,9 +8934,21 @@ async function getRepoWorkingTreeChanges(repoId, opts) {
   }
   const [headHashRaw, raw] = await Promise.all([
     opts?.skipHeadHash ? Promise.resolve("") : runGitText(repoDir, ["rev-parse", "--short", "HEAD"]).catch(() => ""),
-    runGitText(repoDir, ["-c", "core.quotepath=false", "status", "--porcelain", "-uall"]).catch(
-      () => ""
-    )
+    runGitText(repoDir, [
+      "-c",
+      "core.quotepath=false",
+      "status",
+      "--porcelain",
+      "-uall",
+      "--",
+      ".",
+      ":(exclude)node_modules",
+      ":(exclude).next",
+      ":(exclude)dist",
+      ":(exclude)out",
+      ":(exclude)build",
+      ":(exclude).turbo"
+    ]).catch(() => "")
   ]);
   const headHash = headHashRaw.trim() || void 0;
   const files = [];
@@ -9127,7 +9290,9 @@ async function restoreRepoTextSnapshot(repoId, payload) {
   if (!append && onlyIfMissing) {
     try {
       const existing = await fs5.readdir(repoDir);
-      if (existing.length > 0) {
+      const hasMeta = existing.includes(".masirsaz-meta.json");
+      const hasGit = existing.includes(".git");
+      if (hasMeta || hasGit) {
         return { restored: false, alreadyExists: true, fileCount: 0, repoId };
       }
     } catch {
@@ -9567,6 +9732,684 @@ function generateIconBuffer(spec, colors) {
     return { buffer: encodePngAsIco(png, spec.size), mimeType: "image/x-icon" };
   }
   return { buffer: png, mimeType: "image/png" };
+}
+
+// src/lib/server/runnableScaffold.ts
+var DEFAULT_GITIGNORE = `# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Build outputs
+.next/
+out/
+dist/
+build/
+coverage/
+.turbo/
+.vercel/
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+!.env.example
+!.env.local.example
+
+# Misc & logs
+.DS_Store
+Thumbs.db
+*.pem
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# TypeScript
+*.tsbuildinfo
+next-env.d.ts
+`;
+var CLIENT_HOOK_RE = /\b(useState|useEffect|useRef|useMemo|useCallback|useReducer|useContext|useLayoutEffect|createContext)\b/;
+var CLIENT_EVENT_RE = /\b(onClick|onChange|onSubmit|onInput|onKeyDown|onKeyUp|onFocus|onBlur|onMouseEnter|onMouseLeave)\s*=/;
+var CLIENT_MOTION_RE = /from\s+['"](?:framer-motion|motion\/react)['"]/;
+var SERVER_EXPORT_RE = /export\s+(?:const\s+metadata|async\s+function\s+generateMetadata|const\s+dynamic|const\s+revalidate)/;
+function parsePackageJson(raw) {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+function getMajorVersion(range) {
+  if (!range) return null;
+  const m = String(range).match(/(\d+)/);
+  return m ? Number(m[1]) : null;
+}
+function normalizeRel(p) {
+  return String(p || "").replace(/\\/g, "/").replace(/^(?:\.\/)+/, "").replace(/^\/+/, "").trim();
+}
+function ensureRunnableProjectFiles(params) {
+  const edits = params.edits.map((e) => ({
+    ...e,
+    path: normalizeRel(e.path)
+  }));
+  const editMap = /* @__PURE__ */ new Map();
+  for (const e of edits) {
+    editMap.set(e.path.toLowerCase(), e);
+  }
+  const existingSet = new Set(
+    (params.existingPaths || []).map((p) => normalizeRel(p).toLowerCase())
+  );
+  const hasFile = (relPath) => {
+    const k = normalizeRel(relPath).toLowerCase();
+    return editMap.has(k) || existingSet.has(k);
+  };
+  const allPaths = Array.from(
+    /* @__PURE__ */ new Set([
+      ...edits.map((e) => e.path),
+      ...(params.existingPaths || []).map(normalizeRel)
+    ])
+  ).filter(Boolean);
+  const pkgEdit = editMap.get("package.json");
+  const pkg = parsePackageJson(pkgEdit?.content ?? params.existingPackageJson);
+  const allDeps = {
+    ...pkg?.dependencies || {},
+    ...pkg?.devDependencies || {}
+  };
+  const importsNext = edits.some(
+    (e) => /from\s+['"]next(?:\/[^'"]*)?['"]/.test(e.content)
+  );
+  const importsReact = edits.some(
+    (e) => /from\s+['"]react['"]/.test(e.content)
+  );
+  const hasTsFiles = allPaths.some((p) => /\.(ts|tsx)$/i.test(p));
+  const hasJsxFiles = allPaths.some((p) => /\.(jsx|tsx)$/i.test(p));
+  const hasAppRouterLayout = allPaths.some(
+    (p) => /^(?:src\/)?app\/layout\.(tsx|jsx|ts|js)$/i.test(p)
+  );
+  const hasNextConfig = allPaths.some(
+    (p) => /^next\.config\.(js|mjs|ts|cjs)$/i.test(p)
+  );
+  const hasViteConfig = allPaths.some(
+    (p) => /^vite\.config\.(js|mjs|ts|cjs)$/i.test(p)
+  );
+  const hasSrcMain = allPaths.some(
+    (p) => /^src\/main\.(tsx|jsx|ts|js)$/i.test(p)
+  );
+  const usesTailwindDirective = edits.some(
+    (e) => /\.css$/i.test(e.path) && (/@import\s+['"]tailwindcss['"]/.test(e.content) || /@tailwind\s+(base|components|utilities)/.test(e.content))
+  );
+  const usesPersian = edits.some((e) => /[\u0600-\u06FF]/.test(e.content));
+  let framework = "static";
+  if (allDeps.next || hasNextConfig || hasAppRouterLayout || importsNext) {
+    framework = "nextjs";
+  } else if (allDeps.vite || hasViteConfig || hasSrcMain || hasJsxFiles && !hasAppRouterLayout || importsReact && !importsNext) {
+    framework = "vite";
+  } else if (pkg) {
+    framework = "node";
+  }
+  const addedFiles = [];
+  const fixedFiles = [];
+  if (framework === "static") {
+    return { framework, edits, addedFiles, fixedFiles };
+  }
+  const pushNew = (relPath, summary, content) => {
+    if (hasFile(relPath)) return;
+    const item = { path: relPath, summary, content };
+    edits.push(item);
+    editMap.set(relPath.toLowerCase(), item);
+    addedFiles.push(relPath);
+  };
+  pushNew(
+    ".gitignore",
+    "\u0627\u0641\u0632\u0648\u062F\u0646 \u0641\u0627\u06CC\u0644 \u0627\u0633\u062A\u0627\u0646\u062F\u0627\u0631\u062F .gitignore \u0628\u0631\u0627\u06CC \u0646\u0627\u062F\u06CC\u062F\u0647\u200C\u06AF\u0631\u0641\u062A\u0646 node_modules\u060C \u062E\u0631\u0648\u062C\u06CC build \u0648 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0645\u062D\u0631\u0645\u0627\u0646\u0647",
+    DEFAULT_GITIGNORE
+  );
+  const safeSlug = String(params.projectName || "my-app").toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "") || "my-app";
+  const hasTailwindDep = Boolean(allDeps.tailwindcss);
+  const usesTailwind = hasTailwindDep || usesTailwindDirective;
+  const tailwindMajor = getMajorVersion(allDeps.tailwindcss);
+  const cssPrefersV4 = edits.some(
+    (e) => /\.css$/i.test(e.path) && /@import\s+['"]tailwindcss['"]/.test(e.content)
+  );
+  const tailwindIsV4 = tailwindMajor !== null ? tailwindMajor >= 4 : cssPrefersV4 || usesTailwind;
+  let finalPkg = pkg ? { ...pkg } : null;
+  let pkgMutated = false;
+  if (!finalPkg) {
+    if (framework === "nextjs") {
+      finalPkg = {
+        name: safeSlug,
+        version: "0.1.0",
+        private: true,
+        scripts: {
+          dev: "next dev",
+          build: "next build",
+          start: "next start",
+          lint: "next lint"
+        },
+        dependencies: {
+          next: "^15.1.6",
+          react: "^19.0.0",
+          "react-dom": "^19.0.0"
+        },
+        devDependencies: {
+          ...hasTsFiles ? {
+            typescript: "^5.7.3",
+            "@types/node": "^22.10.0",
+            "@types/react": "^19.0.0",
+            "@types/react-dom": "^19.0.0"
+          } : {},
+          ...usesTailwind ? {
+            tailwindcss: "^4.0.0",
+            "@tailwindcss/postcss": "^4.0.0",
+            postcss: "^8.5.0"
+          } : {}
+        }
+      };
+      const newPkgEdit = {
+        path: "package.json",
+        summary: "\u0627\u0641\u0632\u0648\u062F\u0646 package.json \u06A9\u0627\u0645\u0644 \u0648 \u0642\u0627\u0628\u0644 \u0627\u062C\u0631\u0627 \u0628\u0631\u0627\u06CC \u067E\u0631\u0648\u0698\u0647 Next.js",
+        content: JSON.stringify(finalPkg, null, 2) + "\n"
+      };
+      edits.push(newPkgEdit);
+      editMap.set("package.json", newPkgEdit);
+      addedFiles.push("package.json");
+    } else if (framework === "vite") {
+      finalPkg = {
+        name: safeSlug,
+        version: "0.1.0",
+        private: true,
+        type: "module",
+        scripts: {
+          dev: "vite",
+          build: "vite build",
+          preview: "vite preview"
+        },
+        dependencies: {
+          react: "^19.0.0",
+          "react-dom": "^19.0.0"
+        },
+        devDependencies: {
+          vite: "^6.0.7",
+          "@vitejs/plugin-react": "^4.3.4",
+          ...hasTsFiles ? {
+            typescript: "^5.7.3",
+            "@types/react": "^19.0.0",
+            "@types/react-dom": "^19.0.0"
+          } : {},
+          ...usesTailwind ? {
+            tailwindcss: "^4.0.0",
+            "@tailwindcss/vite": "^4.0.0"
+          } : {}
+        }
+      };
+      const newPkgEdit = {
+        path: "package.json",
+        summary: "\u0627\u0641\u0632\u0648\u062F\u0646 package.json \u06A9\u0627\u0645\u0644 \u0648 \u0642\u0627\u0628\u0644 \u0627\u062C\u0631\u0627 \u0628\u0631\u0627\u06CC \u067E\u0631\u0648\u0698\u0647 React + Vite",
+        content: JSON.stringify(finalPkg, null, 2) + "\n"
+      };
+      edits.push(newPkgEdit);
+      editMap.set("package.json", newPkgEdit);
+      addedFiles.push("package.json");
+    }
+  } else {
+    const scripts = { ...finalPkg.scripts || {} };
+    const deps = { ...finalPkg.dependencies || {} };
+    const devDeps = { ...finalPkg.devDependencies || {} };
+    const hasDep = (name) => Boolean(deps[name] || devDeps[name]);
+    if (framework === "nextjs") {
+      if (!scripts.dev) {
+        scripts.dev = "next dev";
+        pkgMutated = true;
+      }
+      if (!scripts.build) {
+        scripts.build = "next build";
+        pkgMutated = true;
+      }
+      if (!scripts.start) {
+        scripts.start = "next start";
+        pkgMutated = true;
+      }
+      if (!hasDep("next")) {
+        deps.next = "^15.1.6";
+        pkgMutated = true;
+      }
+      if (!hasDep("react")) {
+        deps.react = "^19.0.0";
+        pkgMutated = true;
+      }
+      if (!hasDep("react-dom")) {
+        deps["react-dom"] = "^19.0.0";
+        pkgMutated = true;
+      }
+      if (hasTsFiles && !hasDep("typescript")) {
+        devDeps.typescript = "^5.7.3";
+        pkgMutated = true;
+      }
+      if (hasTsFiles && !hasDep("@types/react")) {
+        devDeps["@types/react"] = "^19.0.0";
+        pkgMutated = true;
+      }
+      if (hasTsFiles && !hasDep("@types/react-dom")) {
+        devDeps["@types/react-dom"] = "^19.0.0";
+        pkgMutated = true;
+      }
+      if (hasTsFiles && !hasDep("@types/node")) {
+        devDeps["@types/node"] = "^22.10.0";
+        pkgMutated = true;
+      }
+      if (usesTailwind && !hasDep("tailwindcss")) {
+        devDeps.tailwindcss = tailwindIsV4 ? "^4.0.0" : "^3.4.17";
+        pkgMutated = true;
+      }
+      if (usesTailwind && tailwindIsV4 && !hasDep("@tailwindcss/postcss")) {
+        devDeps["@tailwindcss/postcss"] = "^4.0.0";
+        pkgMutated = true;
+      }
+      if (usesTailwind && !hasDep("postcss")) {
+        devDeps.postcss = "^8.5.0";
+        pkgMutated = true;
+      }
+      if (usesTailwind && !tailwindIsV4 && !hasDep("autoprefixer")) {
+        devDeps.autoprefixer = "^10.4.20";
+        pkgMutated = true;
+      }
+    } else if (framework === "vite") {
+      if (!scripts.dev) {
+        scripts.dev = "vite";
+        pkgMutated = true;
+      }
+      if (!scripts.build) {
+        scripts.build = "vite build";
+        pkgMutated = true;
+      }
+      if (!scripts.preview) {
+        scripts.preview = "vite preview";
+        pkgMutated = true;
+      }
+      if (!hasDep("vite")) {
+        devDeps.vite = "^6.0.7";
+        pkgMutated = true;
+      }
+      if (!hasDep("@vitejs/plugin-react") && (hasJsxFiles || hasDep("react"))) {
+        devDeps["@vitejs/plugin-react"] = "^4.3.4";
+        pkgMutated = true;
+      }
+      if (!hasDep("react") && (hasJsxFiles || importsReact)) {
+        deps.react = "^19.0.0";
+        pkgMutated = true;
+      }
+      if (!hasDep("react-dom") && (hasJsxFiles || importsReact)) {
+        deps["react-dom"] = "^19.0.0";
+        pkgMutated = true;
+      }
+      if (hasTsFiles && !hasDep("typescript")) {
+        devDeps.typescript = "^5.7.3";
+        pkgMutated = true;
+      }
+      if (hasTsFiles && !hasDep("@types/react")) {
+        devDeps["@types/react"] = "^19.0.0";
+        pkgMutated = true;
+      }
+      if (hasTsFiles && !hasDep("@types/react-dom")) {
+        devDeps["@types/react-dom"] = "^19.0.0";
+        pkgMutated = true;
+      }
+      if (usesTailwind && !hasDep("tailwindcss")) {
+        devDeps.tailwindcss = tailwindIsV4 ? "^4.0.0" : "^3.4.17";
+        pkgMutated = true;
+      }
+      if (usesTailwind && tailwindIsV4 && !hasDep("@tailwindcss/vite")) {
+        devDeps["@tailwindcss/vite"] = "^4.0.0";
+        pkgMutated = true;
+      }
+      if (usesTailwind && !tailwindIsV4 && !hasDep("postcss")) {
+        devDeps.postcss = "^8.5.0";
+        pkgMutated = true;
+      }
+      if (usesTailwind && !tailwindIsV4 && !hasDep("autoprefixer")) {
+        devDeps.autoprefixer = "^10.4.20";
+        pkgMutated = true;
+      }
+    }
+    if (pkgMutated) {
+      finalPkg = {
+        ...finalPkg,
+        scripts,
+        dependencies: deps,
+        ...Object.keys(devDeps).length > 0 ? { devDependencies: devDeps } : {}
+      };
+      const serialized = JSON.stringify(finalPkg, null, 2) + "\n";
+      if (pkgEdit) {
+        pkgEdit.content = serialized;
+        fixedFiles.push("package.json");
+      } else {
+        const updatedPkgEdit = {
+          path: "package.json",
+          summary: "\u062A\u06A9\u0645\u06CC\u0644 \u062E\u0648\u062F\u06A9\u0627\u0631 scripts \u0648 \u0648\u0627\u0628\u0633\u062A\u06AF\u06CC\u200C\u0647\u0627\u06CC \u062C\u0627\u0627\u0641\u062A\u0627\u062F\u0647 \u062F\u0631 package.json \u0628\u0631\u0627\u06CC \u0627\u062C\u0631\u0627\u06CC \u0628\u06CC\u200C\u062E\u0637\u0627",
+          content: serialized
+        };
+        edits.push(updatedPkgEdit);
+        editMap.set("package.json", updatedPkgEdit);
+        fixedFiles.push("package.json");
+      }
+    }
+  }
+  const hasPostCss = allPaths.some(
+    (p) => /^postcss\.config\.(js|mjs|ts|cjs)$/i.test(p)
+  );
+  const hasTailwindConfig = allPaths.some(
+    (p) => /^tailwind\.config\.(js|mjs|ts|cjs)$/i.test(p)
+  );
+  const usesSrcDir = allPaths.some((p) => p.startsWith("src/"));
+  if (framework === "nextjs") {
+    if (!hasNextConfig) {
+      pushNew(
+        "next.config.mjs",
+        "\u0627\u0641\u0632\u0648\u062F\u0646 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0627\u0633\u062A\u0627\u0646\u062F\u0627\u0631\u062F Next.js (next.config.mjs)",
+        `/** @type {import('next').NextConfig} */
+const nextConfig = {
+  images: {
+    unoptimized: true,
+  },
+};
+
+export default nextConfig;
+`
+      );
+    }
+    if (hasTsFiles && !hasFile("tsconfig.json")) {
+      const aliasTarget = usesSrcDir ? "./src/*" : "./*";
+      pushNew(
+        "tsconfig.json",
+        "\u0627\u0641\u0632\u0648\u062F\u0646 tsconfig.json \u0627\u0633\u062A\u0627\u0646\u062F\u0627\u0631\u062F Next.js",
+        JSON.stringify(
+          {
+            compilerOptions: {
+              target: "ES2022",
+              lib: ["dom", "dom.iterable", "esnext"],
+              allowJs: true,
+              skipLibCheck: true,
+              strict: true,
+              noEmit: true,
+              esModuleInterop: true,
+              module: "esnext",
+              moduleResolution: "bundler",
+              resolveJsonModule: true,
+              isolatedModules: true,
+              jsx: "preserve",
+              incremental: true,
+              plugins: [{ name: "next" }],
+              paths: { "@/*": [aliasTarget] }
+            },
+            include: ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
+            exclude: ["node_modules"]
+          },
+          null,
+          2
+        ) + "\n"
+      );
+    }
+    if (usesTailwind && !hasPostCss) {
+      pushNew(
+        "postcss.config.mjs",
+        tailwindIsV4 ? "\u0627\u0641\u0632\u0648\u062F\u0646 postcss.config.mjs \u0628\u0631\u0627\u06CC Tailwind CSS v4" : "\u0627\u0641\u0632\u0648\u062F\u0646 postcss.config.mjs \u0628\u0631\u0627\u06CC Tailwind CSS v3",
+        tailwindIsV4 ? `const config = {
+  plugins: {
+    '@tailwindcss/postcss': {},
+  },
+};
+
+export default config;
+` : `const config = {
+  plugins: {
+    tailwindcss: {},
+    autoprefixer: {},
+  },
+};
+
+export default config;
+`
+      );
+    }
+    if (usesTailwind && !tailwindIsV4 && !hasTailwindConfig) {
+      pushNew(
+        "tailwind.config.js",
+        "\u0627\u0641\u0632\u0648\u062F\u0646 tailwind.config.js \u0628\u0631\u0627\u06CC \u0627\u0633\u06A9\u0646 \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC Next.js",
+        `/** @type {import('tailwindcss').Config} */
+module.exports = {
+  content: [
+    './app/**/*.{js,ts,jsx,tsx,mdx}',
+    './pages/**/*.{js,ts,jsx,tsx,mdx}',
+    './components/**/*.{js,ts,jsx,tsx,mdx}',
+    './src/**/*.{js,ts,jsx,tsx,mdx}',
+  ],
+  theme: {
+    extend: {},
+  },
+  plugins: [],
+};
+`
+      );
+    }
+    const hasRootPage = hasFile("app/page.tsx") || hasFile("app/page.jsx");
+    const hasSrcPage = hasFile("src/app/page.tsx") || hasFile("src/app/page.jsx");
+    if (hasRootPage && !hasFile("app/layout.tsx") && !hasFile("app/layout.jsx") || hasSrcPage && !hasFile("src/app/layout.tsx") && !hasFile("src/app/layout.jsx")) {
+      const appPrefix = hasSrcPage && !hasRootPage ? "src/app" : "app";
+      const layoutExt = hasTsFiles ? "tsx" : "jsx";
+      const cssImport = hasFile(`${appPrefix}/globals.css`) ? `import './globals.css';
+
+` : "";
+      const htmlAttrs = usesPersian ? 'lang="fa" dir="rtl"' : 'lang="en"';
+      const safeTitle = String(params.projectName || "App").replace(/['"`<>]/g, "");
+      const layoutContent = hasTsFiles ? `${cssImport}import type { Metadata } from 'next';
+
+export const metadata: Metadata = {
+  title: '${safeTitle}',
+};
+
+export default function RootLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  return (
+    <html ${htmlAttrs}>
+      <body>{children}</body>
+    </html>
+  );
+}
+` : `${cssImport}export const metadata = {
+  title: '${safeTitle}',
+};
+
+export default function RootLayout({ children }) {
+  return (
+    <html ${htmlAttrs}>
+      <body>{children}</body>
+    </html>
+  );
+}
+`;
+      pushNew(
+        `${appPrefix}/layout.${layoutExt}`,
+        `\u0627\u0641\u0632\u0648\u062F\u0646 \u0641\u0627\u06CC\u0644 \u0631\u06CC\u0634\u0647 ${appPrefix}/layout.${layoutExt} \u0628\u0631\u0627\u06CC \u0627\u062C\u0631\u0627\u06CC \u0628\u06CC\u200C\u062E\u0637\u0627\u06CC Next.js App Router`,
+        layoutContent
+      );
+    }
+    for (const edit of edits) {
+      if (!/\.(tsx|jsx)$/i.test(edit.path)) continue;
+      if (/^(?:src\/)?app\/layout\.(tsx|jsx)$/i.test(edit.path)) continue;
+      if (/^(?:src\/)?app\/api\//i.test(edit.path)) continue;
+      if (!/^(?:src\/)?(?:app|components)\//i.test(edit.path)) continue;
+      const trimmedStart = edit.content.trimStart();
+      if (/^['"]use client['"]/.test(trimmedStart) || /^['"]use server['"]/.test(trimmedStart)) {
+        continue;
+      }
+      if (SERVER_EXPORT_RE.test(edit.content)) continue;
+      if (CLIENT_HOOK_RE.test(edit.content) || CLIENT_EVENT_RE.test(edit.content) || CLIENT_MOTION_RE.test(edit.content)) {
+        edit.content = `'use client';
+
+${edit.content}`;
+        if (!fixedFiles.includes(edit.path)) fixedFiles.push(edit.path);
+      }
+    }
+  } else if (framework === "vite") {
+    if (!hasViteConfig) {
+      const importTailwind = usesTailwind && tailwindIsV4;
+      const content = importTailwind ? `import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
+
+export default defineConfig({
+  plugins: [react(), tailwindcss()],
+});
+` : `import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+
+export default defineConfig({
+  plugins: [react()],
+});
+`;
+      pushNew(
+        hasTsFiles ? "vite.config.ts" : "vite.config.js",
+        "\u0627\u0641\u0632\u0648\u062F\u0646 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0627\u0633\u062A\u0627\u0646\u062F\u0627\u0631\u062F Vite + React",
+        content
+      );
+    }
+    if (hasTsFiles && !hasFile("tsconfig.json")) {
+      pushNew(
+        "tsconfig.json",
+        "\u0627\u0641\u0632\u0648\u062F\u0646 tsconfig.json \u0627\u0633\u062A\u0627\u0646\u062F\u0627\u0631\u062F Vite + React",
+        JSON.stringify(
+          {
+            compilerOptions: {
+              target: "ES2022",
+              useDefineForClassFields: true,
+              lib: ["ES2022", "DOM", "DOM.Iterable"],
+              module: "ESNext",
+              skipLibCheck: true,
+              moduleResolution: "bundler",
+              allowImportingTsExtensions: true,
+              isolatedModules: true,
+              moduleDetection: "force",
+              noEmit: true,
+              jsx: "react-jsx",
+              strict: true,
+              paths: { "@/*": ["./src/*"] }
+            },
+            include: ["src"]
+          },
+          null,
+          2
+        ) + "\n"
+      );
+    }
+    if (hasTsFiles && !hasFile("src/vite-env.d.ts")) {
+      pushNew(
+        "src/vite-env.d.ts",
+        "\u0627\u0641\u0632\u0648\u062F\u0646 \u062A\u0639\u0631\u06CC\u0641 \u062A\u0627\u06CC\u067E\u200C\u0647\u0627\u06CC Vite (src/vite-env.d.ts)",
+        `/// <reference types="vite/client" />
+`
+      );
+    }
+    if (usesTailwind && !tailwindIsV4 && !hasPostCss) {
+      pushNew(
+        "postcss.config.js",
+        "\u0627\u0641\u0632\u0648\u062F\u0646 postcss.config.js \u0628\u0631\u0627\u06CC Tailwind CSS v3",
+        `export default {
+  plugins: {
+    tailwindcss: {},
+    autoprefixer: {},
+  },
+};
+`
+      );
+    }
+    if (usesTailwind && !tailwindIsV4 && !hasTailwindConfig) {
+      pushNew(
+        "tailwind.config.js",
+        "\u0627\u0641\u0632\u0648\u062F\u0646 tailwind.config.js \u0628\u0631\u0627\u06CC \u0627\u0633\u06A9\u0646 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC Vite",
+        `/** @type {import('tailwindcss').Config} */
+export default {
+  content: ['./index.html', './src/**/*.{js,ts,jsx,tsx}'],
+  theme: {
+    extend: {},
+  },
+  plugins: [],
+};
+`
+      );
+    }
+    const hasAppFile = hasFile("src/App.tsx") || hasFile("src/App.jsx") || hasFile("src/App.ts") || hasFile("src/App.js");
+    const hasAnyMain = hasFile("src/main.tsx") || hasFile("src/main.jsx") || hasFile("src/main.ts") || hasFile("src/main.js");
+    if (hasAppFile && !hasAnyMain) {
+      const mainExt = hasTsFiles ? "tsx" : "jsx";
+      const cssImport = hasFile("src/index.css") ? `import './index.css';
+` : "";
+      const nonNull = hasTsFiles ? "!" : "";
+      pushNew(
+        `src/main.${mainExt}`,
+        `\u0627\u0641\u0632\u0648\u062F\u0646 \u0641\u0627\u06CC\u0644 \u0648\u0631\u0648\u062F src/main.${mainExt} \u0628\u0631\u0627\u06CC \u0627\u062A\u0635\u0627\u0644 App \u0628\u0647 index.html \u062F\u0631 Vite`,
+        `import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+${cssImport}import App from './App';
+
+createRoot(document.getElementById('root')${nonNull}).render(
+  <StrictMode>
+    <App />
+  </StrictMode>
+);
+`
+      );
+    }
+    if (!hasFile("index.html")) {
+      const entryCandidate = ["src/main.tsx", "src/main.jsx", "src/main.ts", "src/main.js"].find(
+        (p) => hasFile(p)
+      ) || (hasTsFiles ? "src/main.tsx" : "src/main.jsx");
+      const htmlAttrs = usesPersian ? 'lang="fa" dir="rtl"' : 'lang="en"';
+      const title = String(params.projectName || "App").replace(/[<>]/g, "");
+      pushNew(
+        "index.html",
+        "\u0627\u0641\u0632\u0648\u062F\u0646 \u0641\u0627\u06CC\u0644 \u0631\u06CC\u0634\u0647 index.html \u0628\u0631\u0627\u06CC \u0627\u062C\u0631\u0627\u06CC Vite",
+        `<!doctype html>
+<html ${htmlAttrs}>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>${title}</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/${entryCandidate}"></script>
+  </body>
+</html>
+`
+      );
+    }
+  }
+  if (usesTailwind) {
+    for (const edit of edits) {
+      if (!/\.css$/i.test(edit.path)) continue;
+      if (tailwindIsV4 && /@tailwind\s+base\s*;/i.test(edit.content) && !/@import\s+['"]tailwindcss['"]/i.test(edit.content)) {
+        edit.content = edit.content.replace(
+          /@tailwind\s+base\s*;\s*(?:@tailwind\s+components\s*;\s*)?(?:@tailwind\s+utilities\s*;)?/i,
+          '@import "tailwindcss";'
+        );
+        if (!fixedFiles.includes(edit.path)) fixedFiles.push(edit.path);
+      } else if (!tailwindIsV4 && /@import\s+['"]tailwindcss['"]\s*;/i.test(edit.content) && !/@tailwind\s+base/i.test(edit.content)) {
+        edit.content = edit.content.replace(
+          /@import\s+['"]tailwindcss['"]\s*;/i,
+          "@tailwind base;\n@tailwind components;\n@tailwind utilities;"
+        );
+        if (!fixedFiles.includes(edit.path)) fixedFiles.push(edit.path);
+      }
+    }
+  }
+  return { framework, edits, addedFiles, fixedFiles };
 }
 
 // src/app-api/ai/code-editor/route.ts
@@ -10058,12 +10901,13 @@ ${params.draft.reply}`,
     `\u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u067E\u06CC\u0634\u0646\u0647\u0627\u062F\u06CC \u0641\u0639\u0644\u06CC:
 ${formatDraftEditsForReview(params.draft.edits)}`,
     imagesBlock,
-    "\u0686\u06A9\u200C\u0644\u06CC\u0633\u062A \u0627\u062C\u0628\u0627\u0631\u06CC \u0628\u0627\u0632\u0628\u06CC\u0646\u06CC \u0648 \u0627\u0631\u062A\u0642\u0627 (Clean, Visually Crafted & Production-Ready):",
+    "\u0686\u06A9\u200C\u0644\u06CC\u0633\u062A \u0627\u062C\u0628\u0627\u0631\u06CC \u0628\u0627\u0632\u0628\u06CC\u0646\u06CC \u0648 \u0627\u0631\u062A\u0642\u0627 (Clean, Visually Crafted, Runnable & Production-Ready):",
     "1. import\u0647\u0627\u06CC \u06AF\u0645\u200C\u0634\u062F\u0647\u060C import\u0647\u0627\u06CC \u0627\u0636\u0627\u0641\u06CC/\u0627\u0633\u062A\u0641\u0627\u062F\u0647\u200C\u0646\u0634\u062F\u0647\u060C \u0645\u062A\u063A\u06CC\u0631/\u062A\u0627\u0628\u0639 \u062A\u0639\u0631\u06CC\u0641\u200C\u0646\u0634\u062F\u0647 \u0648 \u062E\u0637\u0627\u06CC TypeScript \u06CC\u0627 \u0646\u062D\u0648\u06CC \u0628\u0627\u0642\u06CC \u0646\u0645\u0627\u0646\u062F\u0647 \u0628\u0627\u0634\u062F.",
-    "2. \u0627\u06AF\u0631 \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0633\u0627\u062E\u062A \u0648\u0628\u0633\u0627\u06CC\u062A \u06CC\u0627 \u0635\u0641\u062D\u0647 UI \u0627\u0633\u062A: \u0645\u0637\u0645\u0626\u0646 \u0634\u0648 \u0635\u0641\u062D\u0647 \u06A9\u0627\u0645\u0644\u060C \u0686\u0634\u0645\u200C\u0646\u0648\u0627\u0632\u060C \u0648\u0627\u06A9\u0646\u0634\u200C\u06AF\u0631\u0627\u060C \u0628\u0627 \u0627\u0633\u062A\u0627\u06CC\u0644 \u06A9\u0627\u0645\u0644 (\u0647\u0631\u06AF\u0632 HTML \u062E\u0627\u0645 \u0628\u062F\u0648\u0646 CSS)\u060C \u0641\u0648\u0646\u062A \u0645\u0646\u0627\u0633\u0628 (Vazirmatn \u0628\u0631\u0627\u06CC \u0641\u0627\u0631\u0633\u06CC/RTL)\u060C \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u0646\u0633\u0628\u06CC \u0635\u062D\u06CC\u062D (`styles.css`\u060C `app.js`\u060C `images/...` \u0628\u062F\u0648\u0646 \u0627\u0633\u0644\u0634 \u0627\u0648\u0644 \u062F\u0631 \u067E\u0631\u0648\u0698\u0647\u200C\u0647\u0627\u06CC \u0627\u0633\u062A\u0627\u062A\u06CC\u06A9) \u0648 \u0628\u062F\u0648\u0646 \u0644\u06CC\u0646\u06A9 \u062A\u0635\u0648\u06CC\u0631 \u062C\u0639\u0644\u06CC \u062E\u0627\u0631\u062C\u06CC (`unsplash`\u060C `placeholder.com`\u060C `picsum`\u060C `placehold.co`) \u0628\u0627\u0634\u062F.",
-    `3. ${skillsLine}`,
-    "4. \u0647\u0631\u06AF\u0648\u0646\u0647 \u0645\u0646\u0637\u0642 \u062A\u06A9\u0631\u0627\u0631\u06CC (Copy-Paste)\u060C \u062D\u0627\u0644\u062A\u200C\u0647\u0627\u06CC \u0645\u0631\u0632\u06CC (\u062E\u0627\u0644\u06CC\u060C \u062E\u0637\u0627\u060C \u0628\u0627\u0631\u06AF\u0630\u0627\u0631\u06CC)\u060C \u0627\u0645\u0646\u06CC\u062A (\u0628\u062F\u0648\u0646 XSS/\u062A\u0632\u0631\u06CC\u0642/\u0633\u06A9\u0631\u062A \u0647\u0627\u0631\u062F\u06A9\u062F/\u0645\u0633\u06CC\u0631 \u0646\u0627\u0627\u0645\u0646) \u0648 \u06A9\u062F \u0646\u0627\u0642\u0635 (`...` \u06CC\u0627 TODO) \u0631\u0627 \u0628\u0631\u0637\u0631\u0641 \u06A9\u0646.",
-    '5. \u062F\u0642\u06CC\u0642\u0627\u064B \u0647\u0645\u0627\u0646 \u0641\u0631\u0645\u062A JSON \u0645\u0639\u062A\u0628\u0631 `{ "reply": "...", "edits": [...], "images": [...], "deletes": [...] }` \u0631\u0627 \u0628\u0631\u06AF\u0631\u062F\u0627\u0646 \u0648 \u0622\u0631\u0627\u06CC\u0647 `images` \u0648 `deletes` \u0631\u0627 \u06A9\u0627\u0645\u0644 \u062D\u0641\u0638 \u06A9\u0646 \u062A\u0627 \u0647\u0631 \u062A\u0635\u0648\u06CC\u0631 \u0627\u0631\u062C\u0627\u0639\u200C\u0634\u062F\u0647 \u0633\u0627\u062E\u062A\u0647 \u0634\u0648\u062F \u0648 \u0647\u0631 \u0641\u0627\u06CC\u0644/\u067E\u0648\u0634\u0647 \u062D\u0630\u0641\u200C\u0634\u062F\u0647 \u0648\u0627\u0642\u0639\u0627\u064B \u062D\u0630\u0641 \u06AF\u0631\u062F\u062F.'
+    '2. **\u0642\u0627\u0628\u0644\u06CC\u062A \u0627\u062C\u0631\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC (React / Vite / Next.js):** \u062D\u062A\u0645\u0627\u064B \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0632\u06CC\u0631\u0633\u0627\u062E\u062A\u06CC \u06A9\u0627\u0645\u0644 \u0628\u0627\u0634\u0646\u062F: `.gitignore`\u060C `package.json` (\u0628\u0627 scripts \u0635\u062D\u06CC\u062D `dev`/`build`/`start` \u0648 \u062A\u0645\u0627\u0645 \u067E\u06A9\u06CC\u062C\u200C\u0647\u0627\u06CC \u0627\u0633\u062A\u0641\u0627\u062F\u0647\u200C\u0634\u062F\u0647 \u0628\u0627 \u0646\u0633\u062E\u0647\u200C\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC)\u060C `tsconfig.json` (\u0628\u0631\u0627\u06CC TypeScript)\u060C `next.config.mjs` \u0648 `postcss.config.mjs` (\u0628\u0631\u0627\u06CC Next.js)\u060C `vite.config.ts` \u0648 `index.html` \u0648 `src/vite-env.d.ts` (\u0628\u0631\u0627\u06CC Vite React)\u060C \u0633\u0627\u0632\u06AF\u0627\u0631\u06CC CSS \u062A\u06CC\u0644\u0648\u06CC\u0646\u062F v3 vs v4\u060C \u0648 \u062F\u0627\u06CC\u0631\u06A9\u062A\u06CC\u0648 `"use client";` \u062F\u0631 \u0628\u0627\u0644\u0627\u06CC \u06A9\u0627\u0645\u067E\u0648\u0646\u0646\u062A\u200C\u0647\u0627\u06CC \u062A\u0639\u0627\u0645\u0644\u06CC Next.js App Router.',
+    "3. \u0627\u06AF\u0631 \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0633\u0627\u062E\u062A \u0648\u0628\u0633\u0627\u06CC\u062A \u06CC\u0627 \u0635\u0641\u062D\u0647 UI \u0627\u0633\u062A: \u0645\u0637\u0645\u0626\u0646 \u0634\u0648 \u0635\u0641\u062D\u0647 \u06A9\u0627\u0645\u0644\u060C \u0686\u0634\u0645\u200C\u0646\u0648\u0627\u0632\u060C \u0648\u0627\u06A9\u0646\u0634\u200C\u06AF\u0631\u0627\u060C \u0628\u0627 \u0627\u0633\u062A\u0627\u06CC\u0644 \u06A9\u0627\u0645\u0644 (\u0647\u0631\u06AF\u0632 HTML \u062E\u0627\u0645 \u0628\u062F\u0648\u0646 CSS)\u060C \u0641\u0648\u0646\u062A \u0645\u0646\u0627\u0633\u0628 (Vazirmatn \u0628\u0631\u0627\u06CC \u0641\u0627\u0631\u0633\u06CC/RTL)\u060C \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u0646\u0633\u0628\u06CC \u0635\u062D\u06CC\u062D (`styles.css`\u060C `app.js`\u060C `images/...` \u0628\u062F\u0648\u0646 \u0627\u0633\u0644\u0634 \u0627\u0648\u0644 \u062F\u0631 \u067E\u0631\u0648\u0698\u0647\u200C\u0647\u0627\u06CC \u0627\u0633\u062A\u0627\u062A\u06CC\u06A9) \u0648 \u0628\u062F\u0648\u0646 \u0644\u06CC\u0646\u06A9 \u062A\u0635\u0648\u06CC\u0631 \u062C\u0639\u0644\u06CC \u062E\u0627\u0631\u062C\u06CC (`unsplash`\u060C `placeholder.com`\u060C `picsum`\u060C `placehold.co`) \u0628\u0627\u0634\u062F.",
+    `4. ${skillsLine}`,
+    "5. \u0647\u0631\u06AF\u0648\u0646\u0647 \u0645\u0646\u0637\u0642 \u062A\u06A9\u0631\u0627\u0631\u06CC (Copy-Paste)\u060C \u062D\u0627\u0644\u062A\u200C\u0647\u0627\u06CC \u0645\u0631\u0632\u06CC (\u062E\u0627\u0644\u06CC\u060C \u062E\u0637\u0627\u060C \u0628\u0627\u0631\u06AF\u0630\u0627\u0631\u06CC)\u060C \u0627\u0645\u0646\u06CC\u062A (\u0628\u062F\u0648\u0646 XSS/\u062A\u0632\u0631\u06CC\u0642/\u0633\u06A9\u0631\u062A \u0647\u0627\u0631\u062F\u06A9\u062F/\u0645\u0633\u06CC\u0631 \u0646\u0627\u0627\u0645\u0646) \u0648 \u06A9\u062F \u0646\u0627\u0642\u0635 (`...` \u06CC\u0627 TODO) \u0631\u0627 \u0628\u0631\u0637\u0631\u0641 \u06A9\u0646.",
+    '6. \u062F\u0642\u06CC\u0642\u0627\u064B \u0647\u0645\u0627\u0646 \u0641\u0631\u0645\u062A JSON \u0645\u0639\u062A\u0628\u0631 `{ "reply": "...", "edits": [...], "images": [...], "deletes": [...] }` \u0631\u0627 \u0628\u0631\u06AF\u0631\u062F\u0627\u0646 \u0648 \u0622\u0631\u0627\u06CC\u0647 `images` \u0648 `deletes` \u0631\u0627 \u06A9\u0627\u0645\u0644 \u062D\u0641\u0638 \u06A9\u0646 \u062A\u0627 \u0647\u0631 \u062A\u0635\u0648\u06CC\u0631 \u0627\u0631\u062C\u0627\u0639\u200C\u0634\u062F\u0647 \u0633\u0627\u062E\u062A\u0647 \u0634\u0648\u062F \u0648 \u0647\u0631 \u0641\u0627\u06CC\u0644/\u067E\u0648\u0634\u0647 \u062D\u0630\u0641\u200C\u0634\u062F\u0647 \u0648\u0627\u0642\u0639\u0627\u064B \u062D\u0630\u0641 \u06AF\u0631\u062F\u062F.'
   ].join("\n");
 }
 function buildCouncilMergePrompt(params) {
@@ -10220,7 +11064,11 @@ ${repoCtx.text}`
    - \u0628\u0631\u0627\u06CC \u067E\u0631\u0648\u0698\u0647\u200C\u0647\u0627\u06CC \u0641\u0627\u0631\u0633\u06CC \u062D\u062A\u0645\u0627\u064B \`<html lang="fa" dir="rtl">\` \u0648 \u0641\u0648\u0646\u062A \`Vazirmatn\` (\u0627\u0632 Google Fonts) \u0631\u0627 \u0628\u0627\u0631\u06AF\u0630\u0627\u0631\u06CC \u06A9\u0646 \u0648 \u062A\u0627\u06CC\u067E\u0648\u06AF\u0631\u0627\u0641\u06CC \u062F\u0642\u06CC\u0642 (\u062A\u06CC\u062A\u0631\u0647\u0627\u06CC \u0648\u0627\u0636\u062D\u060C line-height \u0645\u0646\u0627\u0633\u0628\u060C \u06A9\u0646\u062A\u0631\u0627\u0633\u062A \u0639\u0627\u0644\u06CC) \u0628\u0633\u0627\u0632.
    - \u0628\u0631\u0627\u06CC \u067E\u0631\u0648\u0698\u0647\u200C\u0647\u0627\u06CC HTML \u0627\u0633\u062A\u0627\u062A\u06CC\u06A9 (\u0628\u062F\u0648\u0646 Vite/Next)\u060C **\u062D\u062A\u0645\u0627\u064B \u0645\u0633\u06CC\u0631 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627 \u0631\u0627 \u0646\u0633\u0628\u06CC \u0648 \u0628\u062F\u0648\u0646 \u0627\u0633\u0644\u0634 \u0627\u0628\u062A\u062F\u0627\u06CC\u06CC** \u0628\u0646\u0648\u06CC\u0633 (\u0645\u062B\u0644\u0627\u064B \`href="styles.css"\`\u060C \`src="app.js"\`\u060C \`src="images/hero.png"\` \u2014 \u0646\u0647 \`/styles.css\` \u06CC\u0627 \`/images/hero.png\`) \u062A\u0627 \u0647\u0645 \u062F\u0631 \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062E\u0644\u06CC\u060C \u0647\u0645 \u062F\u0631 \u062A\u0628 \u062C\u062F\u06CC\u062F \u0648 \u0647\u0645 \u067E\u0633 \u0627\u0632 \u062F\u0627\u0646\u0644\u0648\u062F ZIP \u06A9\u0627\u0645\u0644 \u0648 \u0628\u0627 \u0627\u0633\u062A\u0627\u06CC\u0644 \u06A9\u0627\u0645\u0644 \u0628\u0627\u0632 \u0634\u0648\u0646\u062F!
    - \u062F\u0631 \u067E\u0631\u0648\u0698\u0647\u200C\u0647\u0627\u06CC React/Vite/Next \u0645\u0648\u062C\u0648\u062F\u060C \u06A9\u0627\u0645\u067E\u0648\u0646\u0646\u062A\u200C\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC \u0645\u062A\u0646\u0627\u0633\u0628 \u0628\u0627 \u0627\u0633\u062A\u06A9 \u0648 \u0633\u0627\u062E\u062A\u0627\u0631 \u0647\u0645\u0627\u0646 \u067E\u0631\u0648\u0698\u0647 \u0631\u0627 \u0628\u0633\u0627\u0632 \u0648 \u062A\u0635\u0627\u0648\u06CC\u0631 \u0631\u0627 \u062F\u0627\u062E\u0644 \`public/images/...\` \u0630\u062E\u06CC\u0631\u0647 \u06A9\u0646.
-   - **\u062F\u0642\u062A \u06A9\u0627\u0645\u0644 \u062F\u0631 \`package.json\` \u0648 PostCSS**: \u0647\u0646\u06AF\u0627\u0645 \u0633\u0627\u062E\u062A \u06CC\u0627 \u0648\u06CC\u0631\u0627\u06CC\u0634 \`package.json\` \u0647\u0631\u06AF\u0632 \u0646\u0633\u062E\u0647 \u0633\u0627\u062E\u062A\u06AF\u06CC \u06CC\u0627 \u0622\u06CC\u0646\u062F\u0647\u200C\u0627\u06CC \u0628\u0631\u0627\u06CC \u067E\u06A9\u06CC\u062C\u200C\u0647\u0627 \u0646\u0646\u0648\u06CC\u0633 (\u0645\u062B\u0644\u0627\u064B \`lucide-react\` \u062F\u0631 \u0633\u0631\u06CC \`0.x\` \u0627\u0633\u062A \u0645\u062B\u0644 \`"^0.475.0"\` \u06CC\u0627 \`"^0.546.0"\`\u061B \`react\`/\`react-dom\` \u0628\u0631\u0627\u0628\u0631 \`"^19.0.0"\` \u06CC\u0627 \`"^18.3.1"\`\u060C \`next\` \u0628\u0631\u0627\u0628\u0631 \`"^15.1.0"\`\u060C \`tailwindcss\` \u0628\u0631\u0627\u0628\u0631 \`"^3.4.17"\` \u06CC\u0627 \`"^4.0.0"\`\u060C \`framer-motion\` \u0628\u0631\u0627\u0628\u0631 \`"^11.15.0"\`\u060C \`clsx\` \u0628\u0631\u0627\u0628\u0631 \`"^2.1.1"\`\u060C \`tailwind-merge\` \u0628\u0631\u0627\u0628\u0631 \`"^2.6.0"\`). \u0627\u06AF\u0631 \`package.json\` \u0627\u0632 \u0642\u0628\u0644 \u0648\u062C\u0648\u062F \u062F\u0627\u0631\u062F\u060C \u0646\u0633\u062E\u0647\u200C\u0647\u0627\u06CC \u0641\u0639\u0644\u06CC \u0622\u0646 \u0631\u0627 \u062F\u0633\u062A\u200C\u0646\u062E\u0648\u0631\u062F\u0647 \u062D\u0641\u0638 \u06A9\u0646. \u062F\u0631 \u067E\u0631\u0648\u0698\u0647\u200C\u0647\u0627\u06CC Next.js \u0628\u0627 Tailwind CSS **\u062D\u062A\u0645\u0627\u064B** \u0641\u0627\u06CC\u0644 \`postcss.config.js\` \u0628\u0633\u0627\u0632 (\u0628\u0631\u0627\u06CC Tailwind v3: \`tailwindcss: {}\` \u0648 \u0641\u0642\u0637 \u0627\u06AF\u0631 \`autoprefixer\` \u062F\u0631 \`package.json\` \u0647\u0633\u062A \u0622\u0646 \u0631\u0627 \u0627\u0636\u0627\u0641\u0647 \u06A9\u0646\u061B \u0628\u0631\u0627\u06CC Tailwind v4: \`"@tailwindcss/postcss": {}\`).
+   - **\u0632\u06CC\u0631\u0633\u0627\u062E\u062A \u06A9\u0627\u0645\u0644 \u0648 \u0642\u0627\u0628\u0644 \u0627\u062C\u0631\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC \u0628\u0631\u0627\u06CC \u067E\u0631\u0648\u0698\u0647\u200C\u0647\u0627\u06CC React / Vite / Next.js (\u0627\u06A9\u06CC\u062F\u0627\u064B \u0627\u062C\u0628\u0627\u0631\u06CC!):** \u0647\u0646\u06AF\u0627\u0645 \u0633\u0627\u062E\u062A \u067E\u0631\u0648\u0698\u0647 \u062C\u062F\u06CC\u062F \u06CC\u0627 \u0648\u0642\u062A\u06CC \u0647\u0646\u0648\u0632 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u067E\u0627\u06CC\u0647 \u0648\u062C\u0648\u062F \u0646\u062F\u0627\u0631\u0646\u062F\u060C **\u0647\u0631\u06AF\u0632 \u0641\u0642\u0637 \u06CC\u06A9 \u06CC\u0627 \u062F\u0648 \u06A9\u0627\u0645\u067E\u0648\u0646\u0646\u062A \u0646\u0627\u0642\u0635 \u0628\u0631\u0646\u06AF\u0631\u062F\u0627\u0646!** \u062D\u062A\u0645\u0627\u064B \u062A\u0645\u0627\u0645 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0644\u0627\u0632\u0645 \u0628\u0631\u0627\u06CC \`npm install && npm run dev\` \u0631\u0627 \u06A9\u0627\u0645\u0644 \u0628\u0633\u0627\u0632:
+     \u2022 \`.gitignore\` (\u0646\u0627\u062F\u06CC\u062F\u0647\u200C\u06AF\u0631\u0641\u062A\u0646 \`node_modules/\`, \`.next/\`, \`dist/\`, \`build/\`, \`.env*\`, \`!.env.example\`, \`.DS_Store\`, \`*.log\`).
+     \u2022 \`package.json\` \u0628\u0627 \u0627\u0633\u06A9\u0631\u06CC\u067E\u062A\u200C\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC (\`dev\`, \`build\`, \`start\` \u06CC\u0627 \`preview\`) \u0648 **\u062A\u0645\u0627\u0645** \u067E\u06A9\u06CC\u062C\u200C\u0647\u0627\u06CC import\u0634\u062F\u0647 \u062F\u0631 \u06A9\u062F (\u0647\u0631\u06AF\u0632 \u0646\u0633\u062E\u0647 \u0633\u0627\u062E\u062A\u06AF\u06CC \u06CC\u0627 \u0622\u06CC\u0646\u062F\u0647\u200C\u0627\u06CC \u0646\u0646\u0648\u06CC\u0633: \`lucide-react\` \u0633\u0631\u06CC \`^0.475.0\` \u062A\u0627 \`^0.546.0\`\u060C \`react\`/\`react-dom\` \u0628\u0631\u0627\u0628\u0631 \`^19.0.0\` \u06CC\u0627 \`^18.3.1\`\u060C \`next\` \u0628\u0631\u0627\u0628\u0631 \`^15.1.6\`\u060C \`vite\` \u0628\u0631\u0627\u0628\u0631 \`^6.0.7\`\u060C \`@vitejs/plugin-react\` \u0628\u0631\u0627\u0628\u0631 \`^4.3.4\`\u060C \`tailwindcss\` \u0628\u0631\u0627\u0628\u0631 \`^3.4.17\` \u06CC\u0627 \`^4.0.0\`\u060C \`framer-motion\` \u0628\u0631\u0627\u0628\u0631 \`^11.15.0\`\u060C \`clsx\` \u0628\u0631\u0627\u0628\u0631 \`^2.1.1\`\u060C \`tailwind-merge\` \u0628\u0631\u0627\u0628\u0631 \`^2.6.0\`\u060C \u0628\u0647 \u0647\u0645\u0631\u0627\u0647 \`typescript\` \u0648 \`@types/react\`\u060C \`@types/react-dom\`\u060C \`@types/node\` \u062F\u0631 \u067E\u0631\u0648\u0698\u0647 TypeScript). \u0627\u06AF\u0631 \`package.json\` \u0627\u0632 \u0642\u0628\u0644 \u0648\u062C\u0648\u062F \u062F\u0627\u0631\u062F\u060C \u0646\u0633\u062E\u0647\u200C\u0647\u0627\u06CC \u0641\u0639\u0644\u06CC \u0622\u0646 \u0631\u0627 \u062F\u0633\u062A\u200C\u0646\u062E\u0648\u0631\u062F\u0647 \u062D\u0641\u0638 \u06A9\u0646.
+     \u2022 \u0628\u0631\u0627\u06CC **Next.js (App Router)**: \u062D\u062A\u0645\u0627\u064B \`next.config.mjs\`\u060C \`tsconfig.json\`\u060C \`postcss.config.mjs\` (\u0628\u0631\u0627\u06CC Tailwind v4 \u0641\u0642\u0637 \`"@tailwindcss/postcss": {}\` \u0628\u0627 \`@import "tailwindcss";\` \u062F\u0631 CSS\u061B \u0628\u0631\u0627\u06CC Tailwind v3 \`tailwindcss: {}\` + \`autoprefixer: {}\` + \`tailwind.config.js\` \u0648 \`@tailwind base/components/utilities;\` \u2014 \u0647\u0631\u06AF\u0632 \u0627\u06CC\u0646 \u062F\u0648 \u0646\u0633\u062E\u0647 \u0631\u0627 \u0642\u0627\u0637\u06CC \u0646\u06A9\u0646!)\u060C \`src/app/layout.tsx\` (\u06CC\u0627 \`app/layout.tsx\`) \u0648 \`globals.css\`\u060C \u0648 **\u062D\u062A\u0645\u0627\u064B \u062F\u0627\u06CC\u0631\u06A9\u062A\u06CC\u0648 \`'use client';\`** \u062F\u0631 \u062E\u0637 \u0627\u0648\u0644 \u0647\u0631 \u06A9\u0627\u0645\u067E\u0648\u0646\u0646\u062A\u06CC \u06A9\u0647 \`useState\`/\`useEffect\`/\`onClick\` \u06CC\u0627 \`framer-motion\` \u062F\u0627\u0631\u062F (\u0627\u0645\u0627 \u0646\u0647 \u062F\u0631 \`layout.tsx\` \u062F\u0627\u0631\u0627\u06CC \`metadata\`).
+     \u2022 \u0628\u0631\u0627\u06CC **React + Vite**: \u062D\u062A\u0645\u0627\u064B \`vite.config.ts\` (\u0628\u0627 \`@vitejs/plugin-react\` \u0648 \u062F\u0631 Tailwind v4 \`@tailwindcss/vite\`)\u060C \`tsconfig.json\`\u060C \`src/vite-env.d.ts\`\u060C \u0641\u0627\u06CC\u0644 \u0631\u06CC\u0634\u0647 \`index.html\` (\u0627\u0634\u0627\u0631\u0647\u200C\u06A9\u0646\u0646\u062F\u0647 \u0628\u0647 \`/src/main.tsx\`) \u0648 \`src/main.tsx\`.
    - **\u0647\u0631\u06AF\u0632** \u0627\u0632 \u0622\u062F\u0631\u0633\u200C\u0647\u0627\u06CC \u062A\u0635\u0648\u06CC\u0631 \u062C\u0639\u0644\u06CC \u06CC\u0627 \u062E\u0627\u0631\u062C\u06CC \u0645\u062B\u0644 \`unsplash.com\`\u060C \`via.placeholder.com\`\u060C \`picsum.photos\`\u060C \`placehold.co\` \u06CC\u0627 \`lorem ipsum\` \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u0646\u06A9\u0646\u061B \u062A\u0645\u0627\u0645 \u062A\u0635\u0627\u0648\u06CC\u0631 \u0648\u0627\u0642\u0639\u06CC \u0633\u0627\u06CC\u062A \u0631\u0627 \u062E\u0648\u062F\u062A \u062F\u0631 \`images\` \u062A\u0648\u0644\u06CC\u062F \u06A9\u0646!
 3. **\u062A\u0648\u0644\u06CC\u062F \u062A\u0635\u0648\u06CC\u0631 \u0648\u0627\u0642\u0639\u06CC \u062F\u0627\u062E\u0644 \u067E\u0631\u0648\u0698\u0647 (\`images\`)**:
    - \u0647\u0631\u06AF\u0627\u0647 \u0633\u0627\u062E\u062A \u0648\u0628\u0633\u0627\u06CC\u062A\u060C \u0644\u0646\u062F\u06CC\u0646\u06AF\u060C \u0641\u0631\u0648\u0634\u06AF\u0627\u0647\u060C \u0646\u0645\u0648\u0646\u0647\u200C\u06A9\u0627\u0631 \u06CC\u0627 \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u06A9\u0627\u0631\u0628\u0631 \u0628\u0647 \u062A\u0635\u0648\u06CC\u0631 \u0646\u06CC\u0627\u0632 \u062F\u0627\u0631\u062F (\u0645\u062B\u0644 \u0628\u0646\u0631 Hero\u060C \u0639\u06A9\u0633 \u0645\u062D\u0635\u0648\u0644\u0627\u062A\u060C \u06A9\u0627\u0648\u0631 \u0628\u0644\u0627\u06AF\u060C \u067E\u0633\u200C\u0632\u0645\u06CC\u0646\u0647\u060C \u0622\u0648\u0627\u062A\u0627\u0631\u060C \u0644\u0648\u06AF\u0648/\u062A\u0635\u0648\u06CC\u0631\u0633\u0627\u0632\u06CC \u0627\u062E\u062A\u0635\u0627\u0635\u06CC)\u060C **\u0647\u0645\u0647 \u062A\u0635\u0627\u0648\u06CC\u0631 \u0645\u0648\u0631\u062F\u0646\u06CC\u0627\u0632** \u0631\u0627 \u062F\u0631 \u0622\u0631\u0627\u06CC\u0647 \`images\` \u0628\u0631\u06AF\u0631\u062F\u0627\u0646 (\u0645\u062D\u062F\u0648\u062F\u06CC\u062A \u0645\u0635\u0646\u0648\u0639\u06CC \u062A\u0639\u062F\u0627\u062F \u0648\u062C\u0648\u062F \u0646\u062F\u0627\u0631\u062F)\u061B \u0633\u0631\u0648\u0631 \u0628\u0647\u200C\u0635\u0648\u0631\u062A \u062E\u0648\u062F\u06A9\u0627\u0631 \u0647\u0645\u0647 \u0631\u0627 \u0627\u0632 \u0637\u0631\u06CC\u0642 \u06A9\u0644\u06CC\u062F\u0647\u0627\u06CC \u062A\u0635\u0648\u06CC\u0631\u0633\u0627\u0632 \u062A\u0646\u0638\u06CC\u0645\u200C\u0634\u062F\u0647 \u062A\u0648\u0633\u0637 \u06A9\u0627\u0631\u0628\u0631 (\u062D\u062A\u06CC \u0627\u06AF\u0631 \u0645\u062F\u0644 \u0641\u0639\u0644\u06CC \u06A9\u062F\u0646\u0648\u06CC\u0633\u06CC \u0645\u062A\u0646\u06CC \u0628\u0627\u0634\u062F) \u062A\u0648\u0644\u06CC\u062F \u06A9\u0631\u062F\u0647 \u0648 \u062F\u0642\u06CC\u0642\u0627\u064B \u062F\u0631 \`path\` \u0645\u0634\u062E\u0635\u200C\u0634\u062F\u0647 \u0630\u062E\u06CC\u0631\u0647 \u0645\u06CC\u200C\u06A9\u0646\u062F.
@@ -10293,6 +11141,30 @@ ${contextSections}`;
     let modelsUsed = [];
     let pipelineMode = "single_ai_direct";
     let draftCount = 1;
+    const runStageTwoWithFailover = async (preferredCfg, prompt, timeoutMs) => {
+      const ordered = [
+        { label: "primary", cfg: preferredCfg },
+        ...candidates.filter((c) => c.cfg.apiKey !== preferredCfg.apiKey || c.cfg.model !== preferredCfg.model || c.cfg.provider !== preferredCfg.provider)
+      ];
+      let lastErr = null;
+      for (const entry of ordered) {
+        try {
+          const text = await runSingleAIText({
+            config: entry.cfg,
+            systemInstruction,
+            messages: [{ role: "user", content: prompt }],
+            jsonMode: true,
+            timeoutMs
+          });
+          clearCandidateCooldown(entry.cfg);
+          return text;
+        } catch (err) {
+          lastErr = err;
+          markCandidateCooldown(entry.cfg, err);
+        }
+      }
+      throw lastErr instanceof Error ? lastErr : new Error("\u0645\u0631\u062D\u0644\u0647 \u062F\u0648\u0645 \u0628\u0627 \u0647\u06CC\u0686\u200C\u06A9\u062F\u0627\u0645 \u0627\u0632 \u06A9\u0644\u06CC\u062F\u0647\u0627\u06CC \u0635\u0641 \u062A\u06A9\u0645\u06CC\u0644 \u0646\u0634\u062F.");
+    };
     if (wantCouncil) {
       const targetDrafts = Math.min(3, candidates.length);
       const drafts = [];
@@ -10347,13 +11219,11 @@ ${contextSections}`;
         draftCount = drafts.length;
         modelsUsed = drafts.map((d) => d.label);
         try {
-          const mergedRaw = await runSingleAIText({
-            config: bestFallback.cfg,
-            systemInstruction,
-            messages: [{ role: "user", content: mergePrompt }],
-            jsonMode: true,
-            timeoutMs: 15e4
-          });
+          const mergedRaw = await runStageTwoWithFailover(
+            bestFallback.cfg,
+            mergePrompt,
+            15e4
+          );
           const merged = extractEditorPayload(mergedRaw);
           if (!anyDraftHasEdits || merged.edits.length > 0 || merged.deletes.length > 0) {
             finalPayload = {
@@ -10391,22 +11261,15 @@ ${contextSections}`;
         modelsUsed = [drafts[0].label];
         if (deepReview && drafts[0].edits.length > 0) {
           try {
-            const refinedRaw = await runSingleAIText({
-              config: drafts[0].cfg,
-              systemInstruction,
-              messages: [
-                {
-                  role: "user",
-                  content: buildSelfReviewPrompt({
-                    userRequest: effectiveUserRequest,
-                    draft: finalPayload,
-                    activeSkillNames: skillsContext.activeSkillNames
-                  })
-                }
-              ],
-              jsonMode: true,
-              timeoutMs: 12e4
-            });
+            const refinedRaw = await runStageTwoWithFailover(
+              drafts[0].cfg,
+              buildSelfReviewPrompt({
+                userRequest: effectiveUserRequest,
+                draft: finalPayload,
+                activeSkillNames: skillsContext.activeSkillNames
+              }),
+              12e4
+            );
             const refined = extractEditorPayload(refinedRaw);
             if (refined.edits.length > 0 || refined.deletes.length > 0) {
               finalPayload = {
@@ -10454,22 +11317,15 @@ ${contextSections}`;
       pipelineMode = "single_ai_direct";
       if (deepReview && winner.payload.edits.length > 0) {
         try {
-          const refinedRaw = await runSingleAIText({
-            config: winner.cfg,
-            systemInstruction,
-            messages: [
-              {
-                role: "user",
-                content: buildSelfReviewPrompt({
-                  userRequest: effectiveUserRequest,
-                  draft: winner.payload,
-                  activeSkillNames: skillsContext.activeSkillNames
-                })
-              }
-            ],
-            jsonMode: true,
-            timeoutMs: 12e4
-          });
+          const refinedRaw = await runStageTwoWithFailover(
+            winner.cfg,
+            buildSelfReviewPrompt({
+              userRequest: effectiveUserRequest,
+              draft: winner.payload,
+              activeSkillNames: skillsContext.activeSkillNames
+            }),
+            12e4
+          );
           const refined = extractEditorPayload(refinedRaw);
           if (refined.edits.length > 0 || refined.deletes.length > 0) {
             finalPayload = {
@@ -10482,6 +11338,70 @@ ${contextSections}`;
           }
         } catch {
         }
+      }
+    }
+    if (finalPayload.edits.length > 0) {
+      let existingPkgRaw;
+      const diskExistingPaths = [
+        ...repoCtx.referencedFiles || [],
+        ...repoCtx.omittedFiles || []
+      ];
+      if (repoId) {
+        const probeCandidates = [
+          ".gitignore",
+          "package.json",
+          "tsconfig.json",
+          "next.config.js",
+          "next.config.mjs",
+          "next.config.ts",
+          "next.config.cjs",
+          "vite.config.js",
+          "vite.config.mjs",
+          "vite.config.ts",
+          "vite.config.cjs",
+          "postcss.config.js",
+          "postcss.config.mjs",
+          "postcss.config.cjs",
+          "postcss.config.ts",
+          "tailwind.config.js",
+          "tailwind.config.mjs",
+          "tailwind.config.cjs",
+          "tailwind.config.ts",
+          "index.html",
+          "src/vite-env.d.ts"
+        ];
+        await Promise.all(
+          probeCandidates.map(async (rel) => {
+            try {
+              const safePath = resolveSafeFileInRepo(repoId, rel);
+              await fs6.access(safePath.filePath);
+              diskExistingPaths.push(rel);
+              if (rel === "package.json") {
+                existingPkgRaw = await fs6.readFile(safePath.filePath, "utf-8");
+              }
+            } catch {
+            }
+          })
+        );
+      }
+      const scaffolded = ensureRunnableProjectFiles({
+        edits: finalPayload.edits,
+        existingPaths: diskExistingPaths,
+        existingPackageJson: existingPkgRaw,
+        projectName
+      });
+      finalPayload.edits = scaffolded.edits;
+      if (scaffolded.addedFiles.length > 0 || scaffolded.fixedFiles.length > 0) {
+        const notes = [];
+        if (scaffolded.addedFiles.length > 0) {
+          notes.push(`\u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0632\u06CC\u0631\u0633\u0627\u062E\u062A\u06CC \u062C\u0627\u0627\u0641\u062A\u0627\u062F\u0647 \u0628\u0631\u0627\u06CC \u0627\u062C\u0631\u0627\u06CC \u0628\u06CC\u200C\u062E\u0637\u0627 \u0627\u0636\u0627\u0641\u0647 \u0634\u062F: ${scaffolded.addedFiles.join("\u060C ")}`);
+        }
+        if (scaffolded.fixedFiles.length > 0) {
+          notes.push(`\u0627\u0635\u0644\u0627\u062D \u062E\u0648\u062F\u06A9\u0627\u0631 \u0628\u0631\u0627\u06CC \u0633\u0627\u0632\u06AF\u0627\u0631\u06CC \u0627\u062C\u0631\u0627: ${scaffolded.fixedFiles.join("\u060C ")}`);
+        }
+        finalPayload.reply = `${finalPayload.reply}
+
+${notes.join(" | ")}`;
       }
     }
     if (repoId && finalPayload.edits.length > 0) {
@@ -11186,7 +12106,7 @@ ${mode === "update" ? "\n\u062D\u0627\u0644\u062A \u0628\u0647\u200C\u0631\u0648
             "\u0634\u0631\u0637 \u062A\u0633\u062A \u0648\u0627\u0642\u0639\u06CC \u062F\u0631 \u0645\u0648\u0628\u0627\u06CC\u0644/\u062F\u0633\u06A9\u062A\u0627\u067E \u06CC\u0627 \u0635\u062D\u062A \u0639\u0645\u0644\u06A9\u0631\u062F"
           ],
           "targetFiles": ["\u0645\u0633\u06CC\u0631 \u0648\u0627\u0642\u0639\u06CC \u0641\u0627\u06CC\u0644 \u0627\u0632 \u0631\u06CC\u067E\u0627\u0632\u06CC\u062A\u0648\u0631\u06CC \u06CC\u0627 \u0645\u0633\u06CC\u0631 \u0627\u0633\u062A\u0627\u0646\u062F\u0627\u0631\u062F \u0645\u0637\u0627\u0628\u0642 \u0627\u0633\u062A\u06A9 \u0648\u0627\u0642\u0639\u06CC"],
-          "prompt": "\u067E\u0631\u0627\u0645\u067E\u062A \u0628\u0633\u06CC\u0627\u0631 \u062F\u0642\u06CC\u0642\u060C \u0627\u062E\u062A\u0635\u0627\u0635\u06CC \u0648 \u0622\u0645\u0627\u062F\u0647 \u0627\u062C\u0631\u0627 \u0634\u0627\u0645\u0644:\\n1) \u062E\u0648\u0627\u0633\u062A\u0647\u200C\u0647\u0627 \u0648 \u062C\u0632\u0626\u06CC\u0627\u062A \u062F\u0642\u06CC\u0642 \u0647\u062F\u0641 \u06A9\u0627\u0631\u0628\u0631 \u0645\u0631\u0628\u0648\u0637 \u0628\u0647 \u0647\u0645\u06CC\u0646 \u0645\u0631\u062D\u0644\u0647\\n2) \u0627\u0633\u062A\u06A9 \u0627\u062C\u0628\u0627\u0631\u06CC \u067E\u0631\u0648\u0698\u0647 (\u0628\u062F\u0648\u0646 \u062A\u0646\u0632\u0644 \u0628\u0647 HTML/CSS \u062E\u0627\u0645 \u062F\u0631 \u067E\u0631\u0648\u0698\u0647\u200C\u0647\u0627\u06CC React/Next.js)\\n3) \u0627\u0633\u06A9\u06CC\u0644\u200C\u0647\u0627\u06CC \u0641\u0639\u0627\u0644 (\u062F\u0631 \u0635\u0648\u0631\u062A \u0648\u062C\u0648\u062F) \u0648 \u0627\u0633\u062A\u0627\u0646\u062F\u0627\u0631\u062F \u0637\u0631\u0627\u062D\u06CC Anti-AI-Slop\\n4) \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC\u06CC \u06A9\u0647 \u0628\u0627\u06CC\u062F \u0633\u0627\u062E\u062A\u0647 \u06CC\u0627 \u0648\u06CC\u0631\u0627\u06CC\u0634 \u0634\u0648\u0646\u062F \u0648 \u0645\u0646\u0637\u0642 \u06A9\u0627\u0645\u0644 \u062A\u0639\u0627\u0645\u0644\u0627\u062A/\u062D\u0627\u0644\u0627\u062A \u062E\u0637\u0627/\u062D\u0627\u0644\u0627\u062A \u062E\u0627\u0644\u06CC\\n5) \u062C\u0632\u0626\u06CC\u0627\u062A \u0631\u0633\u067E\u0627\u0646\u0633\u06CC\u0648 \u0628\u062F\u0648\u0646 \u062D\u0630\u0641 \u0642\u0627\u0628\u0644\u06CC\u062A \u0648 \u0627\u0646\u06CC\u0645\u06CC\u0634\u0646\u200C\u0647\u0627\u06CC \u0647\u062F\u0641\u0645\u0646\u062F\\n6) \u0646\u062D\u0648\u0647 \u062A\u0633\u062A \u0648 \u0631\u0627\u0633\u062A\u06CC\u200C\u0622\u0632\u0645\u0627\u06CC\u06CC \u0646\u0647\u0627\u06CC\u06CC",
+          "prompt": "\u067E\u0631\u0627\u0645\u067E\u062A \u0628\u0633\u06CC\u0627\u0631 \u062F\u0642\u06CC\u0642\u060C \u0627\u062E\u062A\u0635\u0627\u0635\u06CC \u0648 \u0622\u0645\u0627\u062F\u0647 \u0627\u062C\u0631\u0627 \u0634\u0627\u0645\u0644:\\n1) \u062E\u0648\u0627\u0633\u062A\u0647\u200C\u0647\u0627 \u0648 \u062C\u0632\u0626\u06CC\u0627\u062A \u062F\u0642\u06CC\u0642 \u0647\u062F\u0641 \u06A9\u0627\u0631\u0628\u0631 \u0645\u0631\u0628\u0648\u0637 \u0628\u0647 \u0647\u0645\u06CC\u0646 \u0645\u0631\u062D\u0644\u0647\\n2) \u0627\u0633\u062A\u06A9 \u0627\u062C\u0628\u0627\u0631\u06CC \u067E\u0631\u0648\u0698\u0647 (\u0628\u062F\u0648\u0646 \u062A\u0646\u0632\u0644 \u0628\u0647 HTML/CSS \u062E\u0627\u0645 \u062F\u0631 \u067E\u0631\u0648\u0698\u0647\u200C\u0647\u0627\u06CC React/Next.js)\\n3) \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0632\u06CC\u0631\u0633\u0627\u062E\u062A\u06CC \u0627\u062C\u0628\u0627\u0631\u06CC \u062F\u0631 \u0645\u0631\u0627\u062D\u0644 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC (.gitignore\u060C package.json \u0628\u0627 \u0646\u0633\u062E\u0647\u200C\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC \u0648 scripts \u0635\u062D\u06CC\u062D\u060C tsconfig.json\u060C next.config.mjs/vite.config.ts\u060C postcss.config.mjs \u0645\u062A\u0646\u0627\u0633\u0628 \u0628\u0627 \u0646\u0633\u062E\u0647 Tailwind\u060C index.html \u062F\u0631 Vite\u060C \u0648 \u062F\u0627\u06CC\u0631\u06A9\u062A\u06CC\u0648 'use client' \u062F\u0631 \u06A9\u0627\u0645\u067E\u0648\u0646\u0646\u062A\u200C\u0647\u0627\u06CC \u062A\u0639\u0627\u0645\u0644\u06CC Next.js)\\n4) \u0627\u0633\u06A9\u06CC\u0644\u200C\u0647\u0627\u06CC \u0641\u0639\u0627\u0644 (\u062F\u0631 \u0635\u0648\u0631\u062A \u0648\u062C\u0648\u062F) \u0648 \u0627\u0633\u062A\u0627\u0646\u062F\u0627\u0631\u062F \u0637\u0631\u0627\u062D\u06CC Anti-AI-Slop\\n5) \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC\u06CC \u06A9\u0647 \u0628\u0627\u06CC\u062F \u0633\u0627\u062E\u062A\u0647 \u06CC\u0627 \u0648\u06CC\u0631\u0627\u06CC\u0634 \u0634\u0648\u0646\u062F \u0648 \u0645\u0646\u0637\u0642 \u06A9\u0627\u0645\u0644 \u062A\u0639\u0627\u0645\u0644\u0627\u062A/\u062D\u0627\u0644\u0627\u062A \u062E\u0637\u0627/\u062D\u0627\u0644\u0627\u062A \u062E\u0627\u0644\u06CC\\n6) \u062C\u0632\u0626\u06CC\u0627\u062A \u0631\u0633\u067E\u0627\u0646\u0633\u06CC\u0648 \u0628\u062F\u0648\u0646 \u062D\u0630\u0641 \u0642\u0627\u0628\u0644\u06CC\u062A \u0648 \u0627\u0646\u06CC\u0645\u06CC\u0634\u0646\u200C\u0647\u0627\u06CC \u0647\u062F\u0641\u0645\u0646\u062F\\n7) \u0646\u062D\u0648\u0647 \u062A\u0633\u062A \u0648 \u0631\u0627\u0633\u062A\u06CC\u200C\u0622\u0632\u0645\u0627\u06CC\u06CC \u0646\u0647\u0627\u06CC\u06CC (npm install \u0648 npm run dev \u0628\u062F\u0648\u0646 \u062E\u0637\u0627)",
           "commitMessage": "feat: concise english commit message",
           "done": false
         }
@@ -12934,7 +13854,7 @@ async function POST24(req) {
           autoSync: false
         }),
         auditRepoCode(repoId).catch(() => null),
-        getRepoWorkingTreeChanges(repoId).catch(() => ({
+        getRepoWorkingTreeChanges(repoId, { skipHeadHash: true }).catch(() => ({
           modifiedFiles: [],
           isGitRepo: false
         }))
@@ -13063,7 +13983,8 @@ ${repoCtx.text}` : ""
       systemInstruction,
       messages: [{ role: "user", content: userPrompt }],
       jsonMode: true,
-      allowCouncil: true
+      allowCouncil: true,
+      timeoutMs: 55e3
     });
     const parsed = parseJsonFromAI(result.text);
     if (!parsed?.critique || !Array.isArray(parsed.issues)) {
@@ -13999,6 +14920,8 @@ function buildSafeChildEnv(port) {
     PORT: String(port),
     HOST: "127.0.0.1",
     HOSTNAME: "127.0.0.1",
+    BROWSER: "none",
+    EXPO_NO_TELEMETRY: "1",
     NODE_ENV: "development",
     NEXT_TELEMETRY_DISABLED: "1"
   };
@@ -14107,10 +15030,26 @@ function getActivePreviewProxyTarget(repoId) {
 async function detectRepoPreviewConfig(repoId) {
   const repoDir = resolveSafeRepoDir(repoId);
   await fs9.access(repoDir);
-  const pkgPath = path9.join(repoDir, "package.json");
+  let appRoot = ".";
+  let appDir = repoDir;
+  const rootHasPkg = await exists(path9.join(repoDir, "package.json"));
+  const rootHasIndex = await exists(path9.join(repoDir, "index.html"));
+  const rootHasPubspec = await exists(path9.join(repoDir, "pubspec.yaml"));
+  if (!rootHasPkg && !rootHasIndex && !rootHasPubspec) {
+    for (const sub of ["frontend", "client", "web", "app"]) {
+      const candidateDir = path9.join(repoDir, sub);
+      if (await isDirectory(candidateDir) && (await exists(path9.join(candidateDir, "package.json")) || await exists(path9.join(candidateDir, "index.html")) || await exists(path9.join(candidateDir, "pubspec.yaml")))) {
+        appRoot = sub;
+        appDir = candidateDir;
+        break;
+      }
+    }
+  }
+  const pkgPath = path9.join(appDir, "package.json");
   const hasPackageJson = await exists(pkgPath);
-  const hasNodeModules = await isDirectory(path9.join(repoDir, "node_modules"));
-  const hasEnvExample = await exists(path9.join(repoDir, ".env.example")) || await exists(path9.join(repoDir, ".env.local.example"));
+  const hasNodeModules = await isDirectory(path9.join(appDir, "node_modules"));
+  const hasEnvExample = await exists(path9.join(appDir, ".env.example")) || await exists(path9.join(appDir, ".env.local.example"));
+  const hasPubspec = await exists(path9.join(appDir, "pubspec.yaml"));
   let scripts = {};
   let allDeps = {};
   if (hasPackageJson) {
@@ -14127,12 +15066,14 @@ async function detectRepoPreviewConfig(repoId) {
   }
   let staticRoot = null;
   let staticHtmlRequiresBuild = false;
-  for (const candidate of ["dist", "out", "build", ".", "public"]) {
-    const dir = candidate === "." ? repoDir : path9.join(repoDir, candidate);
+  const staticCandidates = hasPubspec ? ["build/web", "web", "dist", "out", "build", ".", "public"] : ["dist", "out", "build", ".", "public"];
+  for (const candidate of staticCandidates) {
+    const dir = candidate === "." ? appDir : path9.join(appDir, candidate);
     const indexHtmlPath = path9.join(dir, "index.html");
     if (await exists(indexHtmlPath)) {
-      staticRoot = candidate;
-      if (candidate === "." || candidate === "public") {
+      const relRoot = appRoot === "." ? candidate : candidate === "." ? appRoot : path9.posix.join(appRoot, candidate);
+      staticRoot = relRoot;
+      if (candidate === "." || candidate === "public" || candidate === "web") {
         const html = await fs9.readFile(indexHtmlPath, "utf-8").catch(() => "");
         if (/<script[^>]+src=["'][^"']*\.(?:tsx?|jsx)["']/i.test(html)) {
           staticHtmlRequiresBuild = true;
@@ -14141,39 +15082,54 @@ async function detectRepoPreviewConfig(repoId) {
       break;
     }
   }
-  const isNext = Boolean(allDeps.next || await exists(path9.join(repoDir, "next.config.ts")) || await exists(path9.join(repoDir, "next.config.mjs")) || await exists(path9.join(repoDir, "next.config.js")));
-  const isVite = Boolean(allDeps.vite || await exists(path9.join(repoDir, "vite.config.ts")) || await exists(path9.join(repoDir, "vite.config.js")));
+  const isNext = Boolean(
+    allDeps.next || await exists(path9.join(appDir, "next.config.ts")) || await exists(path9.join(appDir, "next.config.mts")) || await exists(path9.join(appDir, "next.config.mjs")) || await exists(path9.join(appDir, "next.config.js")) || await exists(path9.join(appDir, "next.config.cjs"))
+  );
+  const isVite = Boolean(
+    allDeps.vite || await exists(path9.join(appDir, "vite.config.ts")) || await exists(path9.join(appDir, "vite.config.mts")) || await exists(path9.join(appDir, "vite.config.mjs")) || await exists(path9.join(appDir, "vite.config.js")) || await exists(path9.join(appDir, "vite.config.cjs"))
+  );
+  const isExpo = Boolean(allDeps.expo || allDeps["react-native-web"] || allDeps["expo-router"]);
   const isExpress = Boolean(allDeps.express);
   const isCra = Boolean(allDeps["react-scripts"]);
+  const hasManifest = await exists(path9.join(appDir, "public", "manifest.webmanifest")) || await exists(path9.join(appDir, "public", "manifest.json")) || await exists(path9.join(appDir, "manifest.webmanifest")) || await exists(path9.join(appDir, "manifest.json"));
+  const isPwa = Boolean(
+    hasManifest || allDeps["vite-plugin-pwa"] || allDeps["next-pwa"] || allDeps["@serwist/next"]
+  );
   let framework = "unknown";
   let frameworkLabel = "\u0633\u0627\u062E\u062A\u0627\u0631 \u0639\u0645\u0648\u0645\u06CC / \u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u0628\u0631\u0631\u0633\u06CC";
   if (isNext) {
     framework = "nextjs";
-    frameworkLabel = "Next.js";
+    frameworkLabel = isPwa ? "Next.js (PWA)" : "Next.js";
+  } else if (isExpo) {
+    framework = "expo-web";
+    frameworkLabel = "Expo / React Native (Mobile + Web)";
+  } else if (hasPubspec) {
+    framework = "flutter-web";
+    frameworkLabel = "Flutter (Mobile + Web)";
   } else if (isVite && isExpress) {
     framework = "vite";
-    frameworkLabel = "Vite + Express";
+    frameworkLabel = isPwa ? "Vite + Express (PWA)" : "Vite + Express";
   } else if (isVite) {
     framework = "vite";
-    frameworkLabel = "Vite / React";
+    frameworkLabel = isPwa ? "Vite / React (PWA)" : "Vite / React";
   } else if (isCra) {
     framework = "react-cra";
-    frameworkLabel = "Create React App";
+    frameworkLabel = isPwa ? "Create React App (PWA)" : "Create React App";
   } else if (isExpress) {
     framework = "express-node";
     frameworkLabel = "Node.js / Express";
   } else if (staticRoot) {
     framework = "static-html";
-    frameworkLabel = "HTML / CSS / JS \u0627\u0633\u062A\u0627\u062A\u06CC\u06A9";
+    frameworkLabel = isPwa ? "\u0648\u0628\u200C\u0633\u0627\u06CC\u062A PWA \u0627\u0633\u062A\u0627\u062A\u06CC\u06A9" : "HTML / CSS / JS \u0627\u0633\u062A\u0627\u062A\u06CC\u06A9";
   }
   const canRunDevServer = Boolean(
-    hasPackageJson && (scripts.dev || scripts.start || scripts.preview)
+    hasPackageJson && (scripts.dev || scripts.web || scripts.start || scripts.preview)
   );
   const canRunBuild = Boolean(hasPackageJson && scripts.build);
   let recommendedMode = "none";
-  if (canRunDevServer && (framework === "vite" || framework === "nextjs" || framework === "react-cra")) {
+  if (canRunDevServer && (framework === "vite" || framework === "nextjs" || framework === "react-cra" || framework === "expo-web")) {
     recommendedMode = "dev_server";
-  } else if (staticRoot && !staticHtmlRequiresBuild && (framework === "static-html" || staticRoot !== "." && staticRoot !== "public")) {
+  } else if (staticRoot && !staticHtmlRequiresBuild && (framework === "static-html" || framework === "flutter-web" || staticRoot !== "." && staticRoot !== "public")) {
     recommendedMode = "static";
   } else if (canRunDevServer) {
     recommendedMode = "dev_server";
@@ -14185,6 +15141,8 @@ async function detectRepoPreviewConfig(repoId) {
     frameworkLabel,
     recommendedMode,
     staticRoot,
+    appRoot,
+    isPwa,
     hasPackageJson,
     hasNodeModules,
     hasEnvExample,
@@ -14248,6 +15206,49 @@ function extractMissingPackageVersions(logLines) {
   }
   return [...found];
 }
+var NODE_BUILTINS = /* @__PURE__ */ new Set([
+  "fs",
+  "path",
+  "http",
+  "https",
+  "os",
+  "crypto",
+  "url",
+  "util",
+  "stream",
+  "events",
+  "buffer",
+  "net",
+  "tls",
+  "zlib",
+  "child_process",
+  "assert",
+  "readline",
+  "querystring"
+]);
+function extractMissingModulesFromLogs(logLines) {
+  const found = /* @__PURE__ */ new Set();
+  const text = logLines.join("\n");
+  const patterns = [
+    /Cannot find module\s+['"]([^'"]+)['"]/gi,
+    /Can't resolve\s+['"]([^'"]+)['"]/gi,
+    /Failed to resolve import\s+['"]([^'"]+)['"]/gi
+  ];
+  for (const re of patterns) {
+    let match;
+    while ((match = re.exec(text)) !== null) {
+      const spec = match[1].trim();
+      if (!spec || spec.startsWith(".") || spec.startsWith("/") || spec.startsWith("@/") || spec.startsWith("~/") || spec.startsWith("node:")) {
+        continue;
+      }
+      const pkg = spec.startsWith("@") ? spec.split("/").slice(0, 2).join("/") : spec.split("/")[0];
+      if (!NODE_BUILTINS.has(pkg) && isValidNpmPackageName(pkg)) {
+        found.add(pkg);
+      }
+    }
+  }
+  return [...found];
+}
 function isPeerDepConflict(logLines) {
   const text = logLines.join("\n");
   return /ERESOLVE|unable to resolve dependency tree|peer dep/i.test(text);
@@ -14255,6 +15256,7 @@ function isPeerDepConflict(logLines) {
 async function hasRequiredFrameworkBin(repoDir, framework) {
   if (framework === "nextjs") return exists(path9.join(repoDir, "node_modules", ".bin", "next"));
   if (framework === "vite") return exists(path9.join(repoDir, "node_modules", ".bin", "vite"));
+  if (framework === "expo-web") return exists(path9.join(repoDir, "node_modules", ".bin", "expo"));
   if (framework === "react-cra") {
     return exists(path9.join(repoDir, "node_modules", ".bin", "react-scripts"));
   }
@@ -14338,7 +15340,7 @@ function resolveLiveHealthCheckPort(state) {
   if (state.status !== "running" || state.mode !== "dev_server") return null;
   return state.port && state.port > 0 ? state.port : null;
 }
-function waitForHttpReady(port, timeoutMs = 4e4, shouldAbort) {
+function waitForHttpReady(port, timeoutMs = 4e4, shouldAbort, probePath = "/") {
   const start = Date.now();
   return new Promise((resolve) => {
     const attempt = () => {
@@ -14362,7 +15364,7 @@ function waitForHttpReady(port, timeoutMs = 4e4, shouldAbort) {
         setTimeout(attempt, 600);
       };
       const req = http.get(
-        { host: "127.0.0.1", port, path: "/", timeout: Math.min(1e4, remaining) },
+        { host: "127.0.0.1", port, path: probePath, timeout: Math.min(1e4, remaining) },
         (res) => {
           res.resume();
           if (settled) return;
@@ -14406,13 +15408,76 @@ function fetchLocalUrl(port, reqPath, timeoutMs = 5e3) {
     });
   });
 }
-async function runRepoHealthChecks(repoId, livePort) {
+async function repairRepoInfrastructure(repoId) {
   const repoDir = resolveSafeRepoDir(repoId);
   const detection = await detectRepoPreviewConfig(repoId);
+  const appDir = detection.appRoot && detection.appRoot !== "." ? path9.join(repoDir, detection.appRoot) : repoDir;
+  const IGNORED = /* @__PURE__ */ new Set(["node_modules", ".git", ".next", "dist", "out", "build", ".turbo"]);
+  const existingPaths = [];
+  const edits = [];
+  let existingPackageJson;
+  async function walk(dir, rel, depth) {
+    if (depth > 4 || existingPaths.length > 400) return;
+    const entries = await fs9.readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (entry.isSymbolicLink() || IGNORED.has(entry.name)) continue;
+      const full = path9.join(dir, entry.name);
+      const nextRel = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        await walk(full, nextRel, depth + 1);
+      } else if (entry.isFile()) {
+        existingPaths.push(nextRel);
+        if (nextRel === "package.json") {
+          existingPackageJson = await fs9.readFile(full, "utf-8").catch(() => void 0);
+        } else if (/\.(css|tsx|jsx)$/i.test(nextRel) && !nextRel.startsWith("public/") && edits.length < 40) {
+          const st = await fs9.stat(full).catch(() => null);
+          if (st && st.size <= 12e4) {
+            const content = await fs9.readFile(full, "utf-8").catch(() => null);
+            if (content !== null) {
+              edits.push({ path: nextRel, summary: "", content });
+            }
+          }
+        }
+      }
+    }
+  }
+  await walk(appDir, "", 0);
+  const originalByPath = new Map(edits.map((e) => [e.path, e.content]));
+  const result = ensureRunnableProjectFiles({
+    edits,
+    existingPaths,
+    existingPackageJson,
+    projectName: path9.basename(repoDir)
+  });
+  const writtenAdded = [];
+  const writtenFixed = [];
+  for (const edit of result.edits) {
+    const isAdded = result.addedFiles.includes(edit.path);
+    const isFixed = result.fixedFiles.includes(edit.path);
+    if (!isAdded && !isFixed) continue;
+    const prev = originalByPath.get(edit.path);
+    if (!isAdded && prev === edit.content) continue;
+    const target = path9.resolve(appDir, edit.path);
+    if (target !== appDir && !target.startsWith(appDir + path9.sep)) continue;
+    await fs9.mkdir(path9.dirname(target), { recursive: true });
+    await fs9.writeFile(target, edit.content, "utf-8");
+    if (isAdded) writtenAdded.push(edit.path);
+    else writtenFixed.push(edit.path);
+  }
+  return {
+    addedFiles: writtenAdded,
+    fixedFiles: writtenFixed,
+    framework: result.framework
+  };
+}
+async function runRepoHealthChecks(repoId, livePort, probePath = "/") {
+  const repoDir = resolveSafeRepoDir(repoId);
+  const detection = await detectRepoPreviewConfig(repoId);
+  const appDir = detection.appRoot && detection.appRoot !== "." ? path9.join(repoDir, detection.appRoot) : repoDir;
   const checks = [];
   if (detection.hasPackageJson) {
     try {
-      const parsed = JSON.parse(await fs9.readFile(path9.join(repoDir, "package.json"), "utf-8"));
+      const parsed = JSON.parse(await fs9.readFile(path9.join(appDir, "package.json"), "utf-8"));
       checks.push({
         id: "pkg-json",
         label: "\u0633\u0627\u062E\u062A\u0627\u0631 package.json",
@@ -14433,6 +15498,13 @@ async function runRepoHealthChecks(repoId, livePort) {
       label: "\u0641\u0627\u06CC\u0644 \u0648\u0631\u0648\u062F \u0627\u0633\u062A\u0627\u062A\u06CC\u06A9",
       status: "pass",
       detail: `\u0641\u0627\u06CC\u0644 ${detection.staticRoot === "." ? "index.html" : `${detection.staticRoot}/index.html`} \u06CC\u0627\u0641\u062A \u0634\u062F \u0648 \u0622\u0645\u0627\u062F\u0647 \u0646\u0645\u0627\u06CC\u0634 \u0627\u0633\u062A.`
+    });
+  } else if (detection.framework === "flutter-web") {
+    checks.push({
+      id: "flutter-entry",
+      label: "\u067E\u0631\u0648\u0698\u0647 \u0645\u0648\u0628\u0627\u06CC\u0644 Flutter",
+      status: "warn",
+      detail: "\u0641\u0627\u06CC\u0644 pubspec.yaml \u0634\u0646\u0627\u0633\u0627\u06CC\u06CC \u0634\u062F. \u0628\u0631\u0627\u06CC \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0645\u0633\u062A\u0642\u06CC\u0645 \u0648\u0628\u060C \u062E\u0631\u0648\u062C\u06CC build/web \u06CC\u0627 \u0627\u062C\u0631\u0627\u06CC flutter run -d chrome \u0644\u0627\u0632\u0645 \u0627\u0633\u062A."
     });
   } else {
     checks.push({
@@ -14477,8 +15549,29 @@ async function runRepoHealthChecks(repoId, livePort) {
       console.warn(`[repoPreview] html asset check skipped for ${repoId}:`, err instanceof Error ? err.message : err);
     }
   }
+  if (detection.isPwa) {
+    const manifestPath = [
+      path9.join(appDir, "public", "manifest.webmanifest"),
+      path9.join(appDir, "public", "manifest.json"),
+      path9.join(appDir, "manifest.webmanifest"),
+      path9.join(appDir, "manifest.json")
+    ];
+    let foundManifest = false;
+    for (const mp of manifestPath) {
+      if (await exists(mp)) {
+        foundManifest = true;
+        break;
+      }
+    }
+    checks.push({
+      id: "pwa-check",
+      label: "\u0622\u0645\u0627\u062F\u06AF\u06CC PWA (\u0642\u0627\u0628\u0644 \u0646\u0635\u0628)",
+      status: foundManifest ? "pass" : "warn",
+      detail: foundManifest ? "\u0641\u0627\u06CC\u0644 Manifest \u0648\u0628\u200C\u0627\u067E\u0644\u06CC\u06A9\u06CC\u0634\u0646 \u067E\u06CC\u062F\u0627 \u0634\u062F." : "\u067E\u0644\u0627\u06AF\u06CC\u0646 PWA \u0641\u0639\u0627\u0644 \u0627\u0633\u062A \u0627\u0645\u0627 \u0641\u0627\u06CC\u0644 manifest.json \u06CC\u0627 manifest.webmanifest \u0647\u0646\u0648\u0632 \u062F\u06CC\u062F\u0647 \u0646\u0645\u06CC\u200C\u0634\u0648\u062F."
+    });
+  }
   if (detection.hasEnvExample) {
-    const hasEnvLocal = await exists(path9.join(repoDir, ".env")) || await exists(path9.join(repoDir, ".env.local"));
+    const hasEnvLocal = await exists(path9.join(appDir, ".env")) || await exists(path9.join(appDir, ".env.local"));
     checks.push({
       id: "env-check",
       label: "\u0645\u062A\u063A\u06CC\u0631\u0647\u0627\u06CC \u0645\u062D\u06CC\u0637\u06CC (.env.example)",
@@ -14486,9 +15579,9 @@ async function runRepoHealthChecks(repoId, livePort) {
       detail: hasEnvLocal ? "\u0641\u0627\u06CC\u0644 \u0645\u062D\u06CC\u0637\u06CC \u0645\u0648\u062C\u0648\u062F \u0627\u0633\u062A." : "\u0627\u06CC\u0646 \u067E\u0631\u0648\u0698\u0647 \u0641\u0627\u06CC\u0644 .env.example \u062F\u0627\u0631\u062F\u061B \u0627\u06AF\u0631 \u0628\u0647 \u062F\u06CC\u062A\u0627\u0628\u06CC\u0633 \u06CC\u0627 \u06A9\u0644\u06CC\u062F API \u0646\u06CC\u0627\u0632 \u062F\u0627\u0634\u062A\u0647 \u0628\u0627\u0634\u062F \u0628\u0627\u06CC\u062F \u0645\u0642\u0627\u062F\u06CC\u0631 \u0622\u0646 \u062A\u0646\u0638\u06CC\u0645 \u0634\u0648\u0646\u062F."
     });
   }
-  if (await exists(path9.join(repoDir, "tsconfig.json"))) {
+  if (await exists(path9.join(appDir, "tsconfig.json"))) {
     try {
-      const raw = await fs9.readFile(path9.join(repoDir, "tsconfig.json"), "utf-8");
+      const raw = await fs9.readFile(path9.join(appDir, "tsconfig.json"), "utf-8");
       const hasJson = raw.trim().startsWith("{");
       checks.push({
         id: "tsconfig",
@@ -14501,8 +15594,8 @@ async function runRepoHealthChecks(repoId, livePort) {
     }
   }
   if (detection.hasPackageJson && detection.framework === "nextjs") {
-    const hasTailwindConfig = await exists(path9.join(repoDir, "tailwind.config.js")) || await exists(path9.join(repoDir, "tailwind.config.ts")) || await exists(path9.join(repoDir, "tailwind.config.mjs")) || await exists(path9.join(repoDir, "tailwind.config.cjs"));
-    const hasPostcssConfig = await exists(path9.join(repoDir, "postcss.config.js")) || await exists(path9.join(repoDir, "postcss.config.mjs")) || await exists(path9.join(repoDir, "postcss.config.cjs"));
+    const hasTailwindConfig = await exists(path9.join(appDir, "tailwind.config.js")) || await exists(path9.join(appDir, "tailwind.config.ts")) || await exists(path9.join(appDir, "tailwind.config.mjs")) || await exists(path9.join(appDir, "tailwind.config.cjs"));
+    const hasPostcssConfig = await exists(path9.join(appDir, "postcss.config.js")) || await exists(path9.join(appDir, "postcss.config.mjs")) || await exists(path9.join(appDir, "postcss.config.cjs"));
     if (hasTailwindConfig && !hasPostcssConfig) {
       checks.push({
         id: "postcss-config",
@@ -14514,7 +15607,7 @@ async function runRepoHealthChecks(repoId, livePort) {
   }
   if (livePort) {
     try {
-      const res = await fetchLocalUrl(livePort, "/");
+      const res = await fetchLocalUrl(livePort, probePath);
       if (res.status >= 200 && res.status < 400) {
         const hasTitle = /<title[^>]*>[^<]+<\/title>/i.test(res.body);
         const hasNextError = /__next_error__|NEXT_HTTP_ERROR_FALLBACK/i.test(res.body);
@@ -14627,10 +15720,22 @@ async function startRepoPreview(repoId, requestedMode) {
     checks: []
   };
   activePreview = state;
+  const appDir = detection.appRoot && detection.appRoot !== "." ? path9.join(repoDir, detection.appRoot) : repoDir;
   void (async () => {
     const safeEnv = buildSafeChildEnv(port);
     try {
-      const needsInstall = !detection.hasNodeModules || !await hasRequiredFrameworkBin(repoDir, detection.framework);
+      const repaired = await repairRepoInfrastructure(repoId).catch(() => ({
+        addedFiles: [],
+        fixedFiles: [],
+        framework: detection.framework
+      }));
+      if (repaired.addedFiles.length > 0) {
+        appendLog(state, `[masirSaz] \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0632\u06CC\u0631\u0633\u0627\u062E\u062A\u06CC \u062C\u0627\u0627\u0641\u062A\u0627\u062F\u0647 \u0633\u0627\u062E\u062A\u0647 \u0634\u062F: ${repaired.addedFiles.join(", ")}`);
+      }
+      if (repaired.fixedFiles.length > 0) {
+        appendLog(state, `[masirSaz] \u0627\u0635\u0644\u0627\u062D \u062E\u0648\u062F\u06A9\u0627\u0631 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627 \u0628\u0631\u0627\u06CC \u0627\u062C\u0631\u0627: ${repaired.fixedFiles.join(", ")}`);
+      }
+      const needsInstall = !await isDirectory(path9.join(appDir, "node_modules")) || !await hasRequiredFrameworkBin(appDir, detection.framework);
       if (needsInstall) {
         state.status = "installing";
         appendLog(state, "[masirSaz] \u0646\u0635\u0628 \u0648\u0627\u0628\u0633\u062A\u06AF\u06CC\u200C\u0647\u0627 (\u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u06A9\u0645\u06CC \u0632\u0645\u0627\u0646 \u0628\u0628\u0631\u062F)...");
@@ -14644,7 +15749,7 @@ async function startRepoPreview(repoId, requestedMode) {
           if (useLegacyPeerDeps) installArgs.push("--legacy-peer-deps");
           const installRes = await runCommandWithLogs(
             state,
-            repoDir,
+            appDir,
             "npm",
             installArgs,
             18e4,
@@ -14662,7 +15767,7 @@ async function startRepoPreview(repoId, requestedMode) {
               state,
               `[masirSaz] \u0646\u0633\u062E\u0647 \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0628\u0631\u0627\u06CC ${badPackages.join(", ")} \u067E\u06CC\u062F\u0627 \u0634\u062F\u061B \u062F\u0631 \u062D\u0627\u0644 \u0627\u0635\u0644\u0627\u062D \u062E\u0648\u062F\u06A9\u0627\u0631 package.json...`
             );
-            const fixed = await repairInvalidPackageVersions(repoDir, badPackages, state, safeEnv);
+            const fixed = await repairInvalidPackageVersions(appDir, badPackages, state, safeEnv);
             if (fixed.length > 0) {
               continue;
             }
@@ -14686,23 +15791,36 @@ async function startRepoPreview(repoId, requestedMode) {
       }
       if (activePreview !== state) return;
       state.status = "starting";
+      const viteBase = `/api/preview-proxy/${encodeURIComponent(repoId)}/`;
+      let probePath = "/";
       let cmd = "npm";
       let args;
       if (detection.framework === "vite" && !detection.scripts.dev?.includes("server.ts")) {
-        const viteBin = path9.join(repoDir, "node_modules", ".bin", "vite");
+        probePath = viteBase;
+        const viteBin = path9.join(appDir, "node_modules", ".bin", "vite");
         if (await exists(viteBin)) {
           cmd = viteBin;
-          args = ["--host", "127.0.0.1", "--port", String(port), "--strictPort"];
+          args = ["--host", "127.0.0.1", "--port", String(port), "--strictPort", `--base=${viteBase}`];
         } else {
-          args = ["run", "dev", "--", "--host", "127.0.0.1", "--port", String(port), "--strictPort"];
+          args = ["run", "dev", "--", "--host", "127.0.0.1", "--port", String(port), "--strictPort", `--base=${viteBase}`];
         }
       } else if (detection.framework === "nextjs") {
-        cmd = path9.join(repoDir, "node_modules", ".bin", "next");
+        cmd = path9.join(appDir, "node_modules", ".bin", "next");
         if (!await exists(cmd)) {
           cmd = "npm";
           args = ["run", "dev", "--", "-H", "127.0.0.1", "-p", String(port)];
         } else {
           args = ["dev", "-H", "127.0.0.1", "-p", String(port)];
+        }
+      } else if (detection.framework === "expo-web") {
+        const expoBin = path9.join(appDir, "node_modules", ".bin", "expo");
+        if (await exists(expoBin)) {
+          cmd = expoBin;
+          args = ["start", "--web", "--port", String(port), "--non-interactive"];
+        } else if (detection.scripts.web) {
+          args = ["run", "web"];
+        } else {
+          args = ["run", "start"];
         }
       } else if (detection.scripts.dev) {
         args = ["run", "dev"];
@@ -14713,7 +15831,7 @@ async function startRepoPreview(repoId, requestedMode) {
       }
       appendLog(state, `$ ${cmd} ${args.join(" ")}`);
       const child = spawn(cmd, args, {
-        cwd: repoDir,
+        cwd: appDir,
         env: safeEnv,
         shell: false,
         detached: true,
@@ -14735,8 +15853,9 @@ async function startRepoPreview(repoId, requestedMode) {
       });
       const ready = await waitForHttpReady(
         port,
-        detection.framework === "nextjs" ? 75e3 : 6e4,
-        () => activePreview !== state || childExited
+        detection.framework === "nextjs" || detection.framework === "expo-web" ? 75e3 : 6e4,
+        () => activePreview !== state || childExited,
+        probePath
       );
       if (activePreview !== state) {
         stopChild(child);
@@ -14753,7 +15872,7 @@ async function startRepoPreview(repoId, requestedMode) {
         state.checks = await runRepoHealthChecks(repoId, null);
         return;
       }
-      const liveChecks = await runRepoHealthChecks(repoId, port);
+      const liveChecks = await runRepoHealthChecks(repoId, port, probePath);
       if (activePreview !== state) {
         stopChild(child);
         return;
@@ -14765,6 +15884,138 @@ async function startRepoPreview(repoId, requestedMode) {
       if (activePreview !== state) return;
       state.status = "error";
       state.error = err instanceof Error ? err.message : "\u062E\u0637\u0627 \u062F\u0631 \u0627\u062C\u0631\u0627\u06CC \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u067E\u0631\u0648\u0698\u0647.";
+      state.checks = await runRepoHealthChecks(repoId, null);
+    }
+  })();
+  return getPreviewSnapshot(repoId);
+}
+async function runRepoBuildCheck(repoId) {
+  ensureIdleWatcher();
+  const repoDir = resolveSafeRepoDir(repoId);
+  const detection = await detectRepoPreviewConfig(repoId);
+  const appDir = detection.appRoot && detection.appRoot !== "." ? path9.join(repoDir, detection.appRoot) : repoDir;
+  if (!detection.hasPackageJson || !detection.canRunBuild) {
+    const checks = await runRepoHealthChecks(repoId, null);
+    return {
+      repoId,
+      status: "error",
+      mode: detection.recommendedMode,
+      framework: detection.framework,
+      frameworkLabel: detection.frameworkLabel,
+      previewUrl: null,
+      port: null,
+      logs: ["[masirSaz] \u0627\u0633\u06A9\u0631\u06CC\u067E\u062A build \u062F\u0631 package.json \u0627\u06CC\u0646 \u067E\u0631\u0648\u0698\u0647 \u062A\u0639\u0631\u06CC\u0641 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A."],
+      error: "\u0627\u0633\u06A9\u0631\u06CC\u067E\u062A build \u062F\u0631 package.json \u06CC\u0627\u0641\u062A \u0646\u0634\u062F.",
+      startedAt: null,
+      detection,
+      checks
+    };
+  }
+  stopPreviewProcess(repoId);
+  const state = {
+    repoId,
+    status: "building",
+    mode: "dev_server",
+    port: null,
+    child: null,
+    logs: [`[masirSaz] \u0634\u0631\u0648\u0639 \u062A\u0633\u062A \u0628\u06CC\u0644\u062F \u06A9\u0627\u0645\u0644 (${detection.frameworkLabel})...`],
+    error: null,
+    startedAt: (/* @__PURE__ */ new Date()).toISOString(),
+    lastTouchAt: Date.now(),
+    checks: []
+  };
+  activePreview = state;
+  void (async () => {
+    const safeEnv = { ...buildSafeChildEnv(3001), NODE_ENV: "production" };
+    try {
+      const repaired = await repairRepoInfrastructure(repoId).catch(() => ({
+        addedFiles: [],
+        fixedFiles: [],
+        framework: detection.framework
+      }));
+      if (repaired.addedFiles.length > 0) {
+        appendLog(state, `[masirSaz] \u0632\u06CC\u0631\u0633\u0627\u062E\u062A\u200C\u0647\u0627\u06CC \u0627\u0636\u0627\u0641\u0647 \u0634\u062F\u0647: ${repaired.addedFiles.join(", ")}`);
+      }
+      if (repaired.fixedFiles.length > 0) {
+        appendLog(state, `[masirSaz] \u0627\u0635\u0644\u0627\u062D\u0627\u062A \u062E\u0648\u062F\u06A9\u0627\u0631: ${repaired.fixedFiles.join(", ")}`);
+      }
+      if (!await isDirectory(path9.join(appDir, "node_modules")) || !await hasRequiredFrameworkBin(appDir, detection.framework)) {
+        state.status = "installing";
+        appendLog(state, "[masirSaz] \u0646\u0635\u0628 \u0648\u0627\u0628\u0633\u062A\u06AF\u06CC\u200C\u0647\u0627 \u067E\u06CC\u0634 \u0627\u0632 \u0628\u06CC\u0644\u062F...");
+        const installRes = await runCommandWithLogs(
+          state,
+          appDir,
+          "npm",
+          ["install", "--no-audit", "--no-fund", "--prefer-offline", "--legacy-peer-deps"],
+          18e4,
+          safeEnv
+        );
+        if (activePreview !== state) return;
+        if (!installRes.ok) {
+          state.status = "error";
+          state.error = "\u0646\u0635\u0628 \u0648\u0627\u0628\u0633\u062A\u06AF\u06CC\u200C\u0647\u0627 \u067E\u06CC\u0634 \u0627\u0632 \u0628\u06CC\u0644\u062F \u0628\u0627 \u062E\u0637\u0627 \u0645\u0648\u0627\u062C\u0647 \u0634\u062F.";
+          state.checks = await runRepoHealthChecks(repoId, null);
+          return;
+        }
+      }
+      state.status = "building";
+      let logStart = state.logs.length;
+      let buildRes = await runCommandWithLogs(state, appDir, "npm", ["run", "build"], 18e4, safeEnv);
+      if (activePreview !== state) return;
+      if (!buildRes.ok) {
+        const missingPkgs = extractMissingModulesFromLogs(state.logs.slice(logStart)).slice(0, 6);
+        if (missingPkgs.length > 0) {
+          appendLog(
+            state,
+            `[masirSaz] \u067E\u06A9\u06CC\u062C\u200C\u0647\u0627\u06CC \u062C\u0627\u0627\u0641\u062A\u0627\u062F\u0647 \u0634\u0646\u0627\u0633\u0627\u06CC\u06CC \u0634\u062F\u0646\u062F (${missingPkgs.join(", ")})\u061B \u062F\u0631 \u062D\u0627\u0644 \u0646\u0635\u0628 \u062E\u0648\u062F\u06A9\u0627\u0631 \u0648 \u0628\u06CC\u0644\u062F \u0645\u062C\u062F\u062F...`
+          );
+          const fixInstall = await runCommandWithLogs(
+            state,
+            appDir,
+            "npm",
+            ["install", "--no-audit", "--no-fund", "--legacy-peer-deps", ...missingPkgs],
+            12e4,
+            safeEnv
+          );
+          if (activePreview !== state) return;
+          if (fixInstall.ok) {
+            logStart = state.logs.length;
+            buildRes = await runCommandWithLogs(state, appDir, "npm", ["run", "build"], 18e4, safeEnv);
+          }
+        }
+      }
+      if (activePreview !== state) return;
+      const baseChecks = await runRepoHealthChecks(repoId, null);
+      if (buildRes.ok) {
+        state.status = "idle";
+        state.error = null;
+        appendLog(state, "[masirSaz] \u0628\u06CC\u0644\u062F \u062A\u0648\u0644\u06CC\u062F \u0628\u0627 \u0645\u0648\u0641\u0642\u06CC\u062A \u06A9\u0627\u0645\u0644 \u0627\u0646\u062C\u0627\u0645 \u0634\u062F (\u0628\u062F\u0648\u0646 \u062E\u0637\u0627)!");
+        state.checks = [
+          {
+            id: "build-check",
+            label: "\u062A\u0633\u062A \u0628\u06CC\u0644\u062F \u062A\u0648\u0644\u06CC\u062F (npm run build)",
+            status: "pass",
+            detail: "\u067E\u0631\u0648\u0698\u0647 \u0628\u062F\u0648\u0646 \u062E\u0637\u0627 \u06A9\u0627\u0645\u067E\u0627\u06CC\u0644 \u0648 \u0628\u06CC\u0644\u062F \u0634\u062F \u0648 \u0622\u0645\u0627\u062F\u0647 \u0627\u0646\u062A\u0634\u0627\u0631 \u0627\u0633\u062A."
+          },
+          ...baseChecks
+        ];
+      } else {
+        state.status = "error";
+        state.error = "\u062A\u0633\u062A \u0628\u06CC\u0644\u062F \u0628\u0627 \u062E\u0637\u0627 \u0645\u062A\u0648\u0642\u0641 \u0634\u062F. \u062C\u0632\u0626\u06CC\u0627\u062A \u0631\u0627 \u062F\u0631 \u0644\u0627\u06AF \u0633\u0631\u0648\u0631 \u0628\u0628\u06CC\u0646\u06CC\u062F \u06CC\u0627 \u0628\u0627 \u06CC\u06A9 \u06A9\u0644\u06CC\u06A9 \u0628\u0647 AI \u0628\u0641\u0631\u0633\u062A\u06CC\u062F.";
+        state.checks = [
+          {
+            id: "build-check",
+            label: "\u062A\u0633\u062A \u0628\u06CC\u0644\u062F \u062A\u0648\u0644\u06CC\u062F (npm run build)",
+            status: "fail",
+            detail: `\u0628\u06CC\u0644\u062F \u0628\u0627 \u06A9\u062F ${buildRes.code ?? "\u0646\u0627\u0645\u0634\u062E\u0635"} \u0634\u06A9\u0633\u062A \u062E\u0648\u0631\u062F. \u0627\u0646\u062A\u0647\u0627\u06CC \u0644\u0627\u06AF \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F.`
+          },
+          ...baseChecks
+        ];
+      }
+    } catch (err) {
+      if (activePreview !== state) return;
+      state.status = "error";
+      state.error = err instanceof Error ? err.message : "\u062E\u0637\u0627 \u062F\u0631 \u0627\u062C\u0631\u0627\u06CC \u0628\u06CC\u0644\u062F \u067E\u0631\u0648\u0698\u0647.";
       state.checks = await runRepoHealthChecks(repoId, null);
     }
   })();
@@ -14857,11 +16108,26 @@ function buildSafeProxyRequestHeaders(incoming, targetPort, bodyLength) {
   safeHeaders["accept-encoding"] = "identity";
   return safeHeaders;
 }
-function buildSafeProxyResponseHeaders(incoming) {
+function rewriteProxyLocationHeader(location, basePrefix) {
+  const cleanLoc = String(location || "").trim();
+  if (!cleanLoc) return cleanLoc;
+  const normalizedBase = basePrefix.endsWith("/") ? basePrefix : `${basePrefix}/`;
+  if (cleanLoc.startsWith(normalizedBase)) return cleanLoc;
+  if (cleanLoc.startsWith("/") && !cleanLoc.startsWith("//")) {
+    return `${normalizedBase}${cleanLoc.slice(1)}`;
+  }
+  return cleanLoc;
+}
+function buildSafeProxyResponseHeaders(incoming, basePrefix) {
   const headers = {};
   for (const [k, v] of Object.entries(incoming)) {
     if (!v) continue;
-    if (STRIPPED_RESPONSE_HEADERS.has(k.toLowerCase())) {
+    const lower = k.toLowerCase();
+    if (STRIPPED_RESPONSE_HEADERS.has(lower)) {
+      continue;
+    }
+    if (lower === "location" && basePrefix && typeof v === "string") {
+      headers[k] = rewriteProxyLocationHeader(v, basePrefix);
       continue;
     }
     headers[k] = v;
@@ -14992,8 +16258,8 @@ function handlePreviewProxyRequest(req, res) {
     },
     (proxyRes) => {
       const contentType = String(proxyRes.headers["content-type"] || "").toLowerCase();
-      const headers = buildSafeProxyResponseHeaders(proxyRes.headers);
       const basePrefix = `/api/preview-proxy/${encodeURIComponent(repoId)}/`;
+      const headers = buildSafeProxyResponseHeaders(proxyRes.headers, basePrefix);
       const isHtml = contentType.includes("text/html") && req.method === "GET";
       const isCss = contentType.includes("text/css") && req.method === "GET";
       const isJs = (contentType.includes("javascript") || contentType.includes("ecmascript")) && req.method === "GET";
@@ -15442,6 +16708,34 @@ async function POST33(req, context) {
       const preview2 = await getPreviewSnapshot(repoId);
       return NextResponse.json({ preview: preview2 });
     }
+    if (action === "repair") {
+      const repaired = await repairRepoInfrastructure(repoId);
+      const snap = await getPreviewSnapshot(repoId);
+      const checks = await runRepoHealthChecks(repoId, resolveLiveHealthCheckPort(snap));
+      const detail = repaired.addedFiles.length === 0 && repaired.fixedFiles.length === 0 ? "\u062A\u0645\u0627\u0645 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u0632\u06CC\u0631\u0633\u0627\u062E\u062A\u06CC \u0636\u0631\u0648\u0631\u06CC \u067E\u0631\u0648\u0698\u0647 \u0633\u0627\u0644\u0645 \u0648 \u0645\u0648\u062C\u0648\u062F \u0647\u0633\u062A\u0646\u062F." : [
+        repaired.addedFiles.length > 0 ? `\u0627\u0641\u0632\u0648\u062F\u0647\u200C\u0634\u062F\u0647: ${repaired.addedFiles.join(", ")}` : "",
+        repaired.fixedFiles.length > 0 ? `\u0627\u0635\u0644\u0627\u062D\u200C\u0634\u062F\u0647: ${repaired.fixedFiles.join(", ")}` : ""
+      ].filter(Boolean).join(" | ");
+      return NextResponse.json({
+        preview: {
+          ...snap,
+          checks: [
+            {
+              id: "repair-check",
+              label: "\u062A\u0631\u0645\u06CC\u0645 \u062E\u0648\u062F\u06A9\u0627\u0631 \u0632\u06CC\u0631\u0633\u0627\u062E\u062A \u067E\u0631\u0648\u0698\u0647",
+              status: "pass",
+              detail
+            },
+            ...checks
+          ]
+        },
+        repaired
+      });
+    }
+    if (action === "build") {
+      const preview2 = await runRepoBuildCheck(repoId);
+      return NextResponse.json({ preview: preview2 });
+    }
     if (action === "check") {
       const snap = await getPreviewSnapshot(repoId);
       const checks = await runRepoHealthChecks(repoId, resolveLiveHealthCheckPort(snap));
@@ -15471,7 +16765,7 @@ async function POST34(req, context) {
   const body = await req.json().catch(() => ({}));
   const confirmOverwriteLocalChanges = body?.confirmOverwriteLocalChanges === true;
   try {
-    const workingTree = await getRepoWorkingTreeChanges(repoId).catch(() => ({
+    const workingTree = await getRepoWorkingTreeChanges(repoId, { skipHeadHash: true }).catch(() => ({
       modifiedFiles: [],
       isGitRepo: false
     }));
@@ -15488,7 +16782,7 @@ async function POST34(req, context) {
     const { summary, tokenIgnored } = await pullExistingRepoDetailed(
       repoId,
       readGitHubToken(req.headers),
-      { forceReset: confirmOverwriteLocalChanges }
+      { forceReset: confirmOverwriteLocalChanges, skipDirtyCheck: true }
     );
     return NextResponse.json({
       repo: summary,
@@ -15498,6 +16792,17 @@ async function POST34(req, context) {
       ...tokenIgnored ? { tokenIgnored: true } : {}
     });
   } catch (err) {
+    if (err instanceof RepoNotFoundOnDiskError) {
+      return NextResponse.json(
+        {
+          error: err.message,
+          code: err.code,
+          repoMissing: true,
+          needsReclone: true
+        },
+        { status: 404 }
+      );
+    }
     if (err instanceof LocalChangesProtectedError) {
       return NextResponse.json(
         {

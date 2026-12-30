@@ -307,12 +307,12 @@ export function UnifiedAIComposer({
   const canSubmit = !loading && !disabled && (Boolean(value.trim()) || allowEmptySubmit);
 
   const shellCls = darkSurface
-    ? 'bg-[#16171d] border-white/[0.08] focus-within:border-[#00d294]/40 text-zinc-100'
-    : 'bg-zinc-50 border-zinc-200/90 focus-within:border-emerald-500/50 text-zinc-900 dark:bg-[#16171d] dark:border-white/[0.08] dark:focus-within:border-[#00d294]/40 dark:text-zinc-100';
+    ? 'bg-[#141417] border-white/[0.08] focus-within:border-emerald-500/45 text-zinc-100'
+    : 'bg-zinc-50 border-zinc-200/90 focus-within:border-emerald-600/50 text-zinc-900 dark:bg-[#09090b] dark:border-white/[0.08] dark:focus-within:border-emerald-500/45 dark:text-zinc-100';
 
   const iconBtnCls = darkSurface
-    ? 'bg-[#24262f] hover:bg-[#2d303c] text-zinc-200'
-    : 'bg-zinc-200/80 hover:bg-zinc-300/80 text-zinc-700 dark:bg-[#24262f] dark:hover:bg-[#2d303c] dark:text-zinc-200';
+    ? 'bg-white/[0.07] hover:bg-white/[0.12] text-zinc-200'
+    : 'bg-zinc-200/80 hover:bg-zinc-300/80 text-zinc-700 dark:bg-white/[0.07] dark:hover:bg-white/[0.12] dark:text-zinc-200';
 
   const popoverCls = darkSurface
     ? 'bg-[#15161c] border-white/[0.09] text-zinc-100'
@@ -861,7 +861,7 @@ export function UnifiedAIComposer({
                   : 'hover:bg-zinc-100 text-zinc-700 dark:hover:bg-white/[0.06] dark:text-zinc-200'
               }`}
             >
-              <Paperclip className="w-3.5 h-3.5 text-[#00d294] shrink-0" />
+              <Paperclip className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
               <span>پیوست تصویر، اسکرین‌شات، PDF یا فایل کد</span>
             </button>
           )}
@@ -893,13 +893,13 @@ export function UnifiedAIComposer({
               >
                 <div className="flex items-center justify-between gap-2 text-[11.5px] font-medium">
                   <span className="inline-flex items-center gap-1.5">
-                    {opt.icon === 'fast' && <Zap className="w-3 h-3 text-[#00d294] shrink-0" />}
+                    {opt.icon === 'fast' && <Zap className="w-3 h-3 text-emerald-500 shrink-0" />}
                     {opt.icon === 'multi' && (
-                      <Sparkles className="w-3 h-3 text-[#00d294] shrink-0" />
+                      <Sparkles className="w-3 h-3 text-emerald-500 shrink-0" />
                     )}
                     <span>{opt.title}</span>
                   </span>
-                  {selected && <Check className="w-3.5 h-3.5 text-[#00d294] shrink-0" />}
+                  {selected && <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />}
                 </div>
                 <p
                   className={`text-[10px] leading-4 ${
@@ -962,7 +962,7 @@ export function UnifiedAIComposer({
         <div className="mb-1.5 px-2 text-[10.5px] text-amber-500">{voiceNote}</div>
       )}
 
-      <div className={`rounded-2xl border transition-colors px-3.5 pt-3 pb-2.5 space-y-2 ${shellCls}`}>
+      <div className={`rounded-xl border transition-colors duration-200 px-3.5 pt-3 pb-2.5 space-y-2 ${shellCls}`}>
         {topSlot}
 
         <textarea
@@ -997,7 +997,7 @@ export function UnifiedAIComposer({
                 onClick={handlePlusClick}
                 aria-label="افزودن پیوست یا گزینه"
                 title={plusMenuContent ? 'پیوست تصویر/فایل و گزینه‌های سریع' : 'پیوست تصویر یا فایل'}
-                className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 disabled:opacity-40 ${
+                className={`w-11 h-11 sm:w-8 sm:h-8 rounded-full flex items-center justify-center transition-colors duration-200 cursor-pointer shrink-0 disabled:opacity-40 ${
                   plusOpen
                     ? darkSurface
                       ? 'bg-white/[0.18] text-zinc-100'
@@ -1018,12 +1018,12 @@ export function UnifiedAIComposer({
                 setPlusOpen(false);
                 setModeOpen((v) => !v);
               }}
-              className={`inline-flex items-center gap-1 px-2.5 h-8 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap disabled:opacity-45 ${modeBtnCls}`}
+              className={`inline-flex items-center gap-1 px-2.5 min-h-[44px] sm:min-h-0 sm:h-8 rounded-full text-xs font-medium transition-colors duration-200 cursor-pointer whitespace-nowrap disabled:opacity-45 ${modeBtnCls}`}
               title="انتخاب یک هوش مصنوعی یا همکاری چند هوش مصنوعی"
             >
               <span>{activeModeMeta.shortLabel}</span>
               <ChevronDown
-                className={`w-3.5 h-3.5 opacity-70 transition-transform ${modeOpen ? 'rotate-180' : ''}`}
+                className={`w-3.5 h-3.5 opacity-70 transition-transform duration-200 ${modeOpen ? 'rotate-180' : ''}`}
               />
             </button>
 
@@ -1033,7 +1033,7 @@ export function UnifiedAIComposer({
               onClick={toggleVoice}
               aria-label={listening ? 'توقف ضبط صدا' : 'ورودی صوتی'}
               title={listening ? 'در حال گوش دادن...' : 'ورودی صوتی فارسی'}
-              className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 disabled:opacity-40 ${
+              className={`w-11 h-11 sm:w-8 sm:h-8 rounded-full flex items-center justify-center transition-colors duration-200 cursor-pointer shrink-0 disabled:opacity-40 ${
                 listening
                   ? 'bg-rose-500/25 text-rose-400 ring-1 ring-rose-400/50 animate-pulse'
                   : iconBtnCls
@@ -1048,7 +1048,7 @@ export function UnifiedAIComposer({
                 onClick={onStop}
                 aria-label={stopLabel}
                 title={stopLabel}
-                className="w-8 h-8 rounded-full flex items-center justify-center transition-colors shrink-0 cursor-pointer bg-rose-600 hover:bg-rose-500 text-white"
+                className="w-11 h-11 sm:w-8 sm:h-8 rounded-full flex items-center justify-center transition-colors duration-200 shrink-0 cursor-pointer bg-rose-600 hover:bg-rose-500 text-white"
               >
                 <Square className="w-3 h-3 fill-current" />
               </button>
@@ -1058,12 +1058,12 @@ export function UnifiedAIComposer({
                 disabled={!canSubmit}
                 aria-label={submitLabel}
                 title={submitLabel}
-                className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors shrink-0 ${
+                className={`w-11 h-11 sm:w-8 sm:h-8 rounded-full flex items-center justify-center transition-colors duration-200 shrink-0 ${
                   canSubmit
-                    ? 'bg-emerald-600 dark:bg-[#00d294] hover:opacity-90 text-white dark:text-[#09090b] cursor-pointer'
+                    ? 'bg-emerald-700 dark:bg-emerald-600 hover:bg-emerald-800 dark:hover:bg-emerald-500 text-white cursor-pointer'
                     : darkSurface
-                    ? 'bg-[#343438] text-zinc-500 cursor-not-allowed'
-                    : 'bg-zinc-200 text-zinc-400 dark:bg-[#343438] dark:text-zinc-500 cursor-not-allowed'
+                    ? 'bg-white/[0.08] text-zinc-500 cursor-not-allowed'
+                    : 'bg-zinc-200 text-zinc-400 dark:bg-white/[0.08] dark:text-zinc-500 cursor-not-allowed'
                 }`}
               >
                 {loading ? (

@@ -2134,9 +2134,9 @@ export function MasirSazApp() {
 
   return (
     <AIModeProvider settings={aiSettings} onChangeSettings={handleChangeAISettings}>
-    <div className="min-h-[100dvh] flex bg-zinc-50 dark:bg-[#09090b] text-zinc-950 dark:text-[#f4f4f5] overflow-x-clip">
+    <div className="min-h-[100dvh] flex bg-[#f8f8fa] dark:bg-[#09090b] text-zinc-950 dark:text-[#f4f4f6] overflow-x-clip">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:block w-[300px] shrink-0 h-[100dvh] sticky top-0">
+      <aside className="hidden lg:block w-[276px] shrink-0 h-[100dvh] sticky top-0">
         {sidebarNode}
       </aside>
 
@@ -2144,11 +2144,11 @@ export function MasirSazApp() {
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-black/65 backdrop-blur-[2px]"
+            className="fixed inset-0 bg-black/70 backdrop-blur-[2px] transition-opacity duration-200"
             onClick={handleCloseMobileMenu}
             aria-hidden="true"
           />
-          <aside className="relative z-10 w-[300px] max-w-[85vw] h-[100dvh]">
+          <aside className="relative z-10 w-[290px] max-w-[85vw] h-[100dvh] shadow-2xl">
             {sidebarNode}
           </aside>
         </div>
@@ -2172,10 +2172,10 @@ export function MasirSazApp() {
 
         {/* Viewport */}
         <main
-          className={`flex-1 w-full max-w-[1300px] mx-auto px-3.5 sm:px-8 ${
+          className={`flex-1 w-full max-w-[1200px] mx-auto px-4 sm:px-8 ${
             activeTab === 'chat'
-              ? 'flex flex-col gap-2 h-[calc(100dvh-58px)] sm:h-[calc(100dvh-70px)] pt-2 sm:pt-5 pb-[76px] lg:pb-5 overflow-hidden'
-              : 'pt-4 sm:pt-8 pb-24 lg:pb-10 space-y-4 sm:space-y-6'
+              ? 'flex flex-col gap-2 h-[calc(100dvh-60px)] sm:h-[calc(100dvh-64px)] pt-2 sm:pt-5 pb-[76px] lg:pb-5 overflow-hidden'
+              : 'pt-5 sm:pt-8 pb-24 lg:pb-12 space-y-5 sm:space-y-6'
           }`}
         >
           <ActiveRepoBar
@@ -2823,10 +2823,10 @@ export function MasirSazApp() {
       {/* Crisp ephemeral toast */}
       {toast && (
         <div
-          className={`fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] lg:bottom-5 left-1/2 -translate-x-1/2 z-[60] px-4 py-2 rounded-xl text-[11.5px] sm:text-xs font-medium shadow-lg border transition-opacity max-w-[calc(100vw-2rem)] text-center ${
+          className={`fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] lg:bottom-5 left-1/2 -translate-x-1/2 z-[60] px-4 py-2.5 rounded-lg text-[12px] font-medium shadow-xl border transition-[opacity,transform] duration-200 max-w-[calc(100vw-2rem)] text-center ${
             toast.tone === 'err'
-              ? 'bg-red-600 text-white border-red-500'
-              : 'bg-zinc-900 dark:bg-[#18181b] text-white dark:text-[#f4f4f5] border-zinc-800 dark:border-[#00d294]/30'
+              ? 'bg-red-600 text-white border-red-500/80'
+              : 'bg-zinc-900 dark:bg-[#161619] text-white dark:text-zinc-100 border-zinc-800 dark:border-white/[0.1]'
           }`}
         >
           {toast.text}

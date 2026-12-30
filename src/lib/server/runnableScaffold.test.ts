@@ -132,7 +132,14 @@ test('ensureRunnableProjectFiles leaves plain static HTML untouched and respects
   assert.deepEqual(staticRes.fixedFiles, []);
 
   const existingRes = ensureRunnableProjectFiles({
-    existingPaths: ['.gitignore', 'vite.config.ts', 'tsconfig.json', 'src/vite-env.d.ts', 'index.html'],
+    existingPaths: [
+      '.gitignore',
+      'vite.config.ts',
+      'tsconfig.json',
+      'src/vite-env.d.ts',
+      'src/main.tsx',
+      'index.html',
+    ],
     existingPackageJson: JSON.stringify({
       name: 'already-set',
       scripts: { dev: 'vite', build: 'vite build', preview: 'vite preview' },
@@ -150,3 +157,46 @@ test('ensureRunnableProjectFiles leaves plain static HTML untouched and respects
   assert.deepEqual(existingRes.addedFiles, []);
   assert.deepEqual(existingRes.fixedFiles, []);
 });
+
+test('ensureRunnableProjectFiles auto-generates missing Next.js app/layout.tsx and Vite src/main.tsx', () => {
+  const nextRes = ensureRunnableProjectFiles({
+    projectName: 'فروشگاه نکست',
+    edits: [
+      {
+        path: 'app/page.tsx',
+        summary: 'Home',
+        content: `import Link from 'next/link';\nexport default function Page() { return <Link href="/">سلام</Link>; }\n`,
+      },
+      {
+        path: 'app/globals.css',
+        summary: 'Styles',
+        content: `@import "tailwindcss";\n`,
+      },
+    ],
+  });
+  const nextLayout = nextRes.edits.find((e) => e.path === 'app/layout.tsx');
+  assert.ok(nextLayout);
+  assert.ok(nextLayout.content.includes("import './globals.css';"));
+  assert.ok(nextLayout.content.includes('lang="fa" dir="rtl"'));
+
+  const viteRes = ensureRunnableProjectFiles({
+    projectName: 'Vite Demo',
+    edits: [
+      {
+        path: 'src/App.tsx',
+        summary: 'App',
+        content: `export default function App() { return <div>Hi</div>; }\n`,
+      },
+      {
+        path: 'src/index.css',
+        summary: 'CSS',
+        content: `@import "tailwindcss";\n`,
+      },
+    ],
+  });
+  const viteMain = viteRes.edits.find((e) => e.path === 'src/main.tsx');
+  assert.ok(viteMain);
+  assert.ok(viteMain.content.includes("import './index.css';"));
+  assert.ok(viteMain.content.includes("import App from './App';"));
+});
+

@@ -87,31 +87,27 @@ export const AppSidebar = memo(function AppSidebar({
   onToggleTheme,
 }: AppSidebarProps) {
   return (
-    <div className="flex flex-col h-full bg-white dark:bg-[#18181b] border-l border-zinc-200 dark:border-white/[0.08]">
+    <div className="flex flex-col h-full bg-white dark:bg-[#0d0d10] border-l border-zinc-200/80 dark:border-white/[0.07]">
       {/* Brand */}
-      <div className="h-12 sm:h-14 px-3.5 sm:px-5 flex items-center justify-between border-b border-zinc-200 dark:border-white/[0.08] shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
+      <div className="h-[60px] sm:h-[64px] px-4 sm:px-5 flex items-center justify-between border-b border-zinc-200/80 dark:border-white/[0.07] shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
           <span
             dir="ltr"
-            className="font-mono text-[15px] sm:text-[16px] font-bold tracking-tight text-zinc-950 dark:text-[#f4f4f5] whitespace-nowrap shrink-0"
+            className="font-mono text-[15px] font-semibold tracking-tight text-zinc-950 dark:text-zinc-100 whitespace-nowrap shrink-0"
           >
             masirSaz
-          </span>
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 dark:bg-[#00d294]/10 border border-emerald-500/30 dark:border-[#00d294]/30 text-[10px] font-medium text-emerald-700 dark:text-[#00d294] shrink-0">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 dark:bg-[#00d294]" />
-            فعال
           </span>
           <button
             type="button"
             onClick={onToggleCodeEditor}
             title="تبدیل نوار پیمایش به AI Code Editor (شبیه VS Code با قابلیت تغییر اندازه)"
-            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-semibold shrink-0 cursor-pointer transition-colors whitespace-nowrap ${
+            className={`inline-flex items-center gap-1.5 min-h-[34px] sm:min-h-[28px] px-2.5 rounded-md border text-[11px] font-medium shrink-0 cursor-pointer transition-colors duration-200 whitespace-nowrap ${
               codeEditorOpen
-                ? 'bg-emerald-600 dark:bg-[#00d294] border-emerald-600 dark:border-[#00d294] text-white dark:text-[#09090b]'
-                : 'bg-zinc-100 dark:bg-white/[0.06] border-zinc-200 dark:border-white/[0.12] text-zinc-700 dark:text-zinc-200 hover:border-emerald-500/50 dark:hover:border-[#00d294]/50 hover:text-emerald-700 dark:hover:text-[#00d294]'
+                ? 'bg-zinc-900 dark:bg-zinc-100 border-zinc-900 dark:border-zinc-100 text-white dark:text-[#09090b]'
+                : 'bg-zinc-50 dark:bg-white/[0.04] border-zinc-200 dark:border-white/[0.1] text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/[0.08] hover:text-zinc-950 dark:hover:text-zinc-100'
             }`}
           >
-            <Code2 className="w-3 h-3" />
+            <Code2 className="w-3.5 h-3.5" />
             <span>کد ادیتور</span>
           </button>
         </div>
@@ -119,21 +115,21 @@ export const AppSidebar = memo(function AppSidebar({
           type="button"
           onClick={onCloseMobileMenu}
           aria-label="بستن منو"
-          className="lg:hidden p-1.5 rounded-xl text-zinc-500 dark:text-[#a1a1aa] hover:bg-zinc-100 dark:hover:bg-white/5 cursor-pointer"
+          className="lg:hidden inline-flex items-center justify-center w-10 h-10 -ml-1 rounded-lg text-zinc-500 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-white/[0.05] transition-colors duration-200 cursor-pointer"
         >
-          <X className="w-4 h-4 sm:w-5 sm:h-5" />
+          <X className="w-5 h-5" />
         </button>
       </div>
 
       {/* My Projects */}
-      <div className="p-3 sm:p-4 border-b border-zinc-200 dark:border-white/[0.08] space-y-2 shrink-0">
+      <div className="px-4 py-3.5 border-b border-zinc-200/80 dark:border-white/[0.07] space-y-2.5 shrink-0">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-[#a1a1aa] whitespace-nowrap">
+            <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 whitespace-nowrap">
               پروژه‌های من
             </span>
-            <span className="text-[10.5px] font-mono tabular-nums text-zinc-500 dark:text-[#a1a1aa] bg-zinc-100 dark:bg-white/[0.06] px-1.5 py-0.5 rounded-md">
-              {projects.length}
+            <span className="text-[11px] font-mono tabular-nums text-zinc-400 dark:text-zinc-500">
+              · {projects.length}
             </span>
             {projects.some((p) => Boolean(p.repoId)) && (
               <button
@@ -142,7 +138,7 @@ export const AppSidebar = memo(function AppSidebar({
                 disabled={checkingAllRepos}
                 title="بررسی تغییرات جدید در گیت‌هاب برای همه پروژه‌ها"
                 aria-label="بررسی تغییرات جدید گیت‌هاب"
-                className="p-0.5 rounded text-zinc-400 dark:text-[#a1a1aa] hover:text-emerald-600 dark:hover:text-[#00d294] disabled:opacity-50 cursor-pointer shrink-0"
+                className="p-1 rounded-md text-zinc-400 dark:text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 disabled:opacity-50 transition-colors duration-200 cursor-pointer shrink-0"
               >
                 <RefreshCw className={`w-3 h-3 ${checkingAllRepos ? 'animate-spin' : ''}`} />
               </button>
@@ -153,20 +149,20 @@ export const AppSidebar = memo(function AppSidebar({
               type="button"
               onClick={onOpenProjectSwitcher}
               title="مشاهده و جست‌وجوی همه ریپازیتوری‌ها"
-              className="relative inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-zinc-200 dark:border-white/[0.08] text-[10.5px] font-semibold text-zinc-600 dark:text-[#a1a1aa] hover:text-zinc-900 dark:hover:text-[#f4f4f5] hover:bg-zinc-50 dark:hover:bg-white/[0.05] cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+              className="relative inline-flex items-center gap-1 min-h-[32px] sm:min-h-[26px] px-2 rounded-md border border-zinc-200 dark:border-white/[0.08] text-[11px] font-medium text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-white/[0.05] cursor-pointer whitespace-nowrap shrink-0 transition-colors duration-200"
             >
               <span>همه</span>
               {anyRepoNeedsPull && (
                 <span
                   title="تغییر جدید در گیت‌هاب"
-                  className="w-1.5 h-1.5 rounded-full bg-zinc-400 dark:bg-zinc-500"
+                  className="w-1.5 h-1.5 rounded-full bg-amber-500/80"
                 />
               )}
             </button>
             <button
               type="button"
               onClick={onOpenNewProject}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-zinc-200 dark:border-white/[0.08] text-[10.5px] font-semibold text-zinc-700 dark:text-[#f4f4f5] hover:bg-zinc-50 dark:hover:bg-white/[0.05] cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+              className="inline-flex items-center gap-1 min-h-[32px] sm:min-h-[26px] px-2 rounded-md border border-zinc-200 dark:border-white/[0.08] text-[11px] font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/[0.05] cursor-pointer whitespace-nowrap shrink-0 transition-colors duration-200"
             >
               <Plus className="w-3 h-3" />
               <span>جدید</span>
@@ -203,10 +199,10 @@ export const AppSidebar = memo(function AppSidebar({
               <div
                 key={p.id}
                 data-active-project={isActive ? 'true' : undefined}
-                className={`flex items-center justify-between gap-1.5 rounded-xl px-2.5 py-2 text-xs transition-colors border ${
+                className={`flex items-center justify-between gap-1.5 rounded-lg px-2.5 py-2 text-xs transition-colors duration-200 border ${
                   isActive
-                    ? 'bg-emerald-500/[0.07] dark:bg-[#00d294]/[0.06] text-zinc-900 dark:text-[#f4f4f5] border-emerald-500/35 dark:border-[#00d294]/35 font-semibold'
-                    : 'text-zinc-700 dark:text-[#a1a1aa] border-transparent hover:bg-zinc-100 dark:hover:bg-white/[0.04] hover:dark:text-[#f4f4f5]'
+                    ? 'bg-zinc-100 dark:bg-white/[0.06] text-zinc-950 dark:text-zinc-100 border-zinc-200/80 dark:border-white/[0.08] font-medium'
+                    : 'text-zinc-600 dark:text-zinc-400 border-transparent hover:bg-zinc-50 dark:hover:bg-white/[0.03] hover:text-zinc-900 dark:hover:text-zinc-200'
                 }`}
               >
                 <button
@@ -217,22 +213,22 @@ export const AppSidebar = memo(function AppSidebar({
                   <span className="mt-1 shrink-0">
                     {p.repoId ? (
                       syncInfo?.state === 'checking' || isPullingThis ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600 dark:text-[#00d294]" />
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600 dark:text-emerald-400" />
                       ) : isVerifiedSynced ? (
                         <CheckCircle2
-                          className="w-3.5 h-3.5 text-emerald-600 dark:text-[#00d294]"
+                          className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400"
                           aria-label="کلون کامل و همگام با آخرین کامیت گیت‌هاب"
                         />
                       ) : (
                         <span
                           title={isOutOfSync ? outOfSyncTitle : 'آماده کار محلی'}
-                          className="block w-2 h-2 rounded-full bg-zinc-400 dark:bg-zinc-500"
+                          className="block w-1.5 h-1.5 mt-0.5 rounded-full bg-zinc-400 dark:bg-zinc-500"
                         />
                       )
                     ) : p.repoUrl ? (
                       <GitBranch className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500" />
                     ) : (
-                      <span className="block w-2 h-2 rounded-full bg-zinc-300 dark:bg-zinc-700" />
+                      <span className="block w-1.5 h-1.5 mt-0.5 rounded-full bg-zinc-300 dark:bg-zinc-700" />
                     )}
                   </span>
                   <span className="min-w-0 flex-1 space-y-0.5">
@@ -240,13 +236,13 @@ export const AppSidebar = memo(function AppSidebar({
                     {repoLabel && (
                       <span
                         dir="ltr"
-                        className="block text-[10px] font-mono text-zinc-400 dark:text-[#a1a1aa] truncate text-right"
+                        className="block text-[10px] font-mono text-zinc-400 dark:text-zinc-500 truncate text-right"
                       >
                         {repoLabel}
                       </span>
                     )}
                     {isOutOfSync && !isPullingThis && syncInfo?.state !== 'checking' && (
-                      <span className="block text-[9.5px] font-medium text-zinc-500 dark:text-zinc-400 truncate">
+                      <span className="block text-[10px] text-amber-600 dark:text-amber-400/90 truncate">
                         {hasLocalEdits
                           ? `${localModifiedCount} فایل ویرایش‌شده`
                           : hasRemoteUpdates || syncInfo?.state === 'needs_pull'
@@ -274,7 +270,7 @@ export const AppSidebar = memo(function AppSidebar({
                           : 'کلون مخزن'
                       }
                       aria-label={`Pull ${p.name}`}
-                      className="p-1.5 rounded-lg disabled:opacity-45 cursor-pointer transition-colors text-emerald-600 dark:text-[#00d294] hover:bg-emerald-500/15"
+                      className="p-1.5 rounded-md disabled:opacity-45 cursor-pointer transition-colors duration-200 text-zinc-500 hover:text-emerald-600 dark:text-zinc-400 dark:hover:text-emerald-400 hover:bg-zinc-200/60 dark:hover:bg-white/[0.06]"
                     >
                       {isPullingThis ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -291,7 +287,7 @@ export const AppSidebar = memo(function AppSidebar({
                     }}
                     title="حذف سریع پروژه"
                     aria-label={`حذف ${p.name}`}
-                    className="p-1.5 rounded-lg text-zinc-400 hover:text-red-500 hover:bg-red-500/10 cursor-pointer transition-colors"
+                    className="p-1.5 rounded-md text-zinc-400 hover:text-red-500 hover:bg-red-500/10 cursor-pointer transition-colors duration-200"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -303,17 +299,17 @@ export const AppSidebar = memo(function AppSidebar({
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 min-h-0 px-3.5 sm:px-5 py-3 sm:py-4 space-y-1.5 overflow-y-auto">
+      <nav className="flex-1 min-h-0 px-3 sm:px-3.5 py-3 space-y-1 overflow-y-auto">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
           return (
             <div
               key={item.id}
-              className={`w-full flex items-center gap-1 pr-1.5 pl-2 rounded-xl transition-all min-h-[42px] sm:min-h-[44px] border ${
+              className={`w-full flex items-center gap-1 pr-1.5 pl-1.5 rounded-lg transition-colors duration-200 min-h-[44px] sm:min-h-[38px] ${
                 active
-                  ? 'bg-emerald-500/10 dark:bg-[#00d294]/10 text-emerald-700 dark:text-[#00d294] border-emerald-500/30 dark:border-[#00d294]/30 font-semibold'
-                  : 'border-transparent text-zinc-600 dark:text-[#a1a1aa] hover:bg-zinc-100 dark:hover:bg-white/[0.03] hover:dark:text-[#f4f4f5]'
+                  ? 'bg-zinc-100 dark:bg-white/[0.07] text-zinc-950 dark:text-zinc-100 font-medium'
+                  : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-50 dark:hover:bg-white/[0.035] hover:text-zinc-900 dark:hover:text-zinc-200'
               }`}
             >
               <button
@@ -322,13 +318,17 @@ export const AppSidebar = memo(function AppSidebar({
                   onSelectTab(item.id);
                   onCloseMobileMenu();
                 }}
-                className="flex-1 min-w-0 flex items-center gap-3 px-2.5 py-2 sm:py-2.5 text-[14px] cursor-pointer whitespace-nowrap text-right"
+                className="flex-1 min-w-0 flex items-center gap-2.5 px-2 py-2 sm:py-1.5 text-[13.5px] cursor-pointer whitespace-nowrap text-right"
               >
-                <Icon className="w-[18px] h-[18px] shrink-0" />
+                <Icon
+                  className={`w-[17px] h-[17px] shrink-0 transition-colors duration-200 ${
+                    active ? 'text-emerald-600 dark:text-emerald-400' : 'text-zinc-400 dark:text-zinc-500'
+                  }`}
+                />
                 <span className="truncate">{item.label}</span>
               </button>
               <span className="hidden lg:inline-flex">
-                <SectionHelpButton sectionId={item.id} onDarkActive={active} />
+                <SectionHelpButton sectionId={item.id} onDarkActive={false} />
               </span>
             </div>
           );
@@ -336,21 +336,21 @@ export const AppSidebar = memo(function AppSidebar({
       </nav>
 
       {/* Bottom progress & theme */}
-      <div className="p-3.5 sm:p-5 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] border-t border-zinc-200 dark:border-white/[0.08] space-y-2.5 sm:space-y-3 shrink-0">
-        <div className="space-y-2">
+      <div className="p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] border-t border-zinc-200/80 dark:border-white/[0.07] space-y-3 shrink-0">
+        <div className="space-y-1.5">
           <div className="flex items-center justify-between text-[11px]">
-            <span className="text-zinc-500 dark:text-[#a1a1aa]">پیشرفت نقشه راه</span>
-            <span className="font-mono font-bold tabular-nums text-emerald-600 dark:text-[#00d294]">
+            <span className="text-zinc-500 dark:text-zinc-400">پیشرفت نقشه راه</span>
+            <span className="font-mono font-medium tabular-nums text-zinc-900 dark:text-zinc-100">
               {stats.percent}%
             </span>
           </div>
-          <div className="h-2 rounded-full bg-zinc-200/80 dark:bg-white/[0.05] overflow-hidden">
+          <div className="h-1.5 rounded-full bg-zinc-200/80 dark:bg-white/[0.07] overflow-hidden">
             <div
-              className="h-full rounded-full bg-emerald-600 dark:bg-[#00d294] transition-all duration-300"
+              className="h-full rounded-full bg-emerald-600 dark:bg-emerald-500 transition-[width] duration-300"
               style={{ width: `${stats.percent}%` }}
             />
           </div>
-          <div className="text-[11px] text-zinc-500 dark:text-[#a1a1aa] tabular-nums">
+          <div className="text-[11px] text-zinc-400 dark:text-zinc-500 tabular-nums">
             {stats.done} از {stats.total} مرحله تکمیل شده
           </div>
         </div>
@@ -358,16 +358,16 @@ export const AppSidebar = memo(function AppSidebar({
         <PWAInstallButton variant="sidebar" />
 
         {authUser ? (
-          <div className="rounded-xl border border-emerald-500/25 dark:border-[#00d294]/25 bg-emerald-50/50 dark:bg-[#00d294]/10 p-2.5 flex items-center justify-between gap-2">
+          <div className="rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-zinc-50 dark:bg-white/[0.03] p-2.5 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="w-8 h-8 rounded-lg bg-emerald-600 dark:bg-[#00d294] text-white dark:text-[#09090b] font-bold text-xs flex items-center justify-center shrink-0">
+              <span className="w-8 h-8 rounded-md bg-zinc-900 dark:bg-zinc-100 text-white dark:text-[#09090b] font-semibold text-xs flex items-center justify-center shrink-0">
                 {authUser.name.trim().slice(0, 1).toUpperCase() || 'U'}
               </span>
               <div className="min-w-0">
-                <div className="text-[11.5px] font-bold text-zinc-900 dark:text-[#f4f4f5] truncate">
+                <div className="text-[12px] font-medium text-zinc-900 dark:text-zinc-100 truncate">
                   {authUser.name}
                 </div>
-                <div className="text-[10px] text-emerald-700 dark:text-[#00d294] truncate">
+                <div className="text-[10.5px] text-zinc-500 dark:text-zinc-400 truncate">
                   {accountSyncState === 'saving'
                     ? 'در حال ذخیره...'
                     : accountSyncState === 'error'
@@ -381,7 +381,7 @@ export const AppSidebar = memo(function AppSidebar({
               onClick={onLogout}
               title="خروج از حساب"
               aria-label="خروج از حساب"
-              className="p-1.5 rounded-lg text-zinc-500 hover:text-red-600 dark:text-zinc-400 dark:hover:text-red-400 hover:bg-white/60 dark:hover:bg-white/[0.06] cursor-pointer shrink-0"
+              className="p-2 rounded-md text-zinc-500 hover:text-red-600 dark:text-zinc-400 dark:hover:text-red-400 hover:bg-zinc-200/60 dark:hover:bg-white/[0.06] transition-colors duration-200 cursor-pointer shrink-0"
             >
               <LogOut className="w-3.5 h-3.5" />
             </button>
@@ -390,9 +390,9 @@ export const AppSidebar = memo(function AppSidebar({
           <button
             type="button"
             onClick={() => onOpenAuth('register')}
-            className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-500/35 dark:border-[#00d294]/35 bg-emerald-50/60 dark:bg-[#00d294]/10 hover:bg-emerald-100 dark:hover:bg-[#00d294]/15 text-[11.5px] font-semibold text-emerald-700 dark:text-[#00d294] transition-colors cursor-pointer"
+            className="w-full min-h-[44px] sm:min-h-[36px] flex items-center justify-center gap-1.5 px-3 rounded-lg border border-zinc-200 dark:border-white/[0.09] bg-zinc-50 dark:bg-white/[0.03] hover:bg-zinc-100 dark:hover:bg-white/[0.07] text-[12px] font-medium text-zinc-800 dark:text-zinc-200 transition-colors duration-200 cursor-pointer"
           >
-            <UserCircle2 className="w-4 h-4 shrink-0" />
+            <UserCircle2 className="w-4 h-4 text-zinc-500 dark:text-zinc-400 shrink-0" />
             <span>ورود / ساخت حساب کاربری</span>
           </button>
         )}
@@ -402,9 +402,9 @@ export const AppSidebar = memo(function AppSidebar({
             type="button"
             onClick={onOpenSiteGuide}
             title="راهنمای کامل سایت"
-            className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-transparent text-[11px] font-semibold text-zinc-700 dark:text-[#f4f4f5] hover:bg-zinc-50 dark:hover:bg-white/[0.05] transition-colors cursor-pointer whitespace-nowrap"
+            className="min-h-[44px] sm:min-h-[34px] flex items-center justify-center gap-1.5 px-2.5 rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-transparent text-[11.5px] font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/[0.05] hover:text-zinc-950 dark:hover:text-zinc-100 transition-colors duration-200 cursor-pointer whitespace-nowrap"
           >
-            <BookOpen className="w-3.5 h-3.5 text-emerald-600 dark:text-[#00d294] shrink-0" />
+            <BookOpen className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500 shrink-0" />
             <span>راهنما</span>
           </button>
 
@@ -412,16 +412,16 @@ export const AppSidebar = memo(function AppSidebar({
             type="button"
             onClick={onToggleTheme}
             title={theme === 'dark' ? 'تغییر به حالت روشن' : 'تغییر به حالت تاریک'}
-            className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl border border-zinc-200 dark:border-white/[0.08] text-[11px] font-medium text-zinc-600 dark:text-[#a1a1aa] hover:bg-zinc-50 dark:hover:bg-white/[0.04] hover:dark:text-[#f4f4f5] transition-colors cursor-pointer whitespace-nowrap"
+            className="min-h-[44px] sm:min-h-[34px] flex items-center justify-center gap-1.5 px-2.5 rounded-lg border border-zinc-200 dark:border-white/[0.08] text-[11.5px] font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/[0.05] hover:text-zinc-950 dark:hover:text-zinc-100 transition-colors duration-200 cursor-pointer whitespace-nowrap"
           >
             {theme === 'dark' ? (
               <>
-                <Sun className="w-3.5 h-3.5 shrink-0" />
+                <Sun className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
                 <span>حالت روشن</span>
               </>
             ) : (
               <>
-                <Moon className="w-3.5 h-3.5 shrink-0" />
+                <Moon className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
                 <span>حالت تاریک</span>
               </>
             )}

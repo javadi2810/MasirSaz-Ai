@@ -40,21 +40,21 @@ export function CopyButton({
     window.setTimeout(() => setCopied(false), 1800);
   };
 
-  const sizeClasses = size === 'sm' ? 'px-3 py-1.5 text-xs min-h-[34px]' : 'px-4 py-2 text-sm min-h-[40px]';
+  const sizeClasses = size === 'sm' ? 'px-3 py-1.5 text-xs min-h-[40px] sm:min-h-[32px]' : 'px-4 py-2 text-sm min-h-[44px] sm:min-h-[40px]';
 
   const variantClasses = copied
-    ? 'bg-emerald-600 dark:bg-[#00d294] text-white dark:text-[#09090b] border border-emerald-600 dark:border-[#00d294] font-semibold'
+    ? 'bg-emerald-700 dark:bg-emerald-500 text-white dark:text-[#09090b] border border-emerald-700 dark:border-emerald-500 font-semibold'
     : variant === 'primary'
-    ? 'bg-emerald-600 dark:bg-[#00d294] hover:opacity-90 text-white dark:text-[#09090b] border border-emerald-600 dark:border-[#00d294] font-semibold'
+    ? 'bg-emerald-700 dark:bg-emerald-500 hover:bg-emerald-800 dark:hover:bg-emerald-400 text-white dark:text-[#09090b] border border-emerald-700 dark:border-emerald-500 font-semibold'
     : variant === 'ghost'
-    ? 'bg-transparent hover:bg-zinc-100 dark:hover:bg-white/5 text-zinc-600 dark:text-[#a1a1aa] hover:dark:text-[#f4f4f5] border border-transparent'
-    : 'bg-white dark:bg-[#18181b] hover:bg-zinc-50 dark:hover:bg-white/5 text-zinc-700 dark:text-[#f4f4f5] border border-zinc-200 dark:border-white/[0.08]';
+    ? 'bg-transparent hover:bg-zinc-100 dark:hover:bg-white/[0.06] text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 border border-transparent'
+    : 'bg-white dark:bg-[#101012] hover:bg-zinc-50 dark:hover:bg-white/[0.05] text-zinc-700 dark:text-zinc-200 border border-zinc-200 dark:border-white/[0.09]';
 
   return (
     <button
       type="button"
       onClick={handleCopy}
-      className={`inline-flex items-center justify-center gap-1.5 rounded-xl font-medium transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00d294] ${sizeClasses} ${variantClasses} ${className}`}
+      className={`inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition-[background-color,border-color,color,opacity] duration-200 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 ${sizeClasses} ${variantClasses} ${className}`}
     >
       {copied ? <Check className="w-3.5 h-3.5 shrink-0" /> : <Copy className="w-3.5 h-3.5 shrink-0" />}
       <span>{copied ? copiedLabel : label}</span>

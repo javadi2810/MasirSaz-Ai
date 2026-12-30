@@ -276,6 +276,7 @@ function buildGitEnv(githubToken?: string): NodeJS.ProcessEnv {
     ...process.env,
     GIT_TERMINAL_PROMPT: '0',
     GIT_ASKPASS: 'echo',
+    GIT_LFS_SKIP_SMUDGE: '1',
     LC_ALL: 'C',
   };
   if (githubToken && githubToken.trim()) {
@@ -418,7 +419,7 @@ async function cloneIntoDir(
 ): Promise<{ tokenIgnored: boolean }> {
   try {
     await runReadOnlyGit(
-      ['clone', '--depth', '20', '--single-branch', '--', url, targetDir],
+      ['-c', 'core.compression=1', 'clone', '--depth', '1', '--single-branch', '--no-tags', '--', url, targetDir],
       { githubToken, timeoutMs: 75_000 }
     );
     return { tokenIgnored: false };
@@ -430,7 +431,7 @@ async function cloneIntoDir(
       });
       try {
         await runReadOnlyGit(
-          ['clone', '--depth', '20', '--single-branch', '--', url, targetDir],
+          ['-c', 'core.compression=1', 'clone', '--depth', '1', '--single-branch', '--no-tags', '--', url, targetDir],
           { timeoutMs: 75_000 }
         );
         return { tokenIgnored: true };
@@ -462,8 +463,22 @@ async function listWorkingTreeModifiedFiles(repoDir: string): Promise<CommitChan
   const hasGit = await hasGitDirectory(repoDir);
   if (!hasGit) return [];
   const raw = await runReadOnlyGit(
-    ['-c', 'core.quotepath=false', 'status', '--porcelain', '-uall'],
-    { cwd: repoDir, timeoutMs: 10_000 }
+    [
+      '-c',
+      'core.quotepath=false',
+      'status',
+      '--porcelain',
+      '-uall',
+      '--',
+      '.',
+      ':(exclude)node_modules',
+      ':(exclude).next',
+      ':(exclude)dist',
+      ':(exclude)out',
+      ':(exclude)build',
+      ':(exclude).turbo',
+    ],
+    { cwd: repoDir, timeoutMs: 8_000 }
   ).catch(() => '');
   const files: CommitChangedFile[] = [];
   for (const line of raw.split('\n')) {
@@ -494,68 +509,80 @@ async function listWorkingTreeModifiedFiles(repoDir: string): Promise<CommitChan
 async function pullOrResetReadOnlyClone(
   repoDir: string,
   githubToken?: string,
-  opts?: { forceReset?: boolean; repoId?: string }
+  opts?: { forceReset?: boolean; skipDirtyCheck?: boolean; repoId?: string }
 ): Promise<{ tokenIgnored: boolean }> {
-  if (!opts?.forceReset) {
+  if (!opts?.forceReset && !opts?.skipDirtyCheck) {
     const dirtyFiles = await listWorkingTreeModifiedFiles(repoDir);
     if (dirtyFiles.length > 0) {
       throw new LocalChangesProtectedError(opts?.repoId || path.basename(repoDir), dirtyFiles);
     }
   }
 
-  const forceSyncToRemote = async (token?: string) => {
+  const fastSyncToRemote = async (token?: string) => {
     const branch = await runReadOnlyGit(['rev-parse', '--abbrev-ref', 'HEAD'], {
       cwd: repoDir,
       timeoutMs: 8_000,
     }).catch(() => 'HEAD');
+    const localSha = await runReadOnlyGit(['rev-parse', 'HEAD'], {
+      cwd: repoDir,
+      timeoutMs: 6_000,
+    }).catch(() => '');
     await runReadOnlyGit(
-      ['fetch', '--depth', '20', 'origin', branch === 'HEAD' ? 'HEAD' : branch],
+      ['-c', 'core.compression=1', 'fetch', '--depth', '1', '--no-tags', 'origin', branch === 'HEAD' ? 'HEAD' : branch],
       {
         cwd: repoDir,
         githubToken: token,
+        timeoutMs: 30_000,
       }
     );
+    const fetchSha = await runReadOnlyGit(['rev-parse', 'FETCH_HEAD'], {
+      cwd: repoDir,
+      timeoutMs: 6_000,
+    }).catch(() => '');
+    // Skip expensive reset/clean when remote HEAD matches local HEAD
+    if (!opts?.forceReset && localSha && fetchSha && localSha.trim() === fetchSha.trim()) {
+      return;
+    }
     await runReadOnlyGit(['reset', '--hard', 'FETCH_HEAD'], {
       cwd: repoDir,
       timeoutMs: 15_000,
     });
-    await runReadOnlyGit(['clean', '-fd', '-e', '.masirsaz-meta.json'], {
-      cwd: repoDir,
-      timeoutMs: 15_000,
-    }).catch((err) => {
+    await runReadOnlyGit(
+      [
+        'clean',
+        '-fd',
+        '-e',
+        '.masirsaz-meta.json',
+        '-e',
+        'node_modules',
+        '-e',
+        '.next',
+        '-e',
+        'dist',
+        '-e',
+        'out',
+        '-e',
+        'build',
+        '-e',
+        '.turbo',
+      ],
+      {
+        cwd: repoDir,
+        timeoutMs: 12_000,
+      }
+    ).catch((err) => {
       console.warn('[gitService] caught error:', err);
     });
   };
 
   const attempt = async (token?: string) => {
-    if (opts?.forceReset) {
-      await forceSyncToRemote(token);
-      return;
-    }
-    try {
-      await runReadOnlyGit(['pull', '--ff-only', '--no-edit'], {
-        cwd: repoDir,
-        githubToken: token,
-      });
-    } catch (err) {
-      const raw = getRawGitErrorText(err);
-
-      // If history diverged / force-pushed on remote, re-sync ONLY when no local edits exist
-      if (
-        raw.includes('not possible to fast-forward') ||
-        raw.includes('divergent branches') ||
-        raw.includes('fatal: refusing to merge unrelated') ||
-        raw.includes("couldn't find remote ref")
-      ) {
-        const dirtyFiles = await listWorkingTreeModifiedFiles(repoDir);
-        if (dirtyFiles.length > 0) {
-          throw new LocalChangesProtectedError(opts?.repoId || path.basename(repoDir), dirtyFiles);
-        }
-        await forceSyncToRemote(token);
-        return;
+    if (!opts?.forceReset && !opts?.skipDirtyCheck) {
+      const dirtyFiles = await listWorkingTreeModifiedFiles(repoDir);
+      if (dirtyFiles.length > 0) {
+        throw new LocalChangesProtectedError(opts?.repoId || path.basename(repoDir), dirtyFiles);
       }
-      throw err;
     }
+    await fastSyncToRemote(token);
   };
 
   try {
@@ -780,7 +807,7 @@ export async function cloneOrPullRepo(
 export async function pullExistingRepoDetailed(
   repoId: string,
   githubToken?: string,
-  opts?: { forceReset?: boolean }
+  opts?: { forceReset?: boolean; skipDirtyCheck?: boolean }
 ): Promise<{ summary: RepoSummary; tokenIgnored?: boolean }> {
   await ensureWritableReposBaseDir();
   const repoDir = resolveSafeRepoDir(repoId);
@@ -789,7 +816,7 @@ export async function pullExistingRepoDetailed(
   return withRepoLock(path.basename(repoDir), async () => {
     const meta = await readStoredRepoMeta(repoDir);
     if (!meta) {
-      throw new Error('این ریپازیتوری روی سرور یافت نشد. لطفاً دوباره کلون کنید.');
+      throw new RepoNotFoundOnDiskError(repoId);
     }
     if (meta.mode === 'local_scratch' || meta.isLocalScratch) {
       throw new Error('این پروژه به‌صورت محلی ساخته شده و هنوز به گیت‌هاب متصل نیست.');
@@ -800,7 +827,8 @@ export async function pullExistingRepoDetailed(
     const hasGitDir = await hasGitDirectory(repoDir);
     const gitAvailable = await isGitBinaryAvailable();
 
-    if (!gitAvailable || meta.mode === 'github_api' || !hasGitDir) {
+    // Always prefer fast git fetch when .git directory is available on disk
+    if (!gitAvailable || !hasGitDir) {
       const { summary, tokenIgnored } = await syncViaGitHubArchiveAtomically(
         { id: meta.id, url: parsed.url, owner: meta.owner, repo: meta.repo },
         repoDir,
@@ -814,6 +842,7 @@ export async function pullExistingRepoDetailed(
     try {
       const pullRes = await pullOrResetReadOnlyClone(repoDir, githubToken, {
         forceReset: opts?.forceReset,
+        skipDirtyCheck: opts?.skipDirtyCheck,
         repoId: meta.id,
       });
       tokenIgnored = pullRes.tokenIgnored;
@@ -1924,10 +1953,25 @@ export async function buildRepoContext(
       lastAutoSyncAt.set(repoId, Date.now());
       try {
         const dirtyRaw = hasGitDir
-          ? await runReadOnlyGit(['status', '--porcelain', '-uall'], {
-              cwd: repoDir,
-              timeoutMs: 8_000,
-            }).catch((err) => {
+          ? await runReadOnlyGit(
+              [
+                'status',
+                '--porcelain',
+                '-uall',
+                '--',
+                '.',
+                ':(exclude)node_modules',
+                ':(exclude).next',
+                ':(exclude)dist',
+                ':(exclude)out',
+                ':(exclude)build',
+                ':(exclude).turbo',
+              ],
+              {
+                cwd: repoDir,
+                timeoutMs: 6_000,
+              }
+            ).catch((err) => {
               console.warn(`[gitService] git status check failed for ${repoId}:`, err instanceof Error ? err.message : err);
               return '';
             })

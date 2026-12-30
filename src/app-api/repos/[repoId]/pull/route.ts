@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from '@/lib/server/nextServerShim';
 import {
   LocalChangesProtectedError,
+  RepoNotFoundOnDiskError,
   pullExistingRepoDetailed,
 } from '@/lib/server/gitService';
 import { getRepoWorkingTreeChanges } from '@/lib/server/repoEditorService';
@@ -18,7 +19,7 @@ export async function POST(
   const confirmOverwriteLocalChanges = body?.confirmOverwriteLocalChanges === true;
 
   try {
-    const workingTree = await getRepoWorkingTreeChanges(repoId).catch(() => ({
+    const workingTree = await getRepoWorkingTreeChanges(repoId, { skipHeadHash: true }).catch(() => ({
       modifiedFiles: [],
       isGitRepo: false,
     }));
@@ -38,7 +39,7 @@ export async function POST(
     const { summary, tokenIgnored } = await pullExistingRepoDetailed(
       repoId,
       readGitHubToken(req.headers),
-      { forceReset: confirmOverwriteLocalChanges }
+      { forceReset: confirmOverwriteLocalChanges, skipDirtyCheck: true }
     );
     return NextResponse.json({
       repo: summary,
@@ -48,6 +49,17 @@ export async function POST(
       ...(tokenIgnored ? { tokenIgnored: true } : {}),
     });
   } catch (err) {
+    if (err instanceof RepoNotFoundOnDiskError) {
+      return NextResponse.json(
+        {
+          error: err.message,
+          code: err.code,
+          repoMissing: true,
+          needsReclone: true,
+        },
+        { status: 404 }
+      );
+    }
     if (err instanceof LocalChangesProtectedError) {
       return NextResponse.json(
         {

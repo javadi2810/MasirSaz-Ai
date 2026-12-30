@@ -283,7 +283,7 @@ export function RoadmapView({
             onClick={onAddPhase}
             className={`${
               project.repoId ? '' : 'col-span-2 sm:col-span-1 '
-            }inline-flex items-center justify-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-xl bg-emerald-600 dark:bg-[#00d294] hover:opacity-90 text-xs font-semibold text-white dark:text-[#09090b] transition-opacity cursor-pointer whitespace-nowrap`}
+            }inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-4 rounded-lg bg-zinc-900 dark:bg-zinc-100 hover:bg-zinc-800 dark:hover:bg-white text-xs font-semibold text-white dark:text-[#09090b] transition-colors duration-200 cursor-pointer whitespace-nowrap`}
           >
             <Plus className="w-4 h-4 shrink-0" />
             <span>فاز جدید</span>
@@ -291,35 +291,35 @@ export function RoadmapView({
           <button
             type="button"
             onClick={() => exportRoadmapPdf(project)}
-            className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl border border-emerald-500/35 bg-emerald-50/70 dark:bg-[#00d294]/10 text-xs font-semibold text-emerald-700 dark:text-[#00d294] hover:opacity-90 cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-3.5 rounded-lg border border-zinc-200 dark:border-white/[0.09] bg-white dark:bg-[#101012] text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-white/[0.05] transition-colors duration-200 cursor-pointer whitespace-nowrap"
           >
-            <Printer className="w-3.5 h-3.5 shrink-0" />
+            <Printer className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
             <span>خروجی PDF کامل</span>
           </button>
           <button
             type="button"
             onClick={() => exportRoadmapJson(project)}
-            className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-white/[0.1] bg-white dark:bg-[#18181b] text-xs font-medium text-zinc-700 dark:text-[#f4f4f5] hover:bg-zinc-50 dark:hover:bg-white/[0.05] cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-3.5 rounded-lg border border-zinc-200 dark:border-white/[0.09] bg-white dark:bg-[#101012] text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-white/[0.05] transition-colors duration-200 cursor-pointer whitespace-nowrap"
           >
-            <FileJson className="w-3.5 h-3.5 shrink-0" />
+            <FileJson className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
             <span>دانلود JSON</span>
           </button>
           {onImportRoadmap ? (
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-white/[0.1] bg-white dark:bg-[#18181b] text-xs font-medium text-zinc-700 dark:text-[#f4f4f5] hover:bg-zinc-50 dark:hover:bg-white/[0.05] cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-3.5 rounded-lg border border-zinc-200 dark:border-white/[0.09] bg-white dark:bg-[#101012] text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-white/[0.05] transition-colors duration-200 cursor-pointer whitespace-nowrap"
             >
-              <Upload className="w-3.5 h-3.5 shrink-0" />
+              <Upload className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
               <span>آپلود JSON</span>
             </button>
           ) : null}
           <button
             type="button"
             onClick={handleDownloadMarkdown}
-            className="sm:hidden inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-zinc-200 dark:border-white/[0.1] bg-white dark:bg-[#18181b] text-xs font-medium text-zinc-700 dark:text-[#f4f4f5] hover:bg-zinc-50 dark:hover:bg-white/[0.05] cursor-pointer whitespace-nowrap"
+            className="sm:hidden inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-lg border border-zinc-200 dark:border-white/[0.09] bg-white dark:bg-[#101012] text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-white/[0.05] transition-colors duration-200 cursor-pointer whitespace-nowrap"
           >
-            <Download className="w-3.5 h-3.5 shrink-0" />
+            <Download className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
             <span>Markdown</span>
           </button>
           {project.repoId ? (
@@ -327,12 +327,12 @@ export function RoadmapView({
               type="button"
               disabled={syncingAfterPull}
               onClick={onSyncAfterPull}
-              className="sm:hidden inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-zinc-200 dark:border-white/[0.1] bg-white dark:bg-[#18181b] text-xs font-medium text-zinc-700 dark:text-[#f4f4f5] hover:bg-zinc-50 dark:hover:bg-white/[0.05] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              className="sm:hidden inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-lg border border-zinc-200 dark:border-white/[0.09] bg-white dark:bg-[#101012] text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-white/[0.05] disabled:opacity-50 transition-colors duration-200 cursor-pointer whitespace-nowrap"
             >
               {syncingAfterPull ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
               ) : (
-                <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                <RefreshCw className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
               )}
               <span>تیک از گیت‌هاب</span>
             </button>
@@ -345,12 +345,12 @@ export function RoadmapView({
               type="button"
               disabled={syncingAfterPull}
               onClick={onSyncAfterPull}
-              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-white/[0.1] bg-white dark:bg-[#18181b] text-xs font-medium text-zinc-700 dark:text-[#f4f4f5] hover:bg-zinc-50 dark:hover:bg-white/[0.05] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg border border-zinc-200 dark:border-white/[0.09] bg-white dark:bg-[#101012] text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-white/[0.05] disabled:opacity-50 transition-colors duration-200 cursor-pointer whitespace-nowrap"
             >
               {syncingAfterPull ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
-                <RefreshCw className="w-3.5 h-3.5" />
+                <RefreshCw className="w-3.5 h-3.5 text-zinc-400" />
               )}
               <span>تیک خودکار از گیت‌هاب</span>
             </button>
@@ -358,9 +358,9 @@ export function RoadmapView({
           <button
             type="button"
             onClick={handleDownloadMarkdown}
-            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-zinc-200 dark:border-white/[0.1] bg-white dark:bg-[#18181b] text-xs font-medium text-zinc-700 dark:text-[#f4f4f5] hover:bg-zinc-50 dark:hover:bg-white/[0.05] cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg border border-zinc-200 dark:border-white/[0.09] bg-white dark:bg-[#101012] text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-white/[0.05] transition-colors duration-200 cursor-pointer whitespace-nowrap"
           >
-            <Download className="w-3.5 h-3.5" />
+            <Download className="w-3.5 h-3.5 text-zinc-400" />
             <span>Markdown</span>
           </button>
           <SectionHelpButton sectionId="roadmap" size="sm" />
@@ -393,8 +393,8 @@ export function RoadmapView({
       )}
 
       {project.roadmap.summary && (
-        <div className="rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#18181b] px-4 py-3 text-xs text-zinc-600 dark:text-[#a1a1aa] leading-6">
-          <span className="font-semibold text-zinc-900 dark:text-[#f4f4f5] ml-1.5">
+        <div className="rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#101012] px-4 py-3 text-[12.5px] text-zinc-600 dark:text-zinc-400 leading-6">
+          <span className="font-medium text-zinc-900 dark:text-zinc-100 ml-1.5">
             خلاصه مسیر فعلی:
           </span>
           {project.roadmap.summary}
@@ -406,40 +406,42 @@ export function RoadmapView({
         const enabledSkills = (project.editorSkills || []).filter((s) => s.enabled);
         if (stack.length === 0 && enabledSkills.length === 0) return null;
         return (
-          <div className="rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#18181b] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#101012] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
             {stack.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="inline-flex items-center gap-1 text-zinc-500 dark:text-[#a1a1aa] ml-1">
-                  <Cpu className="w-3.5 h-3.5 text-emerald-600 dark:text-[#00d294]" />
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="inline-flex items-center gap-1 text-zinc-500 dark:text-zinc-400 ml-1">
+                  <Cpu className="w-3.5 h-3.5 text-zinc-400" />
                   <span>استک:</span>
                 </span>
-                {stack.map((tech) => (
+                {stack.map((tech, idx) => (
                   <span
                     key={tech}
                     dir="ltr"
-                    className="px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-white/[0.06] border border-zinc-200 dark:border-white/[0.08] font-mono text-[11px] text-zinc-800 dark:text-zinc-200"
+                    className="inline-flex items-center gap-2 font-mono text-[11.5px] text-zinc-700 dark:text-zinc-300"
                   >
-                    {tech}
+                    {idx > 0 && <span className="text-zinc-300 dark:text-zinc-700" aria-hidden="true">·</span>}
+                    <span>{tech}</span>
                   </span>
                 ))}
               </div>
             )}
             {enabledSkills.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="inline-flex items-center gap-1 text-zinc-500 dark:text-[#a1a1aa] ml-1">
-                  <Blocks className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
-                  <span>اسکیل‌های متصل ({enabledSkills.length}):</span>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="inline-flex items-center gap-1 text-zinc-500 dark:text-zinc-400 ml-1">
+                  <Blocks className="w-3.5 h-3.5 text-zinc-400" />
+                  <span>اسکیل‌ها ({enabledSkills.length}):</span>
                 </span>
-                {enabledSkills.slice(0, 5).map((sk) => (
+                {enabledSkills.slice(0, 5).map((sk, idx) => (
                   <span
                     key={sk.id}
-                    className="px-2 py-0.5 rounded-md bg-sky-500/10 border border-sky-500/25 text-[11px] text-sky-700 dark:text-sky-300"
+                    className="inline-flex items-center gap-2 text-[11.5px] text-zinc-700 dark:text-zinc-300"
                   >
-                    {sk.name}
+                    {idx > 0 && <span className="text-zinc-300 dark:text-zinc-700" aria-hidden="true">·</span>}
+                    <span>{sk.name}</span>
                   </span>
                 ))}
                 {enabledSkills.length > 5 && (
-                  <span className="text-[11px] text-zinc-500 dark:text-[#a1a1aa]">
+                  <span className="text-[11px] text-zinc-400 dark:text-zinc-500 tabular-nums">
                     +{enabledSkills.length - 5}
                   </span>
                 )}
@@ -546,7 +548,7 @@ export function RoadmapView({
       {/* Filter & search toolbar */}
       {stats.total > 0 && (
         <section className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 sm:gap-4">
-          <div className="grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 rounded-xl bg-zinc-100 dark:bg-[#18181b] border border-zinc-200 dark:border-white/[0.08] w-full sm:w-auto sm:self-start max-w-full overflow-x-auto">
+          <div className="grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 rounded-lg bg-zinc-100 dark:bg-[#101012] border border-zinc-200 dark:border-white/[0.08] w-full sm:w-auto sm:self-start max-w-full overflow-x-auto">
             {(
               [
                 { id: 'all', label: `همه (${stats.total})` },
@@ -558,10 +560,10 @@ export function RoadmapView({
                 key={item.id}
                 type="button"
                 onClick={() => setFilter(item.id)}
-                className={`px-3 sm:px-3.5 py-2 sm:py-1.5 rounded-lg text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 tabular-nums text-center ${
+                className={`min-h-[40px] sm:min-h-[30px] px-3 rounded-md text-[11.5px] font-medium transition-colors duration-200 cursor-pointer whitespace-nowrap shrink-0 tabular-nums text-center ${
                   filter === item.id
-                    ? 'bg-white dark:bg-white/[0.08] text-zinc-950 dark:text-[#f4f4f5] font-semibold shadow-sm'
-                    : 'text-zinc-600 dark:text-[#a1a1aa] hover:text-zinc-900 dark:hover:text-[#f4f4f5]'
+                    ? 'bg-white dark:bg-white/[0.09] text-zinc-950 dark:text-zinc-100 font-semibold shadow-sm'
+                    : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
                 }`}
               >
                 {item.label}
@@ -569,7 +571,7 @@ export function RoadmapView({
             ))}
           </div>
 
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1 sm:justify-end">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 flex-1 sm:justify-end">
             {ideaItems.length > 0 && (
               <select
                 value={
@@ -586,7 +588,7 @@ export function RoadmapView({
                   );
                 }}
                 aria-label="فیلتر بر اساس ایده"
-                className="rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#18181b] px-3.5 py-2.5 text-base sm:text-xs text-zinc-800 dark:text-[#f4f4f5] focus:outline-none focus:border-[#00d294] sm:max-w-[260px]"
+                className="min-h-[44px] sm:min-h-[36px] rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#101012] px-3 text-[13px] sm:text-xs text-zinc-800 dark:text-zinc-100 focus:outline-none focus:border-emerald-600/60 dark:focus:border-emerald-500/50 sm:max-w-[260px]"
               >
                 <option value="all">همه ایده‌ها ({stats.total} مرحله)</option>
                 {ideaItems.map((idea) => {
@@ -604,13 +606,13 @@ export function RoadmapView({
                 )}
               </select>
             )}
-            <div className="relative flex-1 sm:max-w-[300px]">
-              <Search className="w-4 h-4 text-zinc-400 dark:text-[#a1a1aa] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <div className="relative flex-1 sm:max-w-[280px]">
+              <Search className="w-4 h-4 text-zinc-400 dark:text-zinc-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="جست‌وجو در مراحل، ایده (#2)، فایل..."
-                className="w-full rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#18181b] pr-10 pl-4 py-2.5 text-base sm:text-[13px] text-zinc-900 dark:text-[#f4f4f5] placeholder:text-zinc-400 dark:placeholder:text-[#a1a1aa]/70 focus:outline-none focus:border-[#00d294]"
+                className="w-full min-h-[44px] sm:min-h-[36px] rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#101012] pr-9 pl-3.5 text-[14px] sm:text-[13px] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 dark:placeholder:text-zinc-500 focus:outline-none focus:border-emerald-600/60 dark:focus:border-emerald-500/50 transition-colors duration-200"
               />
             </div>
           </div>
@@ -619,15 +621,15 @@ export function RoadmapView({
 
       {/* Auto-link banner */}
       {ideaItems.length > 0 && stats.total > 0 && linkedStageTotal === 0 && onAutoLinkIdeas && (
-        <section className="rounded-[20px] border border-emerald-500/30 dark:border-[#00d294]/30 bg-emerald-50/60 dark:bg-[#00d294]/[0.06] px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <p className="text-xs text-zinc-700 dark:text-zinc-200 leading-6">
+        <section className="rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#101012] px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <p className="text-[12.5px] text-zinc-600 dark:text-zinc-300 leading-6">
             مراحل فعلی هنوز به شماره ایده‌ها متصل نیستند؛ با یک کلیک اتصال هوشمند برقرار می‌شود.
           </p>
           <button
             type="button"
             disabled={linkingIdeas}
             onClick={onAutoLinkIdeas}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 dark:bg-[#00d294] hover:opacity-90 disabled:opacity-55 text-white dark:text-[#09090b] text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+            className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[34px] px-4 rounded-lg bg-zinc-900 dark:bg-zinc-100 hover:bg-zinc-800 dark:hover:bg-white disabled:opacity-50 text-white dark:text-[#09090b] text-xs font-semibold transition-colors duration-200 cursor-pointer whitespace-nowrap shrink-0"
           >
             {linkingIdeas ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -641,15 +643,15 @@ export function RoadmapView({
 
       {/* Phases & stages */}
       {filteredPhases.length === 0 ? (
-        <div className="rounded-[20px] border border-dashed border-zinc-300 dark:border-white/[0.08] bg-white dark:bg-[#18181b] py-9 sm:py-14 px-5 sm:px-8 text-center flex flex-col items-center gap-3">
-          <p className="text-[14.5px] sm:text-[15px] font-semibold text-zinc-900 dark:text-[#f4f4f5] leading-6">
+        <div className="rounded-xl border border-dashed border-zinc-300 dark:border-white/[0.1] bg-white dark:bg-[#101012] py-10 sm:py-14 px-5 sm:px-8 text-center flex flex-col items-center gap-3">
+          <p className="text-[14.5px] sm:text-[15px] font-medium text-zinc-900 dark:text-zinc-100 leading-6">
             {stats.total === 0
               ? `هنوز نقشه راهی برای «${project.name}» ساخته نشده است.`
               : typeof ideaFilter === 'number'
               ? `هیچ مرحله‌ای به ایده #${ideaFilter}${selectedIdeaObj ? ` (${selectedIdeaObj.title})` : ''} متصل نشده است.`
               : 'هیچ مرحله‌ای با این فیلتر پیدا نشد.'}
           </p>
-          <p className="text-xs text-zinc-500 dark:text-[#a1a1aa] leading-relaxed max-w-[460px] mx-auto">
+          <p className="text-[12.5px] text-zinc-500 dark:text-zinc-400 leading-6 max-w-[460px] mx-auto">
             {stats.total === 0
               ? 'بالا در کادر «هدف اصلی وب‌سایت» بنویس از این سایت چی می‌خواهی (یا از مشاور AI کمک بگیر) و بعد دکمه ساخت نقشه راه را بزن.'
               : 'فیلتر را روی «همه» بگذار یا یک فاز و مرحله جدید اضافه کن.'}
@@ -663,7 +665,7 @@ export function RoadmapView({
                   setFilter('all');
                   setSearch('');
                 }}
-                className="px-4 py-2 rounded-xl border border-zinc-200 dark:border-white/[0.08] text-xs font-semibold text-zinc-700 dark:text-[#f4f4f5] cursor-pointer"
+                className="min-h-[44px] sm:min-h-[34px] px-4 rounded-lg border border-zinc-200 dark:border-white/[0.09] text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-white/[0.05] transition-colors duration-200 cursor-pointer"
               >
                 نمایش همه مراحل
               </button>
@@ -672,7 +674,7 @@ export function RoadmapView({
               <button
                 type="button"
                 onClick={onGoToIdeas}
-                className="px-4 py-2 rounded-xl border border-zinc-200 dark:border-white/[0.08] text-xs font-semibold text-zinc-700 dark:text-[#f4f4f5] hover:bg-zinc-50 dark:hover:bg-white/[0.05] cursor-pointer"
+                className="min-h-[44px] sm:min-h-[34px] px-4 rounded-lg border border-zinc-200 dark:border-white/[0.09] text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-white/[0.05] transition-colors duration-200 cursor-pointer"
               >
                 رفتن به بخش ایده‌ها
               </button>

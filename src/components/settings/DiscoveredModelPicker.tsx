@@ -41,31 +41,37 @@ export function DiscoveredModelPicker({
 
   const mutedTextCls = darkSurface
     ? 'text-zinc-400'
-    : 'text-slate-500 dark:text-zinc-400';
+    : 'text-zinc-500 dark:text-zinc-400';
 
   const inputCls = darkSurface
-    ? 'bg-[#0e1015] border-white/[0.12] text-zinc-100 placeholder:text-zinc-500 focus:border-[#00d294]/60'
-    : 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 dark:bg-[#0e1015] dark:border-white/[0.12] dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-[#00d294]/60';
+    ? 'bg-[#09090b] border-white/[0.08] text-zinc-100 placeholder:text-zinc-600 focus:border-emerald-500/60'
+    : 'bg-zinc-50 border-zinc-200 text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-600 dark:bg-[#09090b] dark:border-white/[0.08] dark:text-zinc-100 dark:placeholder:text-zinc-600 dark:focus:border-emerald-500/60';
 
-  const filterBtnBase = 'px-2 py-0.5 rounded-md text-[10px] font-medium cursor-pointer border transition-colors';
+  const segmentedWrapCls = darkSurface
+    ? 'bg-[#09090b] border-white/[0.08]'
+    : 'bg-zinc-100 border-zinc-200 dark:bg-[#09090b] dark:border-white/[0.08]';
+
+  const listWrapCls = darkSurface
+    ? 'border-white/[0.08] divide-white/[0.06]'
+    : 'border-zinc-200 divide-zinc-200/80 dark:border-white/[0.08] dark:divide-white/[0.06]';
 
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className={`text-[10.5px] font-medium ${mutedTextCls}`}>
-          {label || `${displayTotal.toLocaleString('fa-IR')} مدل کشف‌شده از سرویس (کلیک برای انتخاب):`}
+        <span className={`text-[11.5px] font-medium tabular-nums ${mutedTextCls}`}>
+          {label || `${displayTotal.toLocaleString('fa-IR')} مدل کشف‌شده از سرویس (کلیک برای انتخاب)`}
         </span>
         {freeCount > 0 && (
-          <div className="flex items-center gap-1">
+          <div className={`inline-flex items-center p-0.5 rounded-lg border ${segmentedWrapCls}`}>
             <button
               type="button"
               onClick={() => setOnlyFree(false)}
-              className={`${filterBtnBase} ${
+              className={`min-h-[34px] sm:min-h-[26px] px-2.5 rounded-md text-[11px] font-medium cursor-pointer transition-colors duration-200 tabular-nums ${
                 !onlyFree
-                  ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                  : darkSurface
-                  ? 'border-white/[0.1] text-zinc-400 hover:text-zinc-200'
-                  : 'border-slate-200 dark:border-white/[0.1] text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200'
+                  ? darkSurface
+                    ? 'bg-white/[0.1] text-zinc-100'
+                    : 'bg-white text-zinc-950 dark:bg-white/[0.1] dark:text-zinc-100'
+                  : mutedTextCls
               }`}
             >
               همه ({models.length.toLocaleString('fa-IR')})
@@ -73,12 +79,12 @@ export function DiscoveredModelPicker({
             <button
               type="button"
               onClick={() => setOnlyFree(true)}
-              className={`${filterBtnBase} ${
+              className={`min-h-[34px] sm:min-h-[26px] px-2.5 rounded-md text-[11px] font-medium cursor-pointer transition-colors duration-200 tabular-nums ${
                 onlyFree
-                  ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                  : darkSurface
-                  ? 'border-white/[0.1] text-zinc-400 hover:text-zinc-200'
-                  : 'border-slate-200 dark:border-white/[0.1] text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200'
+                  ? darkSurface
+                    ? 'bg-white/[0.1] text-zinc-100'
+                    : 'bg-white text-zinc-950 dark:bg-white/[0.1] dark:text-zinc-100'
+                  : mutedTextCls
               }`}
             >
               رایگان ({freeCount.toLocaleString('fa-IR')})
@@ -89,7 +95,7 @@ export function DiscoveredModelPicker({
 
       {showSearch && (
         <div className="relative">
-          <Search className="w-3.5 h-3.5 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-3.5 h-3.5 text-zinc-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             dir="auto"
@@ -97,15 +103,15 @@ export function DiscoveredModelPicker({
             onChange={(e) => setQuery(e.target.value)}
             placeholder={`جست‌وجو بین ${models.length.toLocaleString('fa-IR')} مدل...`}
             aria-label="جست‌وجو در مدل‌های کشف‌شده"
-            className={`w-full rounded-lg border pr-8 pl-2.5 py-1.5 text-[11px] focus:outline-none ${inputCls}`}
+            className={`w-full min-h-[40px] sm:min-h-[34px] rounded-lg border pr-8 pl-3 py-1.5 text-[11.5px] transition-colors duration-200 focus:outline-none ${inputCls}`}
           />
         </div>
       )}
 
       {filtered.length === 0 ? (
-        <p className={`text-[10.5px] py-1 ${mutedTextCls}`}>مدلی با این عبارت پیدا نشد.</p>
+        <p className={`text-[11.5px] py-2 ${mutedTextCls}`}>مدلی با این عبارت پیدا نشد.</p>
       ) : (
-        <div className="flex flex-wrap gap-1.5 max-h-[168px] overflow-y-auto pl-0.5 pt-0.5">
+        <div className={`max-h-[180px] overflow-y-auto border-t border-b divide-y ${listWrapCls}`}>
           {filtered.map((m) => {
             const isSelected = selectedModel.trim() === m;
             const isFree = freeSet.has(m);
@@ -113,23 +119,23 @@ export function DiscoveredModelPicker({
               <button
                 key={m}
                 type="button"
-                dir="ltr"
                 onClick={() => onSelect(m)}
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border font-mono text-[10.5px] cursor-pointer transition-colors ${
+                className={`w-full flex items-center justify-between gap-3 px-2.5 min-h-[40px] sm:min-h-[34px] text-left cursor-pointer transition-colors duration-200 ${
                   isSelected
-                    ? 'bg-emerald-600/20 border-emerald-500/60 text-emerald-700 dark:text-emerald-300'
+                    ? darkSurface
+                      ? 'bg-white/[0.06] text-emerald-400'
+                      : 'bg-zinc-100 text-emerald-700 dark:bg-white/[0.06] dark:text-emerald-400'
                     : darkSurface
-                    ? 'bg-[#0e1015] border-white/[0.12] text-zinc-300 hover:border-emerald-500/50 hover:text-zinc-100'
-                    : 'bg-white border-slate-300 text-slate-700 hover:border-emerald-500/60 hover:text-slate-900 dark:bg-[#0e1015] dark:border-white/[0.12] dark:text-zinc-300 dark:hover:border-emerald-500/50 dark:hover:text-zinc-100'
+                    ? 'text-zinc-300 hover:bg-white/[0.03] hover:text-zinc-100'
+                    : 'text-zinc-700 hover:bg-zinc-50 hover:text-zinc-950 dark:text-zinc-300 dark:hover:bg-white/[0.03] dark:hover:text-zinc-100'
                 }`}
               >
-                {isFree && (
-                  <span
-                    className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"
-                    title="رایگان"
-                  />
-                )}
-                <span>{m}</span>
+                <span dir="ltr" className="font-mono text-[11px] truncate">
+                  {m}
+                </span>
+                <span className="text-[10.5px] shrink-0 text-zinc-400 dark:text-zinc-500">
+                  {isSelected ? 'انتخاب‌شده' : isFree ? 'رایگان' : ''}
+                </span>
               </button>
             );
           })}

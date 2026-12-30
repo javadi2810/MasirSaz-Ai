@@ -6,6 +6,8 @@ import path from 'node:path';
 import { resolveSafeRepoDir } from './gitService';
 import { classifyFile, isSensitiveRepoFile } from './fileTypes';
 
+import { ensureRunnableProjectFiles, type ScaffoldEdit } from './runnableScaffold';
+
 export type PreviewMode = 'static' | 'dev_server' | 'none';
 export type PreviewStatus = 'idle' | 'installing' | 'building' | 'starting' | 'running' | 'error' | 'stopped';
 
@@ -17,10 +19,20 @@ export interface PreviewCheckItem {
 }
 
 export interface PreviewDetection {
-  framework: 'static-html' | 'vite' | 'nextjs' | 'react-cra' | 'express-node' | 'unknown';
+  framework:
+    | 'static-html'
+    | 'vite'
+    | 'nextjs'
+    | 'react-cra'
+    | 'express-node'
+    | 'expo-web'
+    | 'flutter-web'
+    | 'unknown';
   frameworkLabel: string;
   recommendedMode: PreviewMode;
   staticRoot: string | null;
+  appRoot?: string;
+  isPwa?: boolean;
   hasPackageJson: boolean;
   hasNodeModules: boolean;
   hasEnvExample: boolean;
@@ -90,6 +102,8 @@ function buildSafeChildEnv(port: number): NodeJS.ProcessEnv {
     PORT: String(port),
     HOST: '127.0.0.1',
     HOSTNAME: '127.0.0.1',
+    BROWSER: 'none',
+    EXPO_NO_TELEMETRY: '1',
     NODE_ENV: 'development',
     NEXT_TELEMETRY_DISABLED: '1',
   };
@@ -208,12 +222,35 @@ export async function detectRepoPreviewConfig(repoId: string): Promise<PreviewDe
   const repoDir = resolveSafeRepoDir(repoId);
   await fs.access(repoDir);
 
-  const pkgPath = path.join(repoDir, 'package.json');
+  // Support monorepo/nested web apps when root has no package.json or index.html
+  let appRoot = '.';
+  let appDir = repoDir;
+  const rootHasPkg = await exists(path.join(repoDir, 'package.json'));
+  const rootHasIndex = await exists(path.join(repoDir, 'index.html'));
+  const rootHasPubspec = await exists(path.join(repoDir, 'pubspec.yaml'));
+  if (!rootHasPkg && !rootHasIndex && !rootHasPubspec) {
+    for (const sub of ['frontend', 'client', 'web', 'app']) {
+      const candidateDir = path.join(repoDir, sub);
+      if (
+        (await isDirectory(candidateDir)) &&
+        ((await exists(path.join(candidateDir, 'package.json'))) ||
+          (await exists(path.join(candidateDir, 'index.html'))) ||
+          (await exists(path.join(candidateDir, 'pubspec.yaml'))))
+      ) {
+        appRoot = sub;
+        appDir = candidateDir;
+        break;
+      }
+    }
+  }
+
+  const pkgPath = path.join(appDir, 'package.json');
   const hasPackageJson = await exists(pkgPath);
-  const hasNodeModules = await isDirectory(path.join(repoDir, 'node_modules'));
+  const hasNodeModules = await isDirectory(path.join(appDir, 'node_modules'));
   const hasEnvExample =
-    (await exists(path.join(repoDir, '.env.example'))) ||
-    (await exists(path.join(repoDir, '.env.local.example')));
+    (await exists(path.join(appDir, '.env.example'))) ||
+    (await exists(path.join(appDir, '.env.local.example')));
+  const hasPubspec = await exists(path.join(appDir, 'pubspec.yaml'));
 
   let scripts: Record<string, string> = {};
   let allDeps: Record<string, string> = {};
@@ -236,12 +273,21 @@ export async function detectRepoPreviewConfig(repoId: string): Promise<PreviewDe
 
   let staticRoot: string | null = null;
   let staticHtmlRequiresBuild = false;
-  for (const candidate of ['dist', 'out', 'build', '.', 'public']) {
-    const dir = candidate === '.' ? repoDir : path.join(repoDir, candidate);
+  const staticCandidates = hasPubspec
+    ? ['build/web', 'web', 'dist', 'out', 'build', '.', 'public']
+    : ['dist', 'out', 'build', '.', 'public'];
+  for (const candidate of staticCandidates) {
+    const dir = candidate === '.' ? appDir : path.join(appDir, candidate);
     const indexHtmlPath = path.join(dir, 'index.html');
     if (await exists(indexHtmlPath)) {
-      staticRoot = candidate;
-      if (candidate === '.' || candidate === 'public') {
+      const relRoot =
+        appRoot === '.'
+          ? candidate
+          : candidate === '.'
+          ? appRoot
+          : path.posix.join(appRoot, candidate);
+      staticRoot = relRoot;
+      if (candidate === '.' || candidate === 'public' || candidate === 'web') {
         const html = await fs.readFile(indexHtmlPath, 'utf-8').catch(() => '');
         if (/<script[^>]+src=["'][^"']*\.(?:tsx?|jsx)["']/i.test(html)) {
           staticHtmlRequiresBuild = true;
@@ -251,48 +297,85 @@ export async function detectRepoPreviewConfig(repoId: string): Promise<PreviewDe
     }
   }
 
-  const isNext = Boolean(allDeps.next || (await exists(path.join(repoDir, 'next.config.ts'))) || (await exists(path.join(repoDir, 'next.config.mjs'))) || (await exists(path.join(repoDir, 'next.config.js'))));
-  const isVite = Boolean(allDeps.vite || (await exists(path.join(repoDir, 'vite.config.ts'))) || (await exists(path.join(repoDir, 'vite.config.js'))));
+  const isNext = Boolean(
+    allDeps.next ||
+      (await exists(path.join(appDir, 'next.config.ts'))) ||
+      (await exists(path.join(appDir, 'next.config.mts'))) ||
+      (await exists(path.join(appDir, 'next.config.mjs'))) ||
+      (await exists(path.join(appDir, 'next.config.js'))) ||
+      (await exists(path.join(appDir, 'next.config.cjs')))
+  );
+  const isVite = Boolean(
+    allDeps.vite ||
+      (await exists(path.join(appDir, 'vite.config.ts'))) ||
+      (await exists(path.join(appDir, 'vite.config.mts'))) ||
+      (await exists(path.join(appDir, 'vite.config.mjs'))) ||
+      (await exists(path.join(appDir, 'vite.config.js'))) ||
+      (await exists(path.join(appDir, 'vite.config.cjs')))
+  );
+  const isExpo = Boolean(allDeps.expo || allDeps['react-native-web'] || allDeps['expo-router']);
   const isExpress = Boolean(allDeps.express);
   const isCra = Boolean(allDeps['react-scripts']);
+  const hasManifest =
+    (await exists(path.join(appDir, 'public', 'manifest.webmanifest'))) ||
+    (await exists(path.join(appDir, 'public', 'manifest.json'))) ||
+    (await exists(path.join(appDir, 'manifest.webmanifest'))) ||
+    (await exists(path.join(appDir, 'manifest.json')));
+  const isPwa = Boolean(
+    hasManifest ||
+      allDeps['vite-plugin-pwa'] ||
+      allDeps['next-pwa'] ||
+      allDeps['@serwist/next']
+  );
 
   let framework: PreviewDetection['framework'] = 'unknown';
   let frameworkLabel = 'ساختار عمومی / نیازمند بررسی';
   if (isNext) {
     framework = 'nextjs';
-    frameworkLabel = 'Next.js';
+    frameworkLabel = isPwa ? 'Next.js (PWA)' : 'Next.js';
+  } else if (isExpo) {
+    framework = 'expo-web';
+    frameworkLabel = 'Expo / React Native (Mobile + Web)';
+  } else if (hasPubspec) {
+    framework = 'flutter-web';
+    frameworkLabel = 'Flutter (Mobile + Web)';
   } else if (isVite && isExpress) {
     framework = 'vite';
-    frameworkLabel = 'Vite + Express';
+    frameworkLabel = isPwa ? 'Vite + Express (PWA)' : 'Vite + Express';
   } else if (isVite) {
     framework = 'vite';
-    frameworkLabel = 'Vite / React';
+    frameworkLabel = isPwa ? 'Vite / React (PWA)' : 'Vite / React';
   } else if (isCra) {
     framework = 'react-cra';
-    frameworkLabel = 'Create React App';
+    frameworkLabel = isPwa ? 'Create React App (PWA)' : 'Create React App';
   } else if (isExpress) {
     framework = 'express-node';
     frameworkLabel = 'Node.js / Express';
   } else if (staticRoot) {
     framework = 'static-html';
-    frameworkLabel = 'HTML / CSS / JS استاتیک';
+    frameworkLabel = isPwa ? 'وب‌سایت PWA استاتیک' : 'HTML / CSS / JS استاتیک';
   }
 
   const canRunDevServer = Boolean(
-    hasPackageJson && (scripts.dev || scripts.start || scripts.preview)
+    hasPackageJson && (scripts.dev || scripts.web || scripts.start || scripts.preview)
   );
   const canRunBuild = Boolean(hasPackageJson && scripts.build);
 
   let recommendedMode: PreviewMode = 'none';
   if (
     canRunDevServer &&
-    (framework === 'vite' || framework === 'nextjs' || framework === 'react-cra')
+    (framework === 'vite' ||
+      framework === 'nextjs' ||
+      framework === 'react-cra' ||
+      framework === 'expo-web')
   ) {
     recommendedMode = 'dev_server';
   } else if (
     staticRoot &&
     !staticHtmlRequiresBuild &&
-    (framework === 'static-html' || (staticRoot !== '.' && staticRoot !== 'public'))
+    (framework === 'static-html' ||
+      framework === 'flutter-web' ||
+      (staticRoot !== '.' && staticRoot !== 'public'))
   ) {
     recommendedMode = 'static';
   } else if (canRunDevServer) {
@@ -306,6 +389,8 @@ export async function detectRepoPreviewConfig(repoId: string): Promise<PreviewDe
     frameworkLabel,
     recommendedMode,
     staticRoot,
+    appRoot,
+    isPwa,
     hasPackageJson,
     hasNodeModules,
     hasEnvExample,
@@ -385,6 +470,64 @@ export function extractMissingPackageVersions(logLines: string[]): string[] {
   return [...found];
 }
 
+const NODE_BUILTINS = new Set([
+  'fs',
+  'path',
+  'http',
+  'https',
+  'os',
+  'crypto',
+  'url',
+  'util',
+  'stream',
+  'events',
+  'buffer',
+  'net',
+  'tls',
+  'zlib',
+  'child_process',
+  'assert',
+  'readline',
+  'querystring',
+]);
+
+/**
+ * Extracts third-party npm package names reported as missing in dev/build logs
+ * (Cannot find module / Can't resolve / Failed to resolve import).
+ */
+export function extractMissingModulesFromLogs(logLines: string[]): string[] {
+  const found = new Set<string>();
+  const text = logLines.join('\n');
+  const patterns = [
+    /Cannot find module\s+['"]([^'"]+)['"]/gi,
+    /Can't resolve\s+['"]([^'"]+)['"]/gi,
+    /Failed to resolve import\s+['"]([^'"]+)['"]/gi,
+  ];
+  for (const re of patterns) {
+    let match: RegExpExecArray | null;
+    while ((match = re.exec(text)) !== null) {
+      const spec = match[1].trim();
+      if (
+        !spec ||
+        spec.startsWith('.') ||
+        spec.startsWith('/') ||
+        spec.startsWith('@/') ||
+        spec.startsWith('~/') ||
+        spec.startsWith('node:')
+      ) {
+        continue;
+      }
+      const pkg = spec.startsWith('@')
+        ? spec.split('/').slice(0, 2).join('/')
+        : spec.split('/')[0];
+      if (!NODE_BUILTINS.has(pkg) && isValidNpmPackageName(pkg)) {
+        found.add(pkg);
+      }
+    }
+  }
+  return [...found];
+}
+
 function isPeerDepConflict(logLines: string[]): boolean {
   const text = logLines.join('\n');
   return /ERESOLVE|unable to resolve dependency tree|peer dep/i.test(text);
@@ -396,6 +539,7 @@ async function hasRequiredFrameworkBin(
 ): Promise<boolean> {
   if (framework === 'nextjs') return exists(path.join(repoDir, 'node_modules', '.bin', 'next'));
   if (framework === 'vite') return exists(path.join(repoDir, 'node_modules', '.bin', 'vite'));
+  if (framework === 'expo-web') return exists(path.join(repoDir, 'node_modules', '.bin', 'expo'));
   if (framework === 'react-cra') {
     return exists(path.join(repoDir, 'node_modules', '.bin', 'react-scripts'));
   }
@@ -502,7 +646,8 @@ export function resolveLiveHealthCheckPort(
 function waitForHttpReady(
   port: number,
   timeoutMs = 40_000,
-  shouldAbort?: () => boolean
+  shouldAbort?: () => boolean,
+  probePath = '/'
 ): Promise<boolean> {
   const start = Date.now();
   return new Promise((resolve) => {
@@ -527,7 +672,7 @@ function waitForHttpReady(
         setTimeout(attempt, 600);
       };
       const req = http.get(
-        { host: '127.0.0.1', port, path: '/', timeout: Math.min(10_000, remaining) },
+        { host: '127.0.0.1', port, path: probePath, timeout: Math.min(10_000, remaining) },
         (res) => {
           res.resume();
           if (settled) return;
@@ -573,17 +718,101 @@ function fetchLocalUrl(port: number, reqPath: string, timeoutMs = 5000): Promise
   });
 }
 
+export async function repairRepoInfrastructure(
+  repoId: string
+): Promise<{ addedFiles: string[]; fixedFiles: string[]; framework: string }> {
+  const repoDir = resolveSafeRepoDir(repoId);
+  const detection = await detectRepoPreviewConfig(repoId);
+  const appDir =
+    detection.appRoot && detection.appRoot !== '.'
+      ? path.join(repoDir, detection.appRoot)
+      : repoDir;
+
+  const IGNORED = new Set(['node_modules', '.git', '.next', 'dist', 'out', 'build', '.turbo']);
+  const existingPaths: string[] = [];
+  const edits: ScaffoldEdit[] = [];
+  let existingPackageJson: string | undefined;
+
+  async function walk(dir: string, rel: string, depth: number) {
+    if (depth > 4 || existingPaths.length > 400) return;
+    const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (entry.isSymbolicLink() || IGNORED.has(entry.name)) continue;
+      const full = path.join(dir, entry.name);
+      const nextRel = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        await walk(full, nextRel, depth + 1);
+      } else if (entry.isFile()) {
+        existingPaths.push(nextRel);
+        if (nextRel === 'package.json') {
+          existingPackageJson = await fs.readFile(full, 'utf-8').catch(() => undefined);
+        } else if (
+          /\.(css|tsx|jsx)$/i.test(nextRel) &&
+          !nextRel.startsWith('public/') &&
+          edits.length < 40
+        ) {
+          const st = await fs.stat(full).catch(() => null);
+          if (st && st.size <= 120_000) {
+            const content = await fs.readFile(full, 'utf-8').catch(() => null);
+            if (content !== null) {
+              edits.push({ path: nextRel, summary: '', content });
+            }
+          }
+        }
+      }
+    }
+  }
+
+  await walk(appDir, '', 0);
+
+  const originalByPath = new Map(edits.map((e) => [e.path, e.content]));
+  const result = ensureRunnableProjectFiles({
+    edits,
+    existingPaths,
+    existingPackageJson,
+    projectName: path.basename(repoDir),
+  });
+
+  const writtenAdded: string[] = [];
+  const writtenFixed: string[] = [];
+
+  for (const edit of result.edits) {
+    const isAdded = result.addedFiles.includes(edit.path);
+    const isFixed = result.fixedFiles.includes(edit.path);
+    if (!isAdded && !isFixed) continue;
+    const prev = originalByPath.get(edit.path);
+    if (!isAdded && prev === edit.content) continue;
+    const target = path.resolve(appDir, edit.path);
+    if (target !== appDir && !target.startsWith(appDir + path.sep)) continue;
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.writeFile(target, edit.content, 'utf-8');
+    if (isAdded) writtenAdded.push(edit.path);
+    else writtenFixed.push(edit.path);
+  }
+
+  return {
+    addedFiles: writtenAdded,
+    fixedFiles: writtenFixed,
+    framework: result.framework,
+  };
+}
+
 export async function runRepoHealthChecks(
   repoId: string,
-  livePort?: number | null
+  livePort?: number | null,
+  probePath = '/'
 ): Promise<PreviewCheckItem[]> {
   const repoDir = resolveSafeRepoDir(repoId);
   const detection = await detectRepoPreviewConfig(repoId);
+  const appDir =
+    detection.appRoot && detection.appRoot !== '.'
+      ? path.join(repoDir, detection.appRoot)
+      : repoDir;
   const checks: PreviewCheckItem[] = [];
 
   if (detection.hasPackageJson) {
     try {
-      const parsed = JSON.parse(await fs.readFile(path.join(repoDir, 'package.json'), 'utf-8'));
+      const parsed = JSON.parse(await fs.readFile(path.join(appDir, 'package.json'), 'utf-8'));
       checks.push({
         id: 'pkg-json',
         label: 'ساختار package.json',
@@ -604,6 +833,13 @@ export async function runRepoHealthChecks(
       label: 'فایل ورود استاتیک',
       status: 'pass',
       detail: `فایل ${detection.staticRoot === '.' ? 'index.html' : `${detection.staticRoot}/index.html`} یافت شد و آماده نمایش است.`,
+    });
+  } else if (detection.framework === 'flutter-web') {
+    checks.push({
+      id: 'flutter-entry',
+      label: 'پروژه موبایل Flutter',
+      status: 'warn',
+      detail: 'فایل pubspec.yaml شناسایی شد. برای پیش‌نمایش مستقیم وب، خروجی build/web یا اجرای flutter run -d chrome لازم است.',
     });
   } else {
     checks.push({
@@ -661,8 +897,32 @@ export async function runRepoHealthChecks(
     }
   }
 
+  if (detection.isPwa) {
+    const manifestPath = [
+      path.join(appDir, 'public', 'manifest.webmanifest'),
+      path.join(appDir, 'public', 'manifest.json'),
+      path.join(appDir, 'manifest.webmanifest'),
+      path.join(appDir, 'manifest.json'),
+    ];
+    let foundManifest = false;
+    for (const mp of manifestPath) {
+      if (await exists(mp)) {
+        foundManifest = true;
+        break;
+      }
+    }
+    checks.push({
+      id: 'pwa-check',
+      label: 'آمادگی PWA (قابل نصب)',
+      status: foundManifest ? 'pass' : 'warn',
+      detail: foundManifest
+        ? 'فایل Manifest وب‌اپلیکیشن پیدا شد.'
+        : 'پلاگین PWA فعال است اما فایل manifest.json یا manifest.webmanifest هنوز دیده نمی‌شود.',
+    });
+  }
+
   if (detection.hasEnvExample) {
-    const hasEnvLocal = (await exists(path.join(repoDir, '.env'))) || (await exists(path.join(repoDir, '.env.local')));
+    const hasEnvLocal = (await exists(path.join(appDir, '.env'))) || (await exists(path.join(appDir, '.env.local')));
     checks.push({
       id: 'env-check',
       label: 'متغیرهای محیطی (.env.example)',
@@ -674,9 +934,9 @@ export async function runRepoHealthChecks(
   }
 
   // Check TypeScript / Vite config presence
-  if (await exists(path.join(repoDir, 'tsconfig.json'))) {
+  if (await exists(path.join(appDir, 'tsconfig.json'))) {
     try {
-      const raw = await fs.readFile(path.join(repoDir, 'tsconfig.json'), 'utf-8');
+      const raw = await fs.readFile(path.join(appDir, 'tsconfig.json'), 'utf-8');
       const hasJson = raw.trim().startsWith('{');
       checks.push({
         id: 'tsconfig',
@@ -692,14 +952,14 @@ export async function runRepoHealthChecks(
   // Check Tailwind / PostCSS config presence (Next.js won't compile @tailwind without postcss.config.*)
   if (detection.hasPackageJson && detection.framework === 'nextjs') {
     const hasTailwindConfig =
-      (await exists(path.join(repoDir, 'tailwind.config.js'))) ||
-      (await exists(path.join(repoDir, 'tailwind.config.ts'))) ||
-      (await exists(path.join(repoDir, 'tailwind.config.mjs'))) ||
-      (await exists(path.join(repoDir, 'tailwind.config.cjs')));
+      (await exists(path.join(appDir, 'tailwind.config.js'))) ||
+      (await exists(path.join(appDir, 'tailwind.config.ts'))) ||
+      (await exists(path.join(appDir, 'tailwind.config.mjs'))) ||
+      (await exists(path.join(appDir, 'tailwind.config.cjs')));
     const hasPostcssConfig =
-      (await exists(path.join(repoDir, 'postcss.config.js'))) ||
-      (await exists(path.join(repoDir, 'postcss.config.mjs'))) ||
-      (await exists(path.join(repoDir, 'postcss.config.cjs')));
+      (await exists(path.join(appDir, 'postcss.config.js'))) ||
+      (await exists(path.join(appDir, 'postcss.config.mjs'))) ||
+      (await exists(path.join(appDir, 'postcss.config.cjs')));
     if (hasTailwindConfig && !hasPostcssConfig) {
       checks.push({
         id: 'postcss-config',
@@ -713,7 +973,7 @@ export async function runRepoHealthChecks(
   // Live HTTP probe if dev server is running
   if (livePort) {
     try {
-      const res = await fetchLocalUrl(livePort, '/');
+      const res = await fetchLocalUrl(livePort, probePath);
       if (res.status >= 200 && res.status < 400) {
         const hasTitle = /<title[^>]*>[^<]+<\/title>/i.test(res.body);
         const hasNextError = /__next_error__|NEXT_HTTP_ERROR_FALLBACK/i.test(res.body);
@@ -844,12 +1104,31 @@ export async function startRepoPreview(
   };
   activePreview = state;
 
+  const appDir =
+    detection.appRoot && detection.appRoot !== '.'
+      ? path.join(repoDir, detection.appRoot)
+      : repoDir;
+
   // Run install/start asynchronously so the API responds immediately and the UI streams logs live.
   void (async () => {
     const safeEnv = buildSafeChildEnv(port);
     try {
+      // Auto-repair missing config files, entry files, scripts, Tailwind v3/v4 mismatches, and 'use client'
+      const repaired = await repairRepoInfrastructure(repoId).catch(() => ({
+        addedFiles: [] as string[],
+        fixedFiles: [] as string[],
+        framework: detection.framework,
+      }));
+      if (repaired.addedFiles.length > 0) {
+        appendLog(state, `[masirSaz] فایل‌های زیرساختی جاافتاده ساخته شد: ${repaired.addedFiles.join(', ')}`);
+      }
+      if (repaired.fixedFiles.length > 0) {
+        appendLog(state, `[masirSaz] اصلاح خودکار فایل‌ها برای اجرا: ${repaired.fixedFiles.join(', ')}`);
+      }
+
       const needsInstall =
-        !detection.hasNodeModules || !(await hasRequiredFrameworkBin(repoDir, detection.framework));
+        !(await isDirectory(path.join(appDir, 'node_modules'))) ||
+        !(await hasRequiredFrameworkBin(appDir, detection.framework));
       if (needsInstall) {
         state.status = 'installing';
         appendLog(state, '[masirSaz] نصب وابستگی‌ها (ممکن است کمی زمان ببرد)...');
@@ -865,7 +1144,7 @@ export async function startRepoPreview(
 
           const installRes = await runCommandWithLogs(
             state,
-            repoDir,
+            appDir,
             'npm',
             installArgs,
             180_000,
@@ -884,7 +1163,7 @@ export async function startRepoPreview(
               state,
               `[masirSaz] نسخه نامعتبر برای ${badPackages.join(', ')} پیدا شد؛ در حال اصلاح خودکار package.json...`
             );
-            const fixed = await repairInvalidPackageVersions(repoDir, badPackages, state, safeEnv);
+            const fixed = await repairInvalidPackageVersions(appDir, badPackages, state, safeEnv);
             if (fixed.length > 0) {
               continue;
             }
@@ -913,23 +1192,36 @@ export async function startRepoPreview(
       if (activePreview !== state) return;
       state.status = 'starting';
 
+      const viteBase = `/api/preview-proxy/${encodeURIComponent(repoId)}/`;
+      let probePath = '/';
       let cmd = 'npm';
       let args: string[];
       if (detection.framework === 'vite' && !detection.scripts.dev?.includes('server.ts')) {
-        const viteBin = path.join(repoDir, 'node_modules', '.bin', 'vite');
+        probePath = viteBase;
+        const viteBin = path.join(appDir, 'node_modules', '.bin', 'vite');
         if (await exists(viteBin)) {
           cmd = viteBin;
-          args = ['--host', '127.0.0.1', '--port', String(port), '--strictPort'];
+          args = ['--host', '127.0.0.1', '--port', String(port), '--strictPort', `--base=${viteBase}`];
         } else {
-          args = ['run', 'dev', '--', '--host', '127.0.0.1', '--port', String(port), '--strictPort'];
+          args = ['run', 'dev', '--', '--host', '127.0.0.1', '--port', String(port), '--strictPort', `--base=${viteBase}`];
         }
       } else if (detection.framework === 'nextjs') {
-        cmd = path.join(repoDir, 'node_modules', '.bin', 'next');
+        cmd = path.join(appDir, 'node_modules', '.bin', 'next');
         if (!(await exists(cmd))) {
           cmd = 'npm';
           args = ['run', 'dev', '--', '-H', '127.0.0.1', '-p', String(port)];
         } else {
           args = ['dev', '-H', '127.0.0.1', '-p', String(port)];
+        }
+      } else if (detection.framework === 'expo-web') {
+        const expoBin = path.join(appDir, 'node_modules', '.bin', 'expo');
+        if (await exists(expoBin)) {
+          cmd = expoBin;
+          args = ['start', '--web', '--port', String(port), '--non-interactive'];
+        } else if (detection.scripts.web) {
+          args = ['run', 'web'];
+        } else {
+          args = ['run', 'start'];
         }
       } else if (detection.scripts.dev) {
         args = ['run', 'dev'];
@@ -941,7 +1233,7 @@ export async function startRepoPreview(
 
       appendLog(state, `$ ${cmd} ${args.join(' ')}`);
       const child = spawn(cmd, args, {
-        cwd: repoDir,
+        cwd: appDir,
         env: safeEnv,
         shell: false,
         detached: true,
@@ -964,8 +1256,9 @@ export async function startRepoPreview(
 
       const ready = await waitForHttpReady(
         port,
-        detection.framework === 'nextjs' ? 75_000 : 60_000,
-        () => activePreview !== state || childExited
+        detection.framework === 'nextjs' || detection.framework === 'expo-web' ? 75_000 : 60_000,
+        () => activePreview !== state || childExited,
+        probePath
       );
       if (activePreview !== state) {
         stopChild(child);
@@ -983,7 +1276,7 @@ export async function startRepoPreview(
         return;
       }
 
-      const liveChecks = await runRepoHealthChecks(repoId, port);
+      const liveChecks = await runRepoHealthChecks(repoId, port, probePath);
       if (activePreview !== state) {
         stopChild(child);
         return;
@@ -995,6 +1288,158 @@ export async function startRepoPreview(
       if (activePreview !== state) return;
       state.status = 'error';
       state.error = err instanceof Error ? err.message : 'خطا در اجرای پیش‌نمایش پروژه.';
+      state.checks = await runRepoHealthChecks(repoId, null);
+    }
+  })();
+
+  return getPreviewSnapshot(repoId);
+}
+
+/**
+ * Runs a full production build verification (repair -> install -> auto-install missing modules -> npm run build)
+ * so users can confirm their React / Next.js / Vite / Node project compiles cleanly before deploying.
+ */
+export async function runRepoBuildCheck(repoId: string): Promise<PreviewSnapshot> {
+  ensureIdleWatcher();
+  const repoDir = resolveSafeRepoDir(repoId);
+  const detection = await detectRepoPreviewConfig(repoId);
+  const appDir =
+    detection.appRoot && detection.appRoot !== '.'
+      ? path.join(repoDir, detection.appRoot)
+      : repoDir;
+
+  if (!detection.hasPackageJson || !detection.canRunBuild) {
+    const checks = await runRepoHealthChecks(repoId, null);
+    return {
+      repoId,
+      status: 'error',
+      mode: detection.recommendedMode,
+      framework: detection.framework,
+      frameworkLabel: detection.frameworkLabel,
+      previewUrl: null,
+      port: null,
+      logs: ['[masirSaz] اسکریپت build در package.json این پروژه تعریف نشده است.'],
+      error: 'اسکریپت build در package.json یافت نشد.',
+      startedAt: null,
+      detection,
+      checks,
+    };
+  }
+
+  stopPreviewProcess(repoId);
+  const state: ActiveProcessState = {
+    repoId,
+    status: 'building',
+    mode: 'dev_server',
+    port: null,
+    child: null,
+    logs: [`[masirSaz] شروع تست بیلد کامل (${detection.frameworkLabel})...`],
+    error: null,
+    startedAt: new Date().toISOString(),
+    lastTouchAt: Date.now(),
+    checks: [],
+  };
+  activePreview = state;
+
+  void (async () => {
+    const safeEnv = { ...buildSafeChildEnv(3001), NODE_ENV: 'production' };
+    try {
+      const repaired = await repairRepoInfrastructure(repoId).catch(() => ({
+        addedFiles: [] as string[],
+        fixedFiles: [] as string[],
+        framework: detection.framework,
+      }));
+      if (repaired.addedFiles.length > 0) {
+        appendLog(state, `[masirSaz] زیرساخت‌های اضافه شده: ${repaired.addedFiles.join(', ')}`);
+      }
+      if (repaired.fixedFiles.length > 0) {
+        appendLog(state, `[masirSaz] اصلاحات خودکار: ${repaired.fixedFiles.join(', ')}`);
+      }
+
+      if (
+        !(await isDirectory(path.join(appDir, 'node_modules'))) ||
+        !(await hasRequiredFrameworkBin(appDir, detection.framework))
+      ) {
+        state.status = 'installing';
+        appendLog(state, '[masirSaz] نصب وابستگی‌ها پیش از بیلد...');
+        const installRes = await runCommandWithLogs(
+          state,
+          appDir,
+          'npm',
+          ['install', '--no-audit', '--no-fund', '--prefer-offline', '--legacy-peer-deps'],
+          180_000,
+          safeEnv
+        );
+        if (activePreview !== state) return;
+        if (!installRes.ok) {
+          state.status = 'error';
+          state.error = 'نصب وابستگی‌ها پیش از بیلد با خطا مواجه شد.';
+          state.checks = await runRepoHealthChecks(repoId, null);
+          return;
+        }
+      }
+
+      state.status = 'building';
+      let logStart = state.logs.length;
+      let buildRes = await runCommandWithLogs(state, appDir, 'npm', ['run', 'build'], 180_000, safeEnv);
+      if (activePreview !== state) return;
+
+      // Auto-install undeclared third-party npm packages reported during build and retry once
+      if (!buildRes.ok) {
+        const missingPkgs = extractMissingModulesFromLogs(state.logs.slice(logStart)).slice(0, 6);
+        if (missingPkgs.length > 0) {
+          appendLog(
+            state,
+            `[masirSaz] پکیج‌های جاافتاده شناسایی شدند (${missingPkgs.join(', ')})؛ در حال نصب خودکار و بیلد مجدد...`
+          );
+          const fixInstall = await runCommandWithLogs(
+            state,
+            appDir,
+            'npm',
+            ['install', '--no-audit', '--no-fund', '--legacy-peer-deps', ...missingPkgs],
+            120_000,
+            safeEnv
+          );
+          if (activePreview !== state) return;
+          if (fixInstall.ok) {
+            logStart = state.logs.length;
+            buildRes = await runCommandWithLogs(state, appDir, 'npm', ['run', 'build'], 180_000, safeEnv);
+          }
+        }
+      }
+
+      if (activePreview !== state) return;
+      const baseChecks = await runRepoHealthChecks(repoId, null);
+      if (buildRes.ok) {
+        state.status = 'idle';
+        state.error = null;
+        appendLog(state, '[masirSaz] بیلد تولید با موفقیت کامل انجام شد (بدون خطا)!');
+        state.checks = [
+          {
+            id: 'build-check',
+            label: 'تست بیلد تولید (npm run build)',
+            status: 'pass',
+            detail: 'پروژه بدون خطا کامپایل و بیلد شد و آماده انتشار است.',
+          },
+          ...baseChecks,
+        ];
+      } else {
+        state.status = 'error';
+        state.error = 'تست بیلد با خطا متوقف شد. جزئیات را در لاگ سرور ببینید یا با یک کلیک به AI بفرستید.';
+        state.checks = [
+          {
+            id: 'build-check',
+            label: 'تست بیلد تولید (npm run build)',
+            status: 'fail',
+            detail: `بیلد با کد ${buildRes.code ?? 'نامشخص'} شکست خورد. انتهای لاگ را بررسی کنید.`,
+          },
+          ...baseChecks,
+        ];
+      }
+    } catch (err) {
+      if (activePreview !== state) return;
+      state.status = 'error';
+      state.error = err instanceof Error ? err.message : 'خطا در اجرای بیلد پروژه.';
       state.checks = await runRepoHealthChecks(repoId, null);
     }
   })();

@@ -15,6 +15,8 @@ import {
   Square,
   Tablet,
   Terminal,
+  Wrench,
+  Hammer,
   X,
   XCircle,
 } from 'lucide-react';
@@ -113,12 +115,18 @@ export function ProjectPreviewModal({
 
   if (!open) return null;
 
-  const handleAction = async (action: 'start' | 'stop' | 'check', mode?: 'static' | 'dev_server') => {
+  const handleAction = async (
+    action: 'start' | 'stop' | 'check' | 'repair' | 'build',
+    mode?: 'static' | 'dev_server'
+  ) => {
     setActionBusy(true);
     setErrorMsg('');
     if (action === 'start') {
       setConsoleLogs([]);
       if (mode === 'dev_server') setDiagTab('logs');
+    }
+    if (action === 'build') {
+      setDiagTab('logs');
     }
     try {
       const res = await controlRepoPreviewApi(repoId, action, mode);
@@ -126,7 +134,7 @@ export function ProjectPreviewModal({
       if (action === 'start') {
         setIframeKey((k) => k + 1);
       }
-      if (action === 'check') {
+      if (action === 'check' || action === 'repair') {
         setDiagTab('checks');
       }
     } catch (err) {
@@ -256,6 +264,32 @@ export function ProjectPreviewModal({
             <ShieldCheck className="w-3.5 h-3.5 text-[#00d294]" />
             <span className="hidden sm:inline">بررسی سلامت</span>
           </button>
+
+          {snapshot?.detection.hasPackageJson && (
+            <button
+              type="button"
+              disabled={actionBusy || isTransitioning}
+              onClick={() => void handleAction('repair')}
+              title="ساخت و اصلاح خودکار فایل‌های زیرساختی (.gitignore، package.json، تنظیمات Vite/Next/Tailwind، use client)"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-white/[0.1] hover:border-amber-400/50 text-[11px] font-medium text-zinc-200 cursor-pointer disabled:opacity-50"
+            >
+              <Wrench className="w-3.5 h-3.5 text-amber-400" />
+              <span className="hidden md:inline">ترمیم زیرساخت</span>
+            </button>
+          )}
+
+          {snapshot?.detection.canRunBuild && (
+            <button
+              type="button"
+              disabled={actionBusy || isTransitioning}
+              onClick={() => void handleAction('build')}
+              title="اجرای npm run build برای اطمینان از نبود خطای بیلد"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-white/[0.1] hover:border-sky-400/50 text-[11px] font-medium text-zinc-200 cursor-pointer disabled:opacity-50"
+            >
+              <Hammer className="w-3.5 h-3.5 text-sky-400" />
+              <span className="hidden md:inline">تست بیلد</span>
+            </button>
+          )}
 
           {snapshot?.detection.staticRoot && (
             <button

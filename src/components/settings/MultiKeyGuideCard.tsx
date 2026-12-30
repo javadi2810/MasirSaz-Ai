@@ -1,14 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import {
-  Check,
-  CheckCircle2,
-  KeyRound,
-  Layers,
-  ShieldCheck,
-  Sparkles,
-} from 'lucide-react';
+import { Check, KeyRound, ShieldCheck } from 'lucide-react';
 
 interface MultiKeyGuideCardProps {
   onOpenProviderGuide?: () => void;
@@ -63,15 +56,14 @@ export function MultiKeyGuideCard({
     setChecked((prev) => ({ ...prev, [idx]: !prev[idx] }));
 
   return (
-    <div className="rounded-xl border border-emerald-500/25 dark:border-[#00d294]/25 bg-emerald-50/40 dark:bg-[#09090b]/65 p-3.5 sm:p-4 space-y-4">
+    <div className="border-t border-b border-zinc-200 dark:border-white/[0.08] py-5 space-y-5">
       {/* Intro */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="space-y-1 min-w-0">
-          <div className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-zinc-900 dark:text-[#f4f4f5]">
-            <Layers className="w-4 h-4 text-emerald-600 dark:text-[#00d294] shrink-0" />
-            <span>آموزش استخر نامحدود کلیدهای API و استفاده همزمان</span>
-          </div>
-          <p className="text-[11.5px] sm:text-xs text-zinc-600 dark:text-zinc-400 leading-6">
+          <h3 className="text-[13.5px] font-semibold text-zinc-950 dark:text-zinc-100">
+            آموزش استخر نامحدود کلیدهای API و استفاده همزمان
+          </h3>
+          <p className="text-[12px] text-zinc-500 dark:text-zinc-400 leading-6 max-w-2xl">
             با اضافه‌کردن چند کلید، اگر یکی به سقف مصرف (429) یا خطا بخورد یا کند شود، به‌صورت خودکار موقتاً رد می‌شود و سایت متوقف نمی‌شود؛ و در حالت ترکیبی می‌توانی همزمان از نظر چند هوش مصنوعی استفاده کنی.
           </p>
         </div>
@@ -79,39 +71,37 @@ export function MultiKeyGuideCard({
           <button
             type="button"
             onClick={onOpenProviderGuide}
-            className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-500/35 dark:border-[#00d294]/35 bg-white dark:bg-[#18181b] hover:bg-emerald-50 dark:hover:bg-[#00d294]/10 text-emerald-700 dark:text-[#00d294] text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-center"
+            className="inline-flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-[34px] px-3.5 rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-transparent hover:bg-zinc-50 dark:hover:bg-white/[0.05] text-zinc-700 dark:text-zinc-200 text-xs font-medium cursor-pointer transition-colors duration-200 whitespace-nowrap shrink-0 self-start sm:self-center"
           >
-            <KeyRound className="w-3.5 h-3.5 shrink-0" />
+            <KeyRound className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
             <span>راهنمای گرفتن کلید هر سرویس</span>
           </button>
         )}
       </div>
 
-      {/* Mode Comparison */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-        <div className="rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#18181b] p-3 space-y-1.5">
-          <div className="inline-flex items-center gap-1.5 text-xs font-bold text-zinc-900 dark:text-[#f4f4f5]">
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-[#00d294] shrink-0" />
-            <span>حالت ۱: پشتیبان خودکار (Failover)</span>
+      {/* Mode Comparison (hairline column split, zero nested boxes) */}
+      <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x md:divide-x-reverse divide-zinc-200 dark:divide-white/[0.08] border-t border-b border-zinc-200 dark:border-white/[0.08]">
+        <div className="py-3.5 md:pl-5 space-y-1">
+          <div className="text-[12.5px] font-semibold text-zinc-900 dark:text-zinc-100">
+            حالت ۱: پشتیبان خودکار (Failover)
           </div>
-          <p className="text-[11px] sm:text-[11.5px] text-zinc-600 dark:text-zinc-400 leading-5">
+          <p className="text-[12px] text-zinc-500 dark:text-zinc-400 leading-6">
             در هر درخواست فقط از ۱ کلید استفاده می‌کند تا توکن کمتر مصرف شود. اگر کلید اول خطا داد، کند شد یا محدودیت خورد، خودکار سراغ کلید دوم، سوم و... می‌رود.
           </p>
         </div>
 
-        <div className="rounded-xl border border-emerald-500/30 dark:border-[#00d294]/30 bg-white dark:bg-[#18181b] p-3 space-y-1.5">
-          <div className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-[#00d294]">
-            <Sparkles className="w-3.5 h-3.5 shrink-0" />
-            <span>حالت ۲: مشاوره ترکیبی همزمان (Synthesize)</span>
+        <div className="py-3.5 md:pr-5 space-y-1">
+          <div className="text-[12.5px] font-semibold text-zinc-900 dark:text-zinc-100">
+            حالت ۲: مشاوره ترکیبی همزمان (Synthesize)
           </div>
-          <p className="text-[11px] sm:text-[11.5px] text-zinc-600 dark:text-zinc-400 leading-5">
+          <p className="text-[12px] text-zinc-500 dark:text-zinc-400 leading-6">
             برای کارهای کلیدی (نقشه راه، هدف اصلی، ایده‌پردازی)، همزمان از ۲ تا ۳ کلید فعال مشورت می‌گیرد و بهترین نکات همه‌شان را در یک پاسخ کامل ترکیب می‌کند.
           </p>
         </div>
       </div>
 
-      {/* Checklist Steps */}
-      <div className="space-y-2">
+      {/* Checklist Steps (flat hairline rows) */}
+      <div className="divide-y divide-zinc-200 dark:divide-white/[0.08] border-b border-zinc-200 dark:border-white/[0.08]">
         {MULTI_KEY_STEPS.map((step, idx) => {
           const isDone = Boolean(checked[idx]);
           return (
@@ -119,36 +109,32 @@ export function MultiKeyGuideCard({
               key={step.title}
               type="button"
               onClick={() => toggle(idx)}
-              className={`w-full text-right rounded-xl border p-3 transition-colors flex items-start gap-2.5 cursor-pointer ${
-                isDone
-                  ? 'border-emerald-500/40 bg-emerald-50/70 dark:bg-emerald-950/20'
-                  : 'border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#18181b] hover:border-[#00d294]/40'
-              }`}
+              className="w-full text-right py-3.5 transition-colors duration-200 flex items-start gap-3 cursor-pointer hover:bg-zinc-50/70 dark:hover:bg-white/[0.02] px-1"
             >
               <span
-                className={`w-6 h-6 rounded-lg flex items-center justify-center text-[11px] font-bold shrink-0 mt-0.5 ${
+                className={`w-6 h-6 rounded-md flex items-center justify-center text-[11px] font-mono tabular-nums font-medium shrink-0 mt-0.5 border transition-colors duration-200 ${
                   isDone
-                    ? 'bg-emerald-600 dark:bg-[#00d294] text-white dark:text-[#09090b]'
-                    : 'bg-zinc-100 dark:bg-white/[0.08] text-zinc-700 dark:text-zinc-200'
+                    ? 'bg-emerald-700 dark:bg-emerald-600 border-emerald-700 dark:border-emerald-600 text-white'
+                    : 'border-zinc-200 dark:border-white/[0.1] text-zinc-500 dark:text-zinc-400'
                 }`}
               >
                 {isDone ? <Check className="w-3.5 h-3.5" /> : idx + 1}
               </span>
-              <span className="min-w-0 flex-1 space-y-0.5">
+              <span className="min-w-0 flex-1 space-y-1">
                 <span
-                  className={`block text-xs font-semibold ${
+                  className={`block text-[12.5px] font-medium ${
                     isDone
-                      ? 'text-emerald-800 dark:text-emerald-300 line-through'
-                      : 'text-zinc-900 dark:text-[#f4f4f5]'
+                      ? 'text-zinc-400 dark:text-zinc-500 line-through'
+                      : 'text-zinc-900 dark:text-zinc-100'
                   }`}
                 >
                   {step.title}
                 </span>
-                <span className="block text-[11px] sm:text-[11.5px] text-zinc-600 dark:text-zinc-400 leading-5">
+                <span className="block text-[12px] text-zinc-500 dark:text-zinc-400 leading-6">
                   {step.detail}
                 </span>
                 {!compact && (
-                  <span className="block text-[10.5px] text-emerald-700 dark:text-[#00d294] pt-0.5">
+                  <span className="block text-[11.5px] text-zinc-600 dark:text-zinc-300 pt-0.5">
                     نکته: {step.tip}
                   </span>
                 )}
@@ -158,28 +144,28 @@ export function MultiKeyGuideCard({
         })}
       </div>
 
-      {/* Quick Base URL Reference */}
-      <div className="space-y-1.5">
-        <div className="text-[11px] font-semibold text-zinc-700 dark:text-zinc-300">
-          آدرس Base URL پرکاربرد برای افزودن سرویس‌های مختلف به استخر:
+      {/* Quick Base URL Reference (flat hairline table) */}
+      <div className="space-y-2">
+        <div className="text-[12px] font-medium text-zinc-700 dark:text-zinc-300">
+          آدرس Base URL پرکاربرد برای افزودن سرویس‌های مختلف به استخر
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 divide-y divide-zinc-200 dark:divide-white/[0.08] border-t border-b border-zinc-200 dark:border-white/[0.08]">
           {QUICK_URLS.map((item) => (
             <div
               key={item.label}
-              className="rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#18181b] px-2.5 py-2 flex items-center justify-between gap-2 text-[11px]"
+              className="py-2.5 sm:px-2 flex items-center justify-between gap-3 text-[11.5px]"
             >
               <a
                 href={item.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="font-semibold text-emerald-700 dark:text-[#00d294] hover:underline whitespace-nowrap shrink-0"
+                className="font-medium text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap shrink-0"
               >
                 {item.label}
               </a>
               <span
                 dir={item.base.startsWith('http') ? 'ltr' : 'rtl'}
-                className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400 truncate"
+                className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400 truncate"
               >
                 {item.base}
               </span>
@@ -188,8 +174,8 @@ export function MultiKeyGuideCard({
         </div>
       </div>
 
-      <p className="text-[11px] text-zinc-500 dark:text-zinc-400 flex items-center gap-1.5 leading-5">
-        <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-[#00d294] shrink-0" />
+      <p className="text-[11.5px] text-zinc-400 dark:text-zinc-500 flex items-center gap-1.5 leading-5">
+        <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
         <span>
           ترتیب استفاده: کلیدهای فعال استخر + کلید تکی بالا + (در صورت وجود) Gemini پیش‌فرض سرور. همه کلیدها فقط در مرورگر خودت ذخیره می‌شوند.
         </span>

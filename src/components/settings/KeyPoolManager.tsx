@@ -852,16 +852,16 @@ export function KeyPoolManager({
   }, [pool, filterText]);
 
   return (
-    <section className="rounded-xl border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#18181b] p-3.5 sm:p-5 space-y-4">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-white/[0.08]">
+    <section className="rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#101012] p-4 sm:p-6 space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-zinc-200 dark:border-white/[0.08]">
         <div className="space-y-0.5">
           <div className="flex items-center gap-2">
-            <Layers className="w-4 h-4 text-emerald-600 dark:text-[#00d294] shrink-0" />
-            <h2 className="text-[13px] sm:text-sm font-semibold text-slate-900 dark:text-slate-100">
+            <Layers className="w-4 h-4 text-zinc-400 dark:text-zinc-500 shrink-0" />
+            <h2 className="text-[14px] sm:text-[15px] font-semibold text-zinc-950 dark:text-zinc-100">
               استخر نامحدود کلیدها و اولویت‌بندی چند هوش مصنوعی
             </h2>
           </div>
-          <p className="text-[11.5px] sm:text-xs text-slate-500 dark:text-slate-400 leading-5">
+          <p className="text-[12px] text-zinc-500 dark:text-zinc-400 leading-6 max-w-2xl">
             هر تعداد کلید API اضافه کن و ترتیب اولویت (۱، ۲، ۳...) را مشخص کن؛ کلیدهای کند یا خطادار موقتاً به‌صورت خودکار رد می‌شوند تا پاسخ‌ها همیشه سریع و یکدست بمانند.
           </p>
         </div>
@@ -870,12 +870,12 @@ export function KeyPoolManager({
             type="button"
             aria-expanded={showGuide}
             onClick={() => setShowGuide((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-zinc-200 dark:border-white/[0.1] bg-zinc-50 dark:bg-[#09090b] hover:border-[#00d294]/40 text-[11px] font-medium text-zinc-700 dark:text-zinc-200 cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 min-h-[40px] sm:min-h-[34px] px-3 rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-transparent hover:bg-zinc-50 dark:hover:bg-white/[0.04] text-[11.5px] font-medium text-zinc-700 dark:text-zinc-200 cursor-pointer whitespace-nowrap transition-colors duration-200"
           >
-            <BookOpen className="w-3.5 h-3.5 text-emerald-600 dark:text-[#00d294] shrink-0" />
+            <BookOpen className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
             <span>راهنمای چند کلید</span>
             <ChevronDown
-              className={`w-3.5 h-3.5 transition-transform shrink-0 ${showGuide ? 'rotate-180' : ''}`}
+              className={`w-3.5 h-3.5 text-zinc-400 transition-transform duration-200 shrink-0 ${showGuide ? 'rotate-180' : ''}`}
             />
           </button>
           {counts.active >= 2 && (
@@ -883,12 +883,12 @@ export function KeyPoolManager({
               type="button"
               disabled={testingAll || Boolean(testingId)}
               onClick={() => void handleTestAllKeys()}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-emerald-500/35 dark:border-[#00d294]/35 bg-white dark:bg-[#09090b] hover:bg-emerald-50 dark:hover:bg-[#00d294]/10 text-[11px] font-semibold text-emerald-700 dark:text-[#00d294] cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 min-h-[40px] sm:min-h-[34px] px-3 rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-transparent hover:bg-zinc-50 dark:hover:bg-white/[0.05] text-[11.5px] font-medium text-zinc-800 dark:text-zinc-200 cursor-pointer disabled:opacity-50 whitespace-nowrap transition-colors duration-200"
             >
               {testingAll ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600 dark:text-emerald-400 shrink-0" />
               ) : (
-                <Activity className="w-3.5 h-3.5 shrink-0" />
+                <Activity className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
               )}
               <span>تست همه</span>
             </button>
@@ -896,50 +896,50 @@ export function KeyPoolManager({
         </div>
       </div>
 
-      {/* Summary counters (tabular-nums, flat divider layout) */}
-      <div className="grid grid-cols-3 sm:grid-cols-6 divide-x divide-x-reverse divide-slate-200 dark:divide-white/[0.08] rounded-xl border border-slate-200 dark:border-white/[0.08] bg-slate-50/50 dark:bg-[#09090b]/45 text-center">
-        <div className="py-2 px-1.5">
-          <div className="text-[10px] text-slate-500 dark:text-slate-400">کل فعال</div>
-          <div className="text-sm font-bold font-mono tabular-nums text-slate-900 dark:text-zinc-100">
+      {/* Summary counters (flat hairline divider strip, monochrome 60-30-10) */}
+      <div className="grid grid-cols-3 sm:grid-cols-6 divide-x divide-x-reverse divide-zinc-200 dark:divide-white/[0.08] border-t border-b border-zinc-200 dark:border-white/[0.08] text-center">
+        <div className="py-3 px-1.5">
+          <div className="text-[11px] text-zinc-500 dark:text-zinc-400">کل فعال</div>
+          <div className="text-[15px] font-semibold font-mono tabular-nums text-emerald-700 dark:text-emerald-400 mt-0.5">
             {counts.active}
-            <span className="text-[10.5px] font-normal text-slate-400">/{counts.total}</span>
+            <span className="text-[11px] font-normal text-zinc-400 dark:text-zinc-500">/{counts.total}</span>
           </div>
         </div>
-        <div className="py-2 px-1.5">
-          <div className="text-[10px] text-slate-500 dark:text-slate-400">کد ادیتور</div>
-          <div className="text-sm font-bold font-mono tabular-nums text-emerald-700 dark:text-[#00d294]">
+        <div className="py-3 px-1.5">
+          <div className="text-[11px] text-zinc-500 dark:text-zinc-400">کد ادیتور</div>
+          <div className="text-[15px] font-semibold font-mono tabular-nums text-zinc-950 dark:text-zinc-100 mt-0.5">
             {counts.coding}
           </div>
         </div>
-        <div className="py-2 px-1.5">
-          <div className="text-[10px] text-slate-500 dark:text-slate-400">نقد و بررسی</div>
-          <div className="text-sm font-bold font-mono tabular-nums text-amber-600 dark:text-amber-400">
+        <div className="py-3 px-1.5">
+          <div className="text-[11px] text-zinc-500 dark:text-zinc-400">نقد و بررسی</div>
+          <div className="text-[15px] font-semibold font-mono tabular-nums text-zinc-950 dark:text-zinc-100 mt-0.5">
             {counts.review}
           </div>
         </div>
-        <div className="py-2 px-1.5 border-t sm:border-t-0 border-slate-200 dark:border-white/[0.08]">
-          <div className="text-[10px] text-slate-500 dark:text-slate-400">چت AI</div>
-          <div className="text-sm font-bold font-mono tabular-nums text-sky-600 dark:text-sky-400">
+        <div className="py-3 px-1.5 border-t sm:border-t-0 border-zinc-200 dark:border-white/[0.08]">
+          <div className="text-[11px] text-zinc-500 dark:text-zinc-400">چت AI</div>
+          <div className="text-[15px] font-semibold font-mono tabular-nums text-zinc-950 dark:text-zinc-100 mt-0.5">
             {counts.chat}
           </div>
         </div>
-        <div className="py-2 px-1.5 border-t sm:border-t-0 border-slate-200 dark:border-white/[0.08]">
-          <div className="text-[10px] text-slate-500 dark:text-slate-400">نقشه‌سازی</div>
-          <div className="text-sm font-bold font-mono tabular-nums text-indigo-600 dark:text-indigo-400">
+        <div className="py-3 px-1.5 border-t sm:border-t-0 border-zinc-200 dark:border-white/[0.08]">
+          <div className="text-[11px] text-zinc-500 dark:text-zinc-400">نقشه‌سازی</div>
+          <div className="text-[15px] font-semibold font-mono tabular-nums text-zinc-950 dark:text-zinc-100 mt-0.5">
             {counts.roadmap}
           </div>
         </div>
-        <div className="py-2 px-1.5 border-t sm:border-t-0 border-slate-200 dark:border-white/[0.08]">
-          <div className="text-[10px] text-slate-500 dark:text-slate-400">تولید عکس</div>
-          <div className="text-sm font-bold font-mono tabular-nums text-pink-600 dark:text-pink-400">
+        <div className="py-3 px-1.5 border-t sm:border-t-0 border-zinc-200 dark:border-white/[0.08]">
+          <div className="text-[11px] text-zinc-500 dark:text-zinc-400">تولید عکس</div>
+          <div className="text-[15px] font-semibold font-mono tabular-nums text-zinc-950 dark:text-zinc-100 mt-0.5">
             {counts.image}
           </div>
         </div>
       </div>
 
       {counts.image > 0 && (
-        <p className="text-[11px] text-slate-600 dark:text-zinc-300 flex items-center gap-1.5 px-1">
-          <ImageIcon className="w-3.5 h-3.5 text-pink-600 dark:text-pink-400 shrink-0" />
+        <p className="text-[11.5px] text-zinc-500 dark:text-zinc-400 flex items-center gap-1.5">
+          <ImageIcon className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
           <span>
             {counts.image} کلید «تولید عکس» در چت و کارهای متنی مصرف نمی‌شوند و در کد ادیتور، چت AI و ابزار تصویرسازی همیشه گوش‌به‌زنگ و آماده تولید تصویر هستند.
           </span>
@@ -953,21 +953,21 @@ export function KeyPoolManager({
         <button
           type="button"
           onClick={() => handleCodingModeChange('failover')}
-          className={`rounded-xl border p-3 text-right transition-colors cursor-pointer space-y-1 ${
+          className={`rounded-lg border p-3.5 text-right transition-colors duration-200 cursor-pointer space-y-1 ${
             codingMode === 'failover'
-              ? 'border-emerald-500 dark:border-[#00d294]/50 bg-emerald-50/70 dark:bg-[#00d294]/10'
-              : 'border-slate-200 dark:border-white/[0.08] bg-slate-50/40 dark:bg-[#09090b]/40 hover:bg-slate-100/70 dark:hover:bg-white/[0.04]'
+              ? 'border-zinc-900 dark:border-white/30 bg-zinc-100/80 dark:bg-white/[0.06]'
+              : 'border-zinc-200 dark:border-white/[0.08] bg-transparent hover:bg-zinc-50 dark:hover:bg-white/[0.03]'
           }`}
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+            <span className="text-[12.5px] font-semibold text-zinc-950 dark:text-zinc-100">
               اولویت‌بندی با جایگزینی خودکار
             </span>
             {codingMode === 'failover' && (
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-[#00d294] shrink-0" />
+              <CheckCircle2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
             )}
           </div>
-          <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-5">
+          <p className="text-[11.5px] text-zinc-500 dark:text-zinc-400 leading-5">
             در گفتگوی ساده از یک کلید شروع می‌کند؛ در کدنویسی و کارهای حساس، کلیدهای تیک‌خورده را به ترتیب اولویت اجرا و در صورت محدودیت، فوری جایگزین می‌کند.
           </p>
         </button>
@@ -975,33 +975,33 @@ export function KeyPoolManager({
         <button
           type="button"
           onClick={() => handleCodingModeChange('synthesize')}
-          className={`rounded-xl border p-3 text-right transition-colors cursor-pointer space-y-1 ${
+          className={`rounded-lg border p-3.5 text-right transition-colors duration-200 cursor-pointer space-y-1 ${
             codingMode === 'synthesize'
-              ? 'border-emerald-500 dark:border-[#00d294]/50 bg-emerald-50/70 dark:bg-[#00d294]/10'
-              : 'border-slate-200 dark:border-white/[0.08] bg-slate-50/40 dark:bg-[#09090b]/40 hover:bg-slate-100/70 dark:hover:bg-white/[0.04]'
+              ? 'border-zinc-900 dark:border-white/30 bg-zinc-100/80 dark:bg-white/[0.06]'
+              : 'border-zinc-200 dark:border-white/[0.08] bg-transparent hover:bg-zinc-50 dark:hover:bg-white/[0.03]'
           }`}
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100">
-              <Sparkles className="w-3.5 h-3.5 text-emerald-600 dark:text-[#00d294]" />
+            <span className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-zinc-950 dark:text-zinc-100">
+              <Sparkles className="w-3.5 h-3.5 text-zinc-400" />
               <span>همکاری همزمان چند AI برای کدنویسی و تحلیل‌های حساس</span>
             </span>
             {codingMode === 'synthesize' && (
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-[#00d294] shrink-0" />
+              <CheckCircle2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
             )}
           </div>
-          <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-5">
+          <p className="text-[11.5px] text-zinc-500 dark:text-zinc-400 leading-5">
             در کد ادیتور، نقد و نقشه راه همزمان از چند کلید تیک‌خورده خروجی می‌گیرد و بهترین نسخه را ادغام می‌کند (در صورت خطا، کلید بعدی جایگزین می‌شود)؛ حتی با یک کلید هم بازبینی خودکار کد انجام می‌گیرد.
           </p>
         </button>
       </div>
 
-      {/* Explicit parallel key count selector */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-white/[0.08] bg-slate-50/50 dark:bg-[#09090b]/50 px-3 py-2">
-        <div className="text-[11.5px] font-medium text-slate-700 dark:text-zinc-200">
+      {/* Explicit parallel key count selector (clean segmented control) */}
+      <div className="flex flex-wrap items-center justify-between gap-3 py-3 border-t border-b border-zinc-200 dark:border-white/[0.08]">
+        <div className="text-[12px] font-medium text-zinc-700 dark:text-zinc-300">
           تعداد کلید همزمان در هر پاسخ (با جایگزینی خودکار هنگام لیمیت):
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg bg-zinc-100 dark:bg-[#09090b] border border-zinc-200 dark:border-white/[0.08]">
           {[
             { count: 1, label: '۱ کلید' },
             { count: 2, label: '۲ کلید همزمان' },
@@ -1015,10 +1015,10 @@ export function KeyPoolManager({
                 type="button"
                 aria-pressed={active}
                 onClick={() => handleParallelCountChange(opt.count)}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
+                className={`min-h-[44px] sm:min-h-[28px] px-2.5 rounded-md text-[11.5px] font-medium transition-colors duration-200 cursor-pointer whitespace-nowrap ${
                   active
-                    ? 'bg-emerald-600 dark:bg-[#00d294] border-emerald-600 dark:border-[#00d294] text-white dark:text-[#09090b]'
-                    : 'bg-white dark:bg-[#16171d] border-slate-200 dark:border-white/[0.1] text-slate-700 dark:text-zinc-300 hover:border-emerald-500/50'
+                    ? 'bg-white dark:bg-white/[0.1] text-zinc-950 dark:text-zinc-100'
+                    : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
                 }`}
               >
                 {opt.label}
@@ -1031,19 +1031,19 @@ export function KeyPoolManager({
       {/* Filter when many keys exist */}
       {pool.length >= 4 && (
         <div className="relative">
-          <Search className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-3.5 h-3.5 text-zinc-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             value={filterText}
             onChange={(e) => setFilterText(e.target.value)}
             placeholder="جست‌وجو بین کلیدها (نام، مدل یا سرویس)..."
-            className="w-full rounded-lg border border-slate-200 dark:border-white/[0.1] bg-slate-50/60 dark:bg-[#09090b] pr-8 pl-3 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#00d294]"
+            className="w-full min-h-[44px] sm:min-h-[38px] rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-zinc-50 dark:bg-[#09090b] pr-9 pl-3 py-2 text-xs text-zinc-900 dark:text-zinc-100 transition-colors duration-200 focus:outline-none focus:border-emerald-600 dark:focus:border-emerald-500/60"
           />
         </div>
       )}
 
-      {/* Existing pool list */}
+      {/* Existing pool list (flat hairline divide-y rows, zero nested cards) */}
       {filteredPool.length > 0 && (
-        <div className="space-y-2 max-h-[420px] overflow-y-auto pl-0.5">
+        <div className="divide-y divide-zinc-200 dark:divide-white/[0.08] border-t border-b border-zinc-200 dark:border-white/[0.08] max-h-[460px] overflow-y-auto">
           {filteredPool.map((entry) => {
             const realIndex = pool.findIndex((k) => k.id === entry.id);
             const revealed = Boolean(revealedIds[entry.id]);
@@ -1059,48 +1059,47 @@ export function KeyPoolManager({
             return (
               <div
                 key={entry.id}
-                className={`rounded-xl border px-3 py-2.5 space-y-2 transition-colors ${
-                  entry.enabled !== false
-                    ? 'border-slate-200 dark:border-white/[0.1] bg-slate-50/60 dark:bg-[#09090b]/60'
-                    : 'border-dashed border-slate-200 dark:border-white/[0.08] opacity-60'
+                className={`py-3.5 px-1 space-y-2.5 transition-opacity duration-200 ${
+                  entry.enabled !== false ? '' : 'opacity-55'
                 }`}
               >
-                <div className="flex items-start sm:items-center justify-between gap-2.5">
-                  {/* Priority order controls */}
-                  <div className="flex flex-col items-center justify-center shrink-0 border-l border-slate-200 dark:border-white/[0.08] pl-2 gap-0.5">
-                    <button
-                      type="button"
-                      disabled={realIndex <= 0}
-                      onClick={() => handleMove(entry.id, -1)}
-                      title="افزایش اولویت"
-                      className="p-0.5 rounded text-slate-400 hover:text-emerald-600 dark:hover:text-[#00d294] disabled:opacity-25 cursor-pointer"
-                    >
-                      <ArrowUp className="w-3 h-3" />
-                    </button>
-                    <span className="text-[10px] font-mono tabular-nums text-slate-500 dark:text-zinc-400">
-                      {realIndex + 1}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={realIndex >= pool.length - 1}
-                      onClick={() => handleMove(entry.id, 1)}
-                      title="کاهش اولویت"
-                      className="p-0.5 rounded text-slate-400 hover:text-emerald-600 dark:hover:text-[#00d294] disabled:opacity-25 cursor-pointer"
-                    >
-                      <ArrowDown className="w-3 h-3" />
-                    </button>
-                  </div>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-3 min-w-0 flex-1">
+                    {/* Priority order controls */}
+                    <div className="flex flex-col items-center justify-center shrink-0 border-l border-zinc-200 dark:border-white/[0.08] pl-2.5 gap-0.5">
+                      <button
+                        type="button"
+                        disabled={realIndex <= 0}
+                        onClick={() => handleMove(entry.id, -1)}
+                        title="افزایش اولویت"
+                        className="p-1 rounded text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-25 cursor-pointer transition-colors duration-200"
+                      >
+                        <ArrowUp className="w-3 h-3" />
+                      </button>
+                      <span className="text-[10.5px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
+                        {realIndex + 1}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={realIndex >= pool.length - 1}
+                        onClick={() => handleMove(entry.id, 1)}
+                        title="کاهش اولویت"
+                        className="p-1 rounded text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-25 cursor-pointer transition-colors duration-200"
+                      >
+                        <ArrowDown className="w-3 h-3" />
+                      </button>
+                    </div>
 
                   <div className="min-w-0 flex-1 space-y-1.5">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                      <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                      <span className="text-[12.5px] font-semibold text-zinc-950 dark:text-zinc-100 truncate">
                         {entry.label}
                       </span>
-                      <span className="text-[10.5px] font-mono text-emerald-700 dark:text-[#00d294]">
-                        {getPoolBadgeLabel(entry)}
+                      <span className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400">
+                        · {getPoolBadgeLabel(entry)}
                       </span>
                       {entry.model && (
-                        <span dir="ltr" className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400 truncate max-w-[200px]">
+                        <span dir="ltr" className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400 truncate max-w-[200px]">
                           {entry.model}
                         </span>
                       )}
@@ -1110,94 +1109,95 @@ export function KeyPoolManager({
                           onClick={() =>
                             setExpandedModelsId((prev) => (prev === entry.id ? null : entry.id))
                           }
-                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-medium cursor-pointer hover:bg-emerald-500/25 transition-colors"
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400 cursor-pointer hover:underline"
                           title="نمایش و انتخاب از فهرست مدل‌های کشف‌شده"
                         >
                           <span>
-                            {(entry.totalModelsCount || entry.discoveredModels.length).toLocaleString('fa-IR')} مدل
+                            · {(entry.totalModelsCount || entry.discoveredModels.length).toLocaleString('fa-IR')} مدل
                             {entry.freeModels && entry.freeModels.length > 0
                               ? ` (${entry.freeModels.length.toLocaleString('fa-IR')} رایگان)`
                               : ''}
                           </span>
                           <ChevronDown
-                            className={`w-2.5 h-2.5 transition-transform ${
+                            className={`w-3 h-3 transition-transform duration-200 ${
                               expandedModelsId === entry.id ? 'rotate-180' : ''
                             }`}
                           />
                         </button>
                       )}
                       {imageOnly && (
-                        <span className="text-[10px] font-semibold text-pink-600 dark:text-pink-400">
+                        <span className="text-[11px] font-medium text-zinc-600 dark:text-zinc-300">
                           · فقط عکس
                         </span>
                       )}
                     </div>
 
-                    <div dir="ltr" className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                    <div dir="ltr" className="text-[11px] font-mono tabular-nums text-zinc-400 dark:text-zinc-500 truncate">
                       {revealed ? entry.apiKey : maskApiKey(entry.apiKey)}
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[10.5px]">
-                      <label className="inline-flex items-center gap-1 cursor-pointer select-none text-slate-700 dark:text-zinc-300">
+                    <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-[11px] text-zinc-600 dark:text-zinc-400">
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
                         <input
                           type="checkbox"
                           checked={useCoding}
                           onChange={() => handleToggleField(entry.id, 'useForCoding')}
-                          className="w-3.5 h-3.5 accent-[#00d294] rounded cursor-pointer"
+                          className="w-3.5 h-3.5 accent-emerald-600 rounded cursor-pointer"
                         />
                         <span>کد ادیتور</span>
                       </label>
-                      <label className="inline-flex items-center gap-1 cursor-pointer select-none text-slate-700 dark:text-zinc-300">
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
                         <input
                           type="checkbox"
                           checked={useReview}
                           onChange={() => handleToggleField(entry.id, 'useForReview')}
-                          className="w-3.5 h-3.5 accent-amber-500 rounded cursor-pointer"
+                          className="w-3.5 h-3.5 accent-emerald-600 rounded cursor-pointer"
                         />
                         <span>نقد و بررسی</span>
                       </label>
-                      <label className="inline-flex items-center gap-1 cursor-pointer select-none text-slate-700 dark:text-zinc-300">
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
                         <input
                           type="checkbox"
                           checked={useChat}
                           onChange={() => handleToggleField(entry.id, 'useForChat')}
-                          className="w-3.5 h-3.5 accent-sky-500 rounded cursor-pointer"
+                          className="w-3.5 h-3.5 accent-emerald-600 rounded cursor-pointer"
                         />
                         <span>چت AI</span>
                       </label>
-                      <label className="inline-flex items-center gap-1 cursor-pointer select-none text-slate-700 dark:text-zinc-300">
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
                         <input
                           type="checkbox"
                           checked={useRoadmap}
                           onChange={() => handleToggleField(entry.id, 'useForRoadmap')}
-                          className="w-3.5 h-3.5 accent-indigo-500 rounded cursor-pointer"
+                          className="w-3.5 h-3.5 accent-emerald-600 rounded cursor-pointer"
                         />
                         <span>نقشه‌سازی</span>
                       </label>
-                      <label className="inline-flex items-center gap-1 cursor-pointer select-none text-pink-700 dark:text-pink-300 font-medium">
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
                         <input
                           type="checkbox"
                           checked={useImage}
                           onChange={() => handleToggleField(entry.id, 'useForImage')}
-                          className="w-3.5 h-3.5 accent-pink-500 rounded cursor-pointer"
+                          className="w-3.5 h-3.5 accent-emerald-600 rounded cursor-pointer"
                         />
                         <span>تولید عکس</span>
                       </label>
                       <button
                         type="button"
                         onClick={() => handleSetImageOnly(entry.id)}
-                        className={`px-1.5 py-0.5 rounded border text-[10px] font-medium cursor-pointer transition-colors ${
+                        className={`text-[11px] font-medium cursor-pointer transition-colors duration-200 hover:underline ${
                           imageOnly
-                            ? 'border-pink-500/50 bg-pink-500/10 text-pink-700 dark:text-pink-300'
-                            : 'border-slate-200 dark:border-white/[0.1] text-slate-500 dark:text-zinc-400 hover:border-pink-400/50 hover:text-pink-600 dark:hover:text-pink-300'
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
                         }`}
                       >
                         {imageOnly ? 'بازگرداندن به همه‌کاره' : 'فقط تولید عکس'}
                       </button>
                     </div>
                   </div>
+                  </div>
 
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
                     {(entry.provider === 'custom' || entry.provider === 'openai') && (
                       <button
                         type="button"
@@ -1205,10 +1205,10 @@ export function KeyPoolManager({
                         onClick={() => void handleSyncModels(entry)}
                         title="کشف و همگام‌سازی تمام مدل‌های سرویس"
                         aria-label={`همگام‌سازی مدل‌های ${entry.label}`}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10.5px] font-medium cursor-pointer border border-zinc-200 dark:border-white/[0.1] bg-white dark:bg-[#18181b] text-zinc-700 dark:text-zinc-200 hover:border-[#00d294]/50 disabled:opacity-50"
+                        className="inline-flex items-center gap-1 min-h-[38px] sm:min-h-[30px] px-2.5 rounded-md text-[11px] font-medium cursor-pointer border border-zinc-200 dark:border-white/[0.08] bg-transparent text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-white/[0.05] disabled:opacity-50 transition-colors duration-200"
                       >
                         <RefreshCw
-                          className={`w-3 h-3 text-emerald-600 dark:text-[#00d294] ${
+                          className={`w-3 h-3 text-zinc-400 ${
                             syncingId === entry.id ? 'animate-spin' : ''
                           }`}
                         />
@@ -1224,12 +1224,12 @@ export function KeyPoolManager({
                           onClick={() => void handlePruneModels(entry)}
                           title="تست همه مدل‌ها، نگهداری فقط سالم‌ها و حذف خراب‌ها"
                           aria-label={`پاکسازی مدل‌های خراب ${entry.label}`}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10.5px] font-medium cursor-pointer border border-zinc-200 dark:border-white/[0.1] bg-white dark:bg-[#18181b] text-zinc-700 dark:text-zinc-200 hover:border-amber-500/50 disabled:opacity-50"
+                          className="inline-flex items-center gap-1 min-h-[38px] sm:min-h-[30px] px-2.5 rounded-md text-[11px] font-medium cursor-pointer border border-zinc-200 dark:border-white/[0.08] bg-transparent text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-white/[0.05] disabled:opacity-50 transition-colors duration-200"
                         >
                           {pruningId === entry.id ? (
-                            <Loader2 className="w-3 h-3 animate-spin text-amber-500" />
+                            <Loader2 className="w-3 h-3 animate-spin text-zinc-400" />
                           ) : (
-                            <Scissors className="w-3 h-3 text-amber-500" />
+                            <Scissors className="w-3 h-3 text-zinc-400" />
                           )}
                           <span className="hidden sm:inline">پاکسازی</span>
                         </button>
@@ -1238,12 +1238,12 @@ export function KeyPoolManager({
                       type="button"
                       disabled={isTesting}
                       onClick={() => void handleTestPoolKey(entry)}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10.5px] font-medium cursor-pointer border border-zinc-200 dark:border-white/[0.1] bg-white dark:bg-[#18181b] text-zinc-700 dark:text-zinc-200 hover:border-[#00d294]/50 disabled:opacity-50"
+                      className="inline-flex items-center gap-1 min-h-[38px] sm:min-h-[30px] px-2.5 rounded-md text-[11px] font-medium cursor-pointer border border-zinc-200 dark:border-white/[0.08] bg-transparent text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-white/[0.05] disabled:opacity-50 transition-colors duration-200"
                     >
                       {isTesting ? (
-                        <Loader2 className="w-3 h-3 animate-spin" />
+                        <Loader2 className="w-3 h-3 animate-spin text-emerald-600 dark:text-emerald-400" />
                       ) : (
-                        <Activity className="w-3 h-3 text-emerald-600 dark:text-[#00d294]" />
+                        <Activity className="w-3 h-3 text-zinc-400" />
                       )}
                       <span className="hidden sm:inline">تست</span>
                     </button>
@@ -1253,17 +1253,17 @@ export function KeyPoolManager({
                         setRevealedIds((prev) => ({ ...prev, [entry.id]: !prev[entry.id] }))
                       }
                       aria-label={revealed ? 'مخفی کردن کلید' : 'نمایش کلید'}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                      className="w-9 h-9 sm:w-7 sm:h-7 inline-flex items-center justify-center rounded-md text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer transition-colors duration-200"
                     >
                       {revealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                     </button>
                     <button
                       type="button"
                       onClick={() => handleToggleField(entry.id, 'enabled')}
-                      className={`px-2 py-1 rounded-md text-[10.5px] font-medium cursor-pointer border transition-colors ${
+                      className={`min-h-[38px] sm:min-h-[30px] px-2.5 rounded-md text-[11px] font-medium cursor-pointer border transition-colors duration-200 ${
                         entry.enabled !== false
-                          ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-[#00d294]'
-                          : 'border-slate-200 dark:border-white/[0.1] text-slate-500'
+                          ? 'border-emerald-600/30 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-400 hover:bg-zinc-50 dark:hover:bg-white/[0.04]'
+                          : 'border-zinc-200 dark:border-white/[0.08] text-zinc-500'
                       }`}
                     >
                       {entry.enabled !== false ? 'فعال' : 'خاموش'}
@@ -1272,7 +1272,7 @@ export function KeyPoolManager({
                       type="button"
                       onClick={() => handleDelete(entry.id)}
                       aria-label={`حذف ${entry.label}`}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 dark:hover:text-red-400 cursor-pointer"
+                      className="w-9 h-9 sm:w-7 sm:h-7 inline-flex items-center justify-center rounded-md text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer transition-colors duration-200"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -1280,14 +1280,16 @@ export function KeyPoolManager({
                 </div>
 
                 {status && (
-                  <div
-                    className={`flex flex-wrap items-center justify-between gap-2 text-[11px] leading-5 px-2.5 py-1.5 rounded-lg border ${
-                      status.ok
-                        ? 'border-emerald-500/30 bg-emerald-50/70 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-300'
-                        : 'border-red-300 dark:border-red-900 bg-red-50/70 dark:bg-red-950/30 text-red-700 dark:text-red-300'
-                    }`}
-                  >
-                    <span>{status.text}</span>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] leading-5 pt-1">
+                    <span
+                      className={
+                        status.ok
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-rose-600 dark:text-rose-400'
+                      }
+                    >
+                      {status.text}
+                    </span>
                     {pruneUndoEntry?.id === entry.id && (
                       <button
                         type="button"
@@ -1302,9 +1304,9 @@ export function KeyPoolManager({
                             },
                           }));
                         }}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-current/25 text-[10.5px] font-medium hover:bg-current/10 cursor-pointer shrink-0"
+                        className="inline-flex items-center gap-1 min-h-[34px] sm:min-h-[26px] px-2.5 rounded-md border border-zinc-200 dark:border-white/[0.08] text-[11px] font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-white/[0.05] cursor-pointer shrink-0 transition-colors duration-200"
                       >
-                        <RotateCcw className="w-3 h-3" />
+                        <RotateCcw className="w-3 h-3 text-zinc-400" />
                         <span>بازگردانی</span>
                       </button>
                     )}
@@ -1314,7 +1316,7 @@ export function KeyPoolManager({
                 {expandedModelsId === entry.id &&
                   entry.discoveredModels &&
                   entry.discoveredModels.length > 0 && (
-                    <div className="pt-2 border-t border-slate-200 dark:border-white/[0.08]">
+                    <div className="pt-3 border-t border-zinc-200 dark:border-white/[0.08]">
                       <DiscoveredModelPicker
                         models={entry.discoveredModels}
                         freeModels={entry.freeModels}
@@ -1339,17 +1341,17 @@ export function KeyPoolManager({
         </div>
       )}
 
-      {/* Add new key form */}
+      {/* Add new key form (clean hairline top section, zero nested box) */}
       <form
         onSubmit={handleAddKey}
-        className="rounded-xl border border-slate-200 dark:border-white/[0.08] bg-slate-50/50 dark:bg-[#09090b]/45 p-3 space-y-2.5"
+        className="pt-5 border-t border-zinc-200 dark:border-white/[0.08] space-y-3"
       >
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <input
             value={label}
             onChange={(e) => setLabel(e.target.value)}
             placeholder="نام نمایشی (مثلاً: Gemini حساب دوم یا Groq)"
-            className="rounded-lg border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#09090b] px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#00d294]"
+            className="min-h-[44px] sm:min-h-[38px] rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-zinc-50 dark:bg-[#09090b] px-3 py-2 text-xs text-zinc-900 dark:text-zinc-100 transition-colors duration-200 focus:outline-none focus:border-emerald-600 dark:focus:border-emerald-500/60"
           />
           <select
             value={optionId}
@@ -1363,7 +1365,7 @@ export function KeyPoolManager({
               }
             }}
             aria-label="انتخاب سرویس"
-            className="rounded-lg border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#09090b] px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#00d294]"
+            className="min-h-[44px] sm:min-h-[38px] rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-zinc-50 dark:bg-[#09090b] px-3 py-2 text-xs text-zinc-900 dark:text-zinc-100 transition-colors duration-200 focus:outline-none focus:border-emerald-600 dark:focus:border-emerald-500/60"
           >
             {POOL_PROVIDERS.map((p) => (
               <option key={p.id} value={p.id}>
@@ -1373,7 +1375,7 @@ export function KeyPoolManager({
           </select>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-[1.3fr_0.9fr] gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-[1.3fr_0.9fr] gap-2.5">
           <div className="relative">
             <input
               dir="ltr"
@@ -1383,13 +1385,13 @@ export function KeyPoolManager({
               value={apiKey}
               onChange={(e) => handleKeyInput(e.target.value)}
               placeholder={selectedMeta.placeholder}
-              className="w-full rounded-lg border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#09090b] pl-9 pr-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#00d294]"
+              className="w-full min-h-[44px] sm:min-h-[38px] rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-zinc-50 dark:bg-[#09090b] pl-12 sm:pl-9 pr-3 py-2 text-xs font-mono text-zinc-900 dark:text-zinc-100 transition-colors duration-200 focus:outline-none focus:border-emerald-600 dark:focus:border-emerald-500/60"
             />
             <button
               type="button"
               onClick={() => setShowNewKey((v) => !v)}
               aria-label={showNewKey ? 'مخفی کردن' : 'نمایش'}
-              className="absolute left-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+              className="absolute left-0.5 sm:left-2 top-1/2 -translate-y-1/2 w-11 h-11 sm:w-8 sm:h-8 inline-flex items-center justify-center text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-100 cursor-pointer"
             >
               {showNewKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
             </button>
@@ -1400,7 +1402,7 @@ export function KeyPoolManager({
             onChange={(e) => setModel(e.target.value)}
             placeholder={selectedMeta.defaultModel}
             aria-label="نام مدل (اختیاری)"
-            className="rounded-lg border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#09090b] px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#00d294]"
+            className="min-h-[44px] sm:min-h-[38px] rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-zinc-50 dark:bg-[#09090b] px-3 py-2 text-xs font-mono text-zinc-900 dark:text-zinc-100 transition-colors duration-200 focus:outline-none focus:border-emerald-600 dark:focus:border-emerald-500/60"
           />
         </div>
 
@@ -1410,50 +1412,50 @@ export function KeyPoolManager({
             value={baseUrl}
             onChange={(e) => setBaseUrl(e.target.value)}
             placeholder="https://api.example.com/v1"
-            className="w-full rounded-lg border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#09090b] px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#00d294]"
+            className="w-full min-h-[44px] sm:min-h-[38px] rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-zinc-50 dark:bg-[#09090b] px-3 py-2 text-xs font-mono text-zinc-900 dark:text-zinc-100 transition-colors duration-200 focus:outline-none focus:border-emerald-600 dark:focus:border-emerald-500/60"
           />
         )}
 
-        <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-[11px] pt-0.5">
-          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-slate-700 dark:text-zinc-300">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[11.5px] pt-0.5 text-zinc-600 dark:text-zinc-400">
+          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
             <input
               type="checkbox"
               checked={newUseForCoding}
               onChange={(e) => setNewUseForCoding(e.target.checked)}
-              className="w-3.5 h-3.5 accent-[#00d294] rounded cursor-pointer"
+              className="w-3.5 h-3.5 accent-emerald-600 rounded cursor-pointer"
             />
             <span>کد ادیتور</span>
           </label>
-          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-slate-700 dark:text-zinc-300">
+          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
             <input
               type="checkbox"
               checked={newUseForReview}
               onChange={(e) => setNewUseForReview(e.target.checked)}
-              className="w-3.5 h-3.5 accent-amber-500 rounded cursor-pointer"
+              className="w-3.5 h-3.5 accent-emerald-600 rounded cursor-pointer"
             />
             <span>نقد و بررسی</span>
           </label>
-          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-slate-700 dark:text-zinc-300">
+          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
             <input
               type="checkbox"
               checked={newUseForChat}
               onChange={(e) => {
                 setNewUseForChat(e.target.checked);
               }}
-              className="w-3.5 h-3.5 accent-sky-500 rounded cursor-pointer"
+              className="w-3.5 h-3.5 accent-emerald-600 rounded cursor-pointer"
             />
             <span>چت AI</span>
           </label>
-          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-slate-700 dark:text-zinc-300">
+          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
             <input
               type="checkbox"
               checked={newUseForRoadmap}
               onChange={(e) => setNewUseForRoadmap(e.target.checked)}
-              className="w-3.5 h-3.5 accent-indigo-500 rounded cursor-pointer"
+              className="w-3.5 h-3.5 accent-emerald-600 rounded cursor-pointer"
             />
             <span>نقشه‌سازی</span>
           </label>
-          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-pink-700 dark:text-pink-300 font-medium">
+          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
             <input
               type="checkbox"
               checked={newUseForImage}
@@ -1477,7 +1479,7 @@ export function KeyPoolManager({
                   setNewUseForRoadmap(true);
                 }
               }}
-              className="w-3.5 h-3.5 accent-pink-500 rounded cursor-pointer"
+              className="w-3.5 h-3.5 accent-emerald-600 rounded cursor-pointer"
             />
             <span>تولید عکس</span>
           </label>
@@ -1503,30 +1505,30 @@ export function KeyPoolManager({
                 setNewUseForImage(true);
               }
             }}
-            className={`px-2 py-0.5 rounded border text-[10.5px] font-medium cursor-pointer transition-colors ${
+            className={`min-h-[44px] sm:min-h-0 px-1 inline-flex items-center text-[11px] font-medium cursor-pointer transition-colors duration-200 hover:underline ${
               newUseForImage &&
               !newUseForCoding &&
               !newUseForReview &&
               !newUseForChat &&
               !newUseForRoadmap
-                ? 'border-pink-500/50 bg-pink-500/10 text-pink-700 dark:text-pink-300'
-                : 'border-slate-200 dark:border-white/[0.1] text-slate-600 dark:text-zinc-400 hover:border-pink-400/50'
+                ? 'text-emerald-700 dark:text-emerald-400'
+                : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
             }`}
           >
             فقط تولید عکس
           </button>
         </div>
 
-        {error && <p className="text-[11px] text-red-600 dark:text-red-400">{error}</p>}
+        {error && <p className="text-[11.5px] text-rose-600 dark:text-rose-400">{error}</p>}
 
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-          <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-[#00d294] shrink-0" />
-            <span>بدون محدودیت تعداد کلید · تشخیص خودکار سرویس از پیشوند کلید.</span>
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <span className="inline-flex items-center gap-1.5 text-[11.5px] text-zinc-400 dark:text-zinc-500">
+            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+            <span>بدون محدودیت تعداد کلید · تشخیص خودکار سرویس از پیشوند کلید</span>
           </span>
           <button
             type="submit"
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 dark:bg-[#00d294] hover:opacity-90 text-white dark:text-[#09090b] text-xs font-semibold cursor-pointer whitespace-nowrap"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-4 rounded-lg bg-emerald-700 dark:bg-emerald-600 hover:bg-emerald-800 dark:hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors duration-200"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>افزودن به استخر</span>

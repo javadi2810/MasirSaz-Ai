@@ -1311,14 +1311,20 @@ export async function runSingleAIText(params: {
       cfg: { ...config, baseUrl: base, model: m, keyPool: undefined },
     }))
   );
-  const maxModelHops = Math.min(orderedModelCandidates.length, 30);
+  const budget = computeModelRetryBudget(orderedModelCandidates.length, timeoutMs);
+  const { maxModelHops, perModelTimeoutMs, keyBudgetMs } = budget;
   const hasMultipleModels = maxModelHops > 1;
-  const perModelTimeout = hasMultipleModels ? Math.min(timeoutMs, 45_000) : timeoutMs;
+  const keyStartedAt = Date.now();
 
   let lastModelErr: unknown = null;
   for (let i = 0; i < maxModelHops; i++) {
+    const remainingKeyMs = keyBudgetMs - (Date.now() - keyStartedAt);
+    if (i > 0 && remainingKeyMs < 3_500) {
+      break;
+    }
+    const callTimeoutMs = Math.max(3_500, Math.min(perModelTimeoutMs, remainingKeyMs));
     const { model: candidateModel, cfg: modelCfg } = orderedModelCandidates[i];
-    const maxRetriesForModel = hasMultipleModels ? 1 : 3;
+    const maxRetriesForModel = hasMultipleModels ? 1 : 2;
     for (let attempt = 0; attempt < maxRetriesForModel; attempt++) {
       let useTextOnlyFallback = false;
       let res: Response;
@@ -1331,7 +1337,7 @@ export async function runSingleAIText(params: {
           candidateModel,
           Boolean(jsonMode),
           false,
-          perModelTimeout
+          callTimeoutMs
         ));
         if (!res.ok && hasAnyImageBlock && (res.status === 400 || res.status === 422)) {
           const msg = extractErrorMessageFromJson(data, '').toLowerCase();
@@ -1349,7 +1355,7 @@ export async function runSingleAIText(params: {
               candidateModel,
               Boolean(jsonMode),
               true,
-              perModelTimeout
+              callTimeoutMs
             ));
           }
         }
@@ -1366,13 +1372,13 @@ export async function runSingleAIText(params: {
               candidateModel,
               false,
               useTextOnlyFallback,
-              perModelTimeout
+              callTimeoutMs
             ));
           }
         }
       } catch (fetchErr) {
         lastModelErr = formatProviderError(config.provider, candidateModel, fetchErr);
-        markCandidateCooldown(modelCfg, fetchErr, 15_000);
+        markCandidateCooldown(modelCfg, fetchErr, 60_000);
         if (i < maxModelHops - 1) {
           break;
         }
@@ -1383,7 +1389,7 @@ export async function runSingleAIText(params: {
         const text = data.choices?.[0]?.message?.content?.trim();
         if (!text) {
           lastModelErr = new Error('پاسخ خالی از سرویس هوش مصنوعی دریافت شد.');
-          markCandidateCooldown(modelCfg, lastModelErr, 10_000);
+          markCandidateCooldown(modelCfg, lastModelErr, 30_000);
           if (i < maxModelHops - 1) {
             break;
           }
@@ -1415,10 +1421,10 @@ export async function runSingleAIText(params: {
       // Cool down this specific (key, model) and immediately try the next model in this key's queue.
       const modelTtl =
         res.status === 402 || res.status === 404 || isHardQuotaOrBillingError(wrapped)
-          ? 2 * 60 * 1000
+          ? 10 * 60 * 1000
           : res.status === 429
-          ? 25 * 1000
-          : 15 * 1000;
+          ? 45 * 1000
+          : 45 * 1000;
       markCandidateCooldown(modelCfg, wrapped, modelTtl);
 
       if (i < maxModelHops - 1) {
@@ -1431,6 +1437,25 @@ export async function runSingleAIText(params: {
   throw lastModelErr instanceof Error
     ? lastModelErr
     : new Error('پاسخ معتبری از سرویس هوش مصنوعی دریافت نشد.');
+}
+
+/**
+ * Pure helper computing fast, bounded failover budgets for a single API key's model queue
+ * so dead/slow models fail over quickly to the next model or next key instead of stalling.
+ */
+export function computeModelRetryBudget(
+  totalModels: number,
+  overallTimeoutMs: number
+): { maxModelHops: number; perModelTimeoutMs: number; keyBudgetMs: number } {
+  const safeTotal = Math.max(1, Math.floor(totalModels));
+  const safeTimeout = Math.max(5_000, overallTimeoutMs);
+  const maxModelHops = Math.min(safeTotal, 6);
+  const hasMultiple = maxModelHops > 1;
+  return {
+    maxModelHops,
+    perModelTimeoutMs: hasMultiple ? Math.min(safeTimeout, 18_000) : safeTimeout,
+    keyBudgetMs: hasMultiple ? Math.min(safeTimeout, 35_000) : safeTimeout,
+  };
 }
 
 /**
@@ -1691,13 +1716,25 @@ export async function runAITextWithMeta(params: {
     const targetSuccesses = Math.min(requestedParallel, candidates.length);
     const successes: Array<{ label: string; cfg: AIConfigInput; text: string }> = [];
     let cursor = 0;
-    const draftTimeout = Math.max(params.timeoutMs ?? 90_000, 90_000);
+    const councilStartedAt = Date.now();
+    const councilDraftBudgetMs = 55_000;
+    const draftTimeout = Math.min(params.timeoutMs ?? 45_000, 38_000);
 
-    // Pull replacement candidates automatically whenever an AI hits a rate limit or fails.
-    while (successes.length < targetSuccesses && cursor < candidates.length) {
+    // Pull replacement candidates automatically whenever an AI hits a rate limit or fails,
+    // staying strictly within councilDraftBudgetMs so slow keys never freeze the UI.
+    while (
+      successes.length < targetSuccesses &&
+      cursor < candidates.length &&
+      Date.now() - councilStartedAt < councilDraftBudgetMs
+    ) {
+      const remainingBudget = councilDraftBudgetMs - (Date.now() - councilStartedAt);
+      if (successes.length > 0 && remainingBudget < 8_000) {
+        break;
+      }
       const needed = targetSuccesses - successes.length;
       const batch = candidates.slice(cursor, cursor + needed);
       cursor += batch.length;
+      const batchTimeout = Math.max(8_000, Math.min(draftTimeout, remainingBudget));
 
       const settled = await Promise.allSettled(
         batch.map((entry) =>
@@ -1706,7 +1743,7 @@ export async function runAITextWithMeta(params: {
             systemInstruction: params.systemInstruction,
             messages: params.messages,
             jsonMode: params.jsonMode,
-            timeoutMs: draftTimeout,
+            timeoutMs: batchTimeout,
           }).then((text) => ({ label: entry.label, cfg: entry.cfg, text }))
         )
       );
@@ -1733,29 +1770,32 @@ export async function runAITextWithMeta(params: {
         params.jsonMode
           ? 'خروجی نهایی باید دقیقاً همان ساختار JSON خواسته‌شده و کاملاً معتبر باشد (بدون هیچ متن اضافه‌ای بیرون از JSON).'
           : 'خروجی نهایی را تمیز، دقیق و به فارسی روان بنویس و اشاره کن چند دیدگاه ترکیب شده‌اند.',
-        ...successes.map((s, idx) => `\n=== دیدگاه ${idx + 1} (${s.label}) ===\n${s.text.slice(0, 32_000)}`),
+        ...successes.map((s, idx) => `\n=== دیدگاه ${idx + 1} (${s.label}) ===\n${s.text.slice(0, 24_000)}`),
       ].join('\n');
 
-      try {
-        const synthesized = await runSingleAIText({
-          config: successes[0].cfg,
-          systemInstruction: params.systemInstruction,
-          messages: [{ role: 'user', content: synthesisPrompt }],
-          jsonMode: params.jsonMode,
-          timeoutMs: Math.max(params.timeoutMs ?? 90_000, 90_000),
-        });
-        return {
-          text: synthesized,
-          modelsUsed: successes.map((s) => s.label),
-          attempts,
-        };
-      } catch {
-        return {
-          text: successes[0].text,
-          modelsUsed: [successes[0].label],
-          attempts,
-        };
+      for (const synthCandidate of successes) {
+        try {
+          const synthesized = await runSingleAIText({
+            config: synthCandidate.cfg,
+            systemInstruction: params.systemInstruction,
+            messages: [{ role: 'user', content: synthesisPrompt }],
+            jsonMode: params.jsonMode,
+            timeoutMs: 28_000,
+          });
+          return {
+            text: synthesized,
+            modelsUsed: successes.map((s) => s.label),
+            attempts,
+          };
+        } catch {
+          // Try next successful AI for synthesis before falling back immediately to best draft
+        }
       }
+      return {
+        text: successes[0].text,
+        modelsUsed: [successes[0].label],
+        attempts,
+      };
     }
 
     if (successes.length === 1) {
@@ -1768,6 +1808,8 @@ export async function runAITextWithMeta(params: {
   }
 
   let lastErr: unknown = null;
+  const perKeyFailoverTimeout =
+    candidates.length > 1 ? Math.min(params.timeoutMs ?? 60_000, 35_000) : params.timeoutMs;
   for (const entry of candidates) {
     try {
       const text = await runSingleAIText({
@@ -1775,7 +1817,7 @@ export async function runAITextWithMeta(params: {
         systemInstruction: params.systemInstruction,
         messages: params.messages,
         jsonMode: params.jsonMode,
-        timeoutMs: params.timeoutMs,
+        timeoutMs: perKeyFailoverTimeout,
       });
       clearCandidateCooldown(entry.cfg);
       attempts.push({ label: entry.label, ok: true });

@@ -569,9 +569,21 @@ export async function getRepoWorkingTreeChanges(
     opts?.skipHeadHash
       ? Promise.resolve('')
       : runGitText(repoDir, ['rev-parse', '--short', 'HEAD']).catch(() => ''),
-    runGitText(repoDir, ['-c', 'core.quotepath=false', 'status', '--porcelain', '-uall']).catch(
-      () => ''
-    ),
+    runGitText(repoDir, [
+      '-c',
+      'core.quotepath=false',
+      'status',
+      '--porcelain',
+      '-uall',
+      '--',
+      '.',
+      ':(exclude)node_modules',
+      ':(exclude).next',
+      ':(exclude)dist',
+      ':(exclude)out',
+      ':(exclude)build',
+      ':(exclude).turbo',
+    ]).catch(() => ''),
   ]);
   const headHash = headHashRaw.trim() || undefined;
 
@@ -1035,7 +1047,9 @@ export async function restoreRepoTextSnapshot(
   if (!append && onlyIfMissing) {
     try {
       const existing = await fs.readdir(repoDir);
-      if (existing.length > 0) {
+      const hasMeta = existing.includes('.masirsaz-meta.json');
+      const hasGit = existing.includes('.git');
+      if (hasMeta || hasGit) {
         return { restored: false, alreadyExists: true, fileCount: 0, repoId };
       }
     } catch {

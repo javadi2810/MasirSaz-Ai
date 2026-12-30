@@ -42,19 +42,19 @@ interface GoalsPanelProps {
 const PRIORITY_META: Record<PriorityLevel, { label: string; badgeClass: string }> = {
   critical: {
     label: 'بحرانی',
-    badgeClass: 'bg-red-500/12 text-red-700 dark:text-red-300 border-red-500/25',
+    badgeClass: 'text-red-600 dark:text-red-400',
   },
   high: {
     label: 'بالا',
-    badgeClass: 'bg-amber-500/12 text-amber-800 dark:text-amber-300 border-amber-500/25',
+    badgeClass: 'text-amber-700 dark:text-amber-400',
   },
   medium: {
     label: 'متوسط',
-    badgeClass: 'bg-emerald-500/12 text-emerald-700 dark:text-[#00d294] border-emerald-500/25',
+    badgeClass: 'text-emerald-700 dark:text-emerald-400',
   },
   low: {
     label: 'کم',
-    badgeClass: 'bg-slate-500/10 text-slate-600 dark:text-slate-400 border-slate-500/20',
+    badgeClass: 'text-zinc-500 dark:text-zinc-400',
   },
 };
 
@@ -166,12 +166,12 @@ export function GoalsPanel({
 
   return (
     <section
-      className={`rounded-[20px] border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#18181b] ${
-        compact ? 'p-3.5 sm:p-5 space-y-3' : 'p-4 sm:p-6 space-y-4'
+      className={`rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#101012] ${
+        compact ? 'p-4 sm:p-5 space-y-3' : 'p-5 sm:p-6 space-y-4'
       }`}
     >
       {/* Header row */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div
           className={`flex items-center justify-between gap-2 min-w-0 flex-1 ${
             collapsible ? 'cursor-pointer select-none' : ''
@@ -182,21 +182,21 @@ export function GoalsPanel({
         >
           <div className="space-y-0.5 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <Target className="w-[18px] h-[18px] text-emerald-600 dark:text-[#00d294] shrink-0" />
-              <h2 className="text-[14.5px] sm:text-[15px] font-bold text-zinc-900 dark:text-[#f4f4f5]">
+              <Target className="w-4 h-4 text-zinc-500 dark:text-zinc-400 shrink-0" />
+              <h2 className="text-[14.5px] sm:text-[15px] font-semibold text-zinc-950 dark:text-zinc-100">
                 هدف‌های اصلی وب‌سایت
               </h2>
-              <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 dark:bg-[#00d294]/10 text-emerald-700 dark:text-[#00d294] text-[10.5px] font-semibold font-mono tabular-nums">
-                {doneCount} / {goals.length}
+              <span className="text-[11.5px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
+                {doneCount}/{goals.length}
               </span>
               {!hasRepo && (
-                <span className="hidden sm:inline-flex px-2.5 py-0.5 rounded-full bg-emerald-500/10 dark:bg-[#00d294]/10 text-emerald-700 dark:text-[#00d294] text-[10.5px] font-medium border border-emerald-500/20 dark:border-[#00d294]/25">
-                  ساخت از صفر بدون گیت‌هاب
+                <span className="hidden sm:inline text-[11.5px] text-zinc-400 dark:text-zinc-500">
+                  · ساخت از صفر بدون گیت‌هاب
                 </span>
               )}
             </div>
             {!compact && (
-              <p className="text-[11.5px] sm:text-xs text-zinc-500 dark:text-[#a1a1aa] leading-6">
+              <p className="text-[12px] text-zinc-500 dark:text-zinc-400 leading-6">
                 هدف اصلی سایت را بنویسید، ایده‌هایتان را به هر هدف متصل کنید و نقشه راه را بر اساس همین اهداف بسازید یا آپدیت کنید.
               </p>
             )}
@@ -206,7 +206,7 @@ export function GoalsPanel({
             <button
               type="button"
               aria-label={panelOpen ? 'بستن بخش اهداف' : 'باز کردن بخش اهداف'}
-              className="p-1.5 rounded-lg text-zinc-500 hover:bg-zinc-100 dark:hover:bg-white/[0.06] shrink-0 cursor-pointer"
+              className="w-11 h-11 sm:w-8 sm:h-8 inline-flex items-center justify-center rounded-lg text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-white/[0.05] transition-colors duration-200 shrink-0 cursor-pointer"
             >
               {panelOpen ? (
                 <ChevronUp className="w-4 h-4" />
@@ -225,7 +225,7 @@ export function GoalsPanel({
                 setPanelOpen(true);
                 setShowAddForm((v) => !v);
               }}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-zinc-200 dark:border-white/[0.08] hover:bg-zinc-50 dark:hover:bg-white/[0.05] text-[11px] font-semibold text-zinc-700 dark:text-[#f4f4f5] cursor-pointer whitespace-nowrap transition-colors"
+              className="inline-flex items-center justify-center gap-1 min-h-[44px] sm:min-h-[34px] px-3 rounded-lg border border-zinc-200 dark:border-white/[0.09] hover:bg-zinc-100 dark:hover:bg-white/[0.05] text-[12px] sm:text-[11.5px] font-medium text-zinc-700 dark:text-zinc-200 cursor-pointer whitespace-nowrap transition-colors duration-200"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>هدف جدید</span>
@@ -236,7 +236,7 @@ export function GoalsPanel({
               type="button"
               disabled={generating}
               onClick={() => onGenerateFromGoals(hasRoadmap ? 'update' : 'create')}
-              className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 dark:bg-[#00d294] hover:opacity-90 disabled:opacity-50 text-white dark:text-[#09090b] font-semibold text-[11px] cursor-pointer whitespace-nowrap transition-opacity"
+              className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[34px] px-3.5 rounded-lg bg-zinc-900 dark:bg-zinc-100 hover:bg-zinc-800 dark:hover:bg-white disabled:opacity-50 text-white dark:text-[#09090b] font-semibold text-[12px] sm:text-[11.5px] cursor-pointer whitespace-nowrap transition-colors duration-200"
             >
               {generating ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -413,9 +413,9 @@ export function GoalsPanel({
                             {goal.title}
                           </span>
                           <span
-                            className={`px-1.5 py-0.5 rounded border text-[9.5px] font-semibold ${pri.badgeClass}`}
+                            className={`text-[11px] font-medium ${pri.badgeClass}`}
                           >
-                            {pri.label}
+                            · {pri.label}
                           </span>
                         </div>
                         {goal.description && (

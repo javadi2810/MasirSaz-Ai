@@ -514,6 +514,28 @@ export function ensureRunnableProjectFiles(params: {
       );
     }
 
+    // Ensure Next.js App Router has a root layout.tsx when a page exists without one
+    const hasRootPage = hasFile('app/page.tsx') || hasFile('app/page.jsx');
+    const hasSrcPage = hasFile('src/app/page.tsx') || hasFile('src/app/page.jsx');
+    if (
+      (hasRootPage && !hasFile('app/layout.tsx') && !hasFile('app/layout.jsx')) ||
+      (hasSrcPage && !hasFile('src/app/layout.tsx') && !hasFile('src/app/layout.jsx'))
+    ) {
+      const appPrefix = hasSrcPage && !hasRootPage ? 'src/app' : 'app';
+      const layoutExt = hasTsFiles ? 'tsx' : 'jsx';
+      const cssImport = hasFile(`${appPrefix}/globals.css`) ? `import './globals.css';\n\n` : '';
+      const htmlAttrs = usesPersian ? 'lang="fa" dir="rtl"' : 'lang="en"';
+      const safeTitle = String(params.projectName || 'App').replace(/['"`<>]/g, '');
+      const layoutContent = hasTsFiles
+        ? `${cssImport}import type { Metadata } from 'next';\n\nexport const metadata: Metadata = {\n  title: '${safeTitle}',\n};\n\nexport default function RootLayout({\n  children,\n}: {\n  children: React.ReactNode;\n}) {\n  return (\n    <html ${htmlAttrs}>\n      <body>{children}</body>\n    </html>\n  );\n}\n`
+        : `${cssImport}export const metadata = {\n  title: '${safeTitle}',\n};\n\nexport default function RootLayout({ children }) {\n  return (\n    <html ${htmlAttrs}>\n      <body>{children}</body>\n    </html>\n  );\n}\n`;
+      pushNew(
+        `${appPrefix}/layout.${layoutExt}`,
+        `افزودن فایل ریشه ${appPrefix}/layout.${layoutExt} برای اجرای بی‌خطای Next.js App Router`,
+        layoutContent
+      );
+    }
+
     // Ensure "use client" directive on interactive App Router components
     for (const edit of edits) {
       if (!/\.(tsx|jsx)$/i.test(edit.path)) continue;
@@ -597,6 +619,25 @@ export function ensureRunnableProjectFiles(params: {
         'tailwind.config.js',
         'افزودن tailwind.config.js برای اسکن فایل‌های Vite',
         `/** @type {import('tailwindcss').Config} */\nexport default {\n  content: ['./index.html', './src/**/*.{js,ts,jsx,tsx}'],\n  theme: {\n    extend: {},\n  },\n  plugins: [],\n};\n`
+      );
+    }
+
+    // Ensure Vite React entry file exists when src/App exists without src/main
+    const hasAppFile =
+      hasFile('src/App.tsx') || hasFile('src/App.jsx') || hasFile('src/App.ts') || hasFile('src/App.js');
+    const hasAnyMain =
+      hasFile('src/main.tsx') ||
+      hasFile('src/main.jsx') ||
+      hasFile('src/main.ts') ||
+      hasFile('src/main.js');
+    if (hasAppFile && !hasAnyMain) {
+      const mainExt = hasTsFiles ? 'tsx' : 'jsx';
+      const cssImport = hasFile('src/index.css') ? `import './index.css';\n` : '';
+      const nonNull = hasTsFiles ? '!' : '';
+      pushNew(
+        `src/main.${mainExt}`,
+        `افزودن فایل ورود src/main.${mainExt} برای اتصال App به index.html در Vite`,
+        `import { StrictMode } from 'react';\nimport { createRoot } from 'react-dom/client';\n${cssImport}import App from './App';\n\ncreateRoot(document.getElementById('root')${nonNull}).render(\n  <StrictMode>\n    <App />\n  </StrictMode>\n);\n`
       );
     }
 

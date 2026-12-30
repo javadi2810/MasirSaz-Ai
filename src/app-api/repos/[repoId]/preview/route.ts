@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from '@/lib/server/nextServerShim';
 import {
   getPreviewSnapshot,
+  repairRepoInfrastructure,
   resolveLiveHealthCheckPort,
+  runRepoBuildCheck,
   runRepoHealthChecks,
   startRepoPreview,
   stopPreviewProcess,
@@ -37,6 +39,43 @@ export async function POST(
     if (action === 'stop') {
       stopPreviewProcess(repoId);
       const preview = await getPreviewSnapshot(repoId);
+      return NextResponse.json({ preview });
+    }
+    if (action === 'repair') {
+      const repaired = await repairRepoInfrastructure(repoId);
+      const snap = await getPreviewSnapshot(repoId);
+      const checks = await runRepoHealthChecks(repoId, resolveLiveHealthCheckPort(snap));
+      const detail =
+        repaired.addedFiles.length === 0 && repaired.fixedFiles.length === 0
+          ? 'تمام فایل‌های زیرساختی ضروری پروژه سالم و موجود هستند.'
+          : [
+              repaired.addedFiles.length > 0
+                ? `افزوده‌شده: ${repaired.addedFiles.join(', ')}`
+                : '',
+              repaired.fixedFiles.length > 0
+                ? `اصلاح‌شده: ${repaired.fixedFiles.join(', ')}`
+                : '',
+            ]
+              .filter(Boolean)
+              .join(' | ');
+      return NextResponse.json({
+        preview: {
+          ...snap,
+          checks: [
+            {
+              id: 'repair-check',
+              label: 'ترمیم خودکار زیرساخت پروژه',
+              status: 'pass',
+              detail,
+            },
+            ...checks,
+          ],
+        },
+        repaired,
+      });
+    }
+    if (action === 'build') {
+      const preview = await runRepoBuildCheck(repoId);
       return NextResponse.json({ preview });
     }
     if (action === 'check') {
